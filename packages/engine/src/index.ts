@@ -19,13 +19,11 @@ import {
   updateChannel,
 } from './channels';
 import { loadMessage, loadRun } from './dto';
-import {
-  deleteRecordById,
-  listCollections,
-  listRecords,
-} from './records';
 import { createRunHandlers } from './execute-run';
 import { createPostMessage } from './post-message';
+import type { Tx } from './queue';
+import { deleteRecordById, listCollections, listRecords } from './records';
+import type { WebhookDispatchPayload } from './routines';
 import {
   createRoutine,
   deleteRoutine,
@@ -40,8 +38,6 @@ import {
   tickRoutine,
   updateRoutine,
 } from './routines';
-import type { WebhookDispatchPayload } from './routines';
-import type { Tx } from './queue';
 import {
   cancelTask,
   commentOnTask,
@@ -51,12 +47,12 @@ import {
   listTasks,
   loadTask,
   loadTaskActivity,
-  loadTaskTreeRuns,
   loadTaskEvent,
   loadTaskEvents,
+  loadTaskTreeRuns,
   publishTaskCheckup,
-  reviewTask,
   resumeTask,
+  reviewTask,
 } from './tasks';
 import {
   addTeamMember,
@@ -71,13 +67,7 @@ import type { EngineDeps } from './types';
 
 export function createEngine(deps: EngineDeps) {
   const postMessage = createPostMessage(deps);
-  const {
-    executeRun,
-    recoverStaleRuns,
-    cancelRun,
-    cancelTaskRuns,
-    retryRun,
-  } =
+  const { executeRun, recoverStaleRuns, cancelRun, cancelTaskRuns, retryRun } =
     createRunHandlers(deps);
   const taskDeps: EngineDeps = { ...deps, cancelTaskRuns };
   return {
@@ -228,12 +218,20 @@ export function createEngine(deps: EngineDeps) {
     loadRun: (id: string) => loadRun(deps.db, id),
   };
 }
+export type { AgentGoalDTO, AgentGoalStatus } from './agent-goals';
+export {
+  addAgentGoal,
+  listAgentGoals,
+  removeAgentGoal,
+  updateAgentGoal,
+} from './agent-goals';
 export type { AgentInput, AgentPatch } from './agents';
 export { listAgents, loadAgent, redactActivity } from './agents';
 export type { ChannelInput, ChannelPatch } from './channels';
 export {
   addChannelMember,
   createChannel,
+  deleteChannel,
   listAgentDms,
   listChannelMembers,
   listChannels,
@@ -241,10 +239,70 @@ export {
   markChannelRead,
   openDm,
   removeChannelMember,
-  deleteChannel,
   updateChannel,
 } from './channels';
+export type {
+  CliPreset,
+  ConnectorCategory,
+  ConnectorPreset,
+  ConnectorSetup,
+  ConnectorSource,
+  McpPreset,
+} from './connectors/catalog';
+export {
+  connectorCatalog,
+  connectorCategories,
+  presetSetup,
+} from './connectors/catalog';
+export type {
+  AgentBudgetRow,
+  AgentBudgetSettings,
+  BudgetStatus,
+  CostPeriod,
+  CostReport,
+  CostTotals,
+  CostViewer,
+} from './costs';
+export {
+  budgetStatus,
+  loadCostReport,
+  projectMonthlySpend,
+  setAgentBudget,
+} from './costs';
 export { formatStepSummary } from './execute-run';
+export type {
+  ApprovalDTO,
+  GatewayEvents,
+  QuestionDTO,
+  ToolDef,
+  TurnCtx,
+} from './gateway/gateway';
+export {
+  approvalToolFields,
+  createToolGateway,
+  GatewayError,
+} from './gateway/gateway';
+export { actionHash } from './gateway/hash';
+export type { Decision, Evaluation } from './gateway/policy';
+export { evaluate } from './gateway/policy';
+export {
+  createAuthorizationUrl,
+  discoverOAuth,
+  equalOAuthState,
+  exchangeAuthorizationCode,
+  hashOAuthState,
+  newOAuthState,
+  refreshOAuthToken,
+} from './mcp-oauth';
+export type { EngineJob, JobQueue, Tx } from './queue';
+export { MemoryJobQueue } from './queue';
+export { createGraphileQueue, graphileTaskList } from './queue-graphile';
+export type {
+  RoutineCreate,
+  RoutineEventFilter,
+  RoutinePreset,
+  WebhookDispatchPayload,
+} from './routines';
 export {
   createRoutine as createRoutineRecord,
   deleteRoutine,
@@ -262,35 +320,6 @@ export {
   updateRoutine,
 } from './routines';
 export type {
-  RoutineCreate,
-  RoutineEventFilter,
-  RoutinePreset,
-  WebhookDispatchPayload,
-} from './routines';
-export { publishTaskCheckup } from './tasks';
-export {
-  createAuthorizationUrl,
-  discoverOAuth,
-  equalOAuthState,
-  exchangeAuthorizationCode,
-  hashOAuthState,
-  newOAuthState,
-  refreshOAuthToken,
-} from './mcp-oauth';
-export type {
-  ApprovalDTO,
-  GatewayEvents,
-  QuestionDTO,
-  ToolDef,
-  TurnCtx,
-} from './gateway/gateway';
-export {
-  approvalToolFields,
-  createToolGateway,
-  GatewayError,
-} from './gateway/gateway';
-export { actionHash } from './gateway/hash';
-export type {
   EndReason,
   MachineCapabilities,
   ScreenEvent,
@@ -305,13 +334,21 @@ export {
   EVIDENCE_LIMITS,
   ScreenError,
 } from './screen';
-export type { Decision, Evaluation } from './gateway/policy';
-export { evaluate } from './gateway/policy';
-export type { EngineJob, JobQueue, Tx } from './queue';
-export { MemoryJobQueue } from './queue';
-export { createGraphileQueue, graphileTaskList } from './queue-graphile';
+export {
+  chunkMemory,
+  chunkMessage,
+  runRecallTool,
+  SEMANTIC_KINDS,
+  SEMANTIC_MIN_SCORE,
+  SemanticEmbedderError,
+  type SemanticResult,
+  type SemanticSourceKind,
+  type SemanticViewer,
+  semanticSearch,
+  syncSemanticIndex,
+} from './semantic';
 export type { TaskEdit } from './tasks';
-export { completeHumanTask, reviewTask } from './tasks';
+export { completeHumanTask, publishTaskCheckup, reviewTask } from './tasks';
 export { TeamError } from './team-error';
 export type { TeamInput, TeamPatch } from './teams';
 export {
@@ -353,51 +390,3 @@ export type {
   ToolName,
 } from './types';
 export { EngineError, enginePackage, TOOL_NAMES } from './types';
-export {
-  connectorCatalog,
-  connectorCategories,
-  presetSetup,
-} from './connectors/catalog';
-export type {
-  ConnectorPreset,
-  ConnectorCategory,
-  ConnectorSetup,
-  ConnectorSource,
-  McpPreset,
-  CliPreset,
-} from './connectors/catalog';
-export type { AgentGoalDTO, AgentGoalStatus } from './agent-goals';
-export {
-  addAgentGoal,
-  listAgentGoals,
-  removeAgentGoal,
-  updateAgentGoal,
-} from './agent-goals';
-export {
-  chunkMemory,
-  chunkMessage,
-  runRecallTool,
-  SEMANTIC_KINDS,
-  SEMANTIC_MIN_SCORE,
-  SemanticEmbedderError,
-  type SemanticResult,
-  type SemanticSourceKind,
-  type SemanticViewer,
-  semanticSearch,
-  syncSemanticIndex,
-} from './semantic';
-export type {
-  AgentBudgetRow,
-  AgentBudgetSettings,
-  BudgetStatus,
-  CostPeriod,
-  CostReport,
-  CostTotals,
-  CostViewer,
-} from './costs';
-export {
-  budgetStatus,
-  loadCostReport,
-  projectMonthlySpend,
-  setAgentBudget,
-} from './costs';

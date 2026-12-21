@@ -9,38 +9,110 @@ const home = '/h';
 
 describe('evaluate policy', () => {
   it('asks before treating a URL scheme as a CLI path argument', () => {
-    expect(evaluate('Read', { file_path: 'https://example.com/repo' }, workdir, home).decision).toBe('ask');
+    expect(
+      evaluate('Read', { file_path: 'https://example.com/repo' }, workdir, home)
+        .decision,
+    ).toBe('ask');
   });
   it('blocks local credential directories for connected CLIs', () => {
     for (const path of [
-      '~/.config/gh/hosts.yml', '~/.config/glab-cli/config.yml', '~/.vercel/auth.json',
-      '~/Library/Application Support/com.vercel.cli/auth.json', '~/.supabase/access-token',
-      '~/.config/stripe/config.toml', '~/.fly/config.yml',
+      '~/.config/gh/hosts.yml',
+      '~/.config/glab-cli/config.yml',
+      '~/.vercel/auth.json',
+      '~/Library/Application Support/com.vercel.cli/auth.json',
+      '~/.supabase/access-token',
+      '~/.config/stripe/config.toml',
+      '~/.fly/config.yml',
     ])
-      expect(evaluate('Read', { file_path: path }, workdir, home).decision).toBe('deny');
+      expect(
+        evaluate('Read', { file_path: path }, workdir, home).decision,
+      ).toBe('deny');
   });
   it('allows native web tools and mounted v7 roots with explicit runner home', () => {
     const runner = '/h/.agents-yard-runner';
     const v7Workdir = `${runner}/orgs/org-1/agents/agent-12345678`;
-    const roots = ['orgs/org-1/workspace', 'orgs/org-1/agents/agent-12345678', 'orgs/org-1/teams/team-1', 'tasks/123456789012'];
+    const roots = [
+      'orgs/org-1/workspace',
+      'orgs/org-1/agents/agent-12345678',
+      'orgs/org-1/teams/team-1',
+      'tasks/123456789012',
+    ];
     for (const root of roots)
-      expect(evaluate('Read', { file_path: `${runner}/${root}/x` }, v7Workdir, '/h', { runnerHome: runner, sharedPaths: roots.map((x) => `${runner}/${x}`) }).decision).toBe('allow');
-    expect(evaluate('Write', { file_path: `${runner}/orgs/org-1/skills/s1/x`, content: 'x' }, workdir, '/h', { runnerHome: runner, readOnlyPaths: [`${runner}/orgs/org-1/skills/s1`] }).decision).toBe('deny');
+      expect(
+        evaluate(
+          'Read',
+          { file_path: `${runner}/${root}/x` },
+          v7Workdir,
+          '/h',
+          {
+            runnerHome: runner,
+            sharedPaths: roots.map((x) => `${runner}/${x}`),
+          },
+        ).decision,
+      ).toBe('allow');
+    expect(
+      evaluate(
+        'Write',
+        { file_path: `${runner}/orgs/org-1/skills/s1/x`, content: 'x' },
+        workdir,
+        '/h',
+        {
+          runnerHome: runner,
+          readOnlyPaths: [`${runner}/orgs/org-1/skills/s1`],
+        },
+      ).decision,
+    ).toBe('deny');
     const customRunner = '/h/custom-runner';
-    expect(evaluate('Read', { file_path: `${customRunner}/config.json` }, `${customRunner}/orgs/org-1/agents/agent-12345678`, '/h').decision).toBe('deny');
+    expect(
+      evaluate(
+        'Read',
+        { file_path: `${customRunner}/config.json` },
+        `${customRunner}/orgs/org-1/agents/agent-12345678`,
+        '/h',
+      ).decision,
+    ).toBe('deny');
   });
   it('allows reads only inside the active runner session skills root', async () => {
     const runner = await mkdtemp(join(tmpdir(), 'runner-session-skills-'));
     try {
-      const sessionRoot = join(runner, 'run', 'skills', 'org-1', 'agent-1', `session-${'a'.repeat(64)}`);
-      const skillFile = join(sessionRoot, '.claude', 'skills', 'guide', 'SKILL.md');
+      const sessionRoot = join(
+        runner,
+        'run',
+        'skills',
+        'org-1',
+        'agent-1',
+        `session-${'a'.repeat(64)}`,
+      );
+      const skillFile = join(
+        sessionRoot,
+        '.claude',
+        'skills',
+        'guide',
+        'SKILL.md',
+      );
       const privateRunFile = join(runner, 'run', 'tokens.json');
-      await mkdir(join(sessionRoot, '.claude', 'skills', 'guide'), { recursive: true });
+      await mkdir(join(sessionRoot, '.claude', 'skills', 'guide'), {
+        recursive: true,
+      });
       await mkdir(join(runner, 'run'), { recursive: true });
       const context = { runnerHome: runner, sessionSkillsRoot: sessionRoot };
-      expect(evaluate('Read', { file_path: skillFile }, workdir, home, context).decision).toBe('allow');
-      expect(evaluate('Write', { file_path: skillFile, content: 'tampered' }, workdir, home, context).decision).toBe('deny');
-      expect(evaluate('Read', { file_path: privateRunFile }, workdir, home, context).decision).toBe('deny');
+      expect(
+        evaluate('Read', { file_path: skillFile }, workdir, home, context)
+          .decision,
+      ).toBe('allow');
+      expect(
+        evaluate(
+          'Write',
+          { file_path: skillFile, content: 'tampered' },
+          workdir,
+          home,
+          context,
+        ).decision,
+      ).toBe('deny');
+      expect(
+        evaluate('Read', { file_path: privateRunFile }, workdir, home, context)
+          .decision,
+      ).toBe('deny');
     } finally {
       await rm(runner, { recursive: true, force: true });
     }
@@ -50,21 +122,36 @@ describe('evaluate policy', () => {
     const workdir = `${runner}/orgs/org-1/agents/agent-12345678`;
     const outsideMemory = '/h/Documents/memory.md';
     expect(
-      evaluate('Write', { file_path: outsideMemory, content: 'name' }, workdir, '/h', {
-        runnerHome: runner,
-        sharedPaths: [`${runner}/orgs/org-1/agents/agent-12345678`],
-      }).decision,
+      evaluate(
+        'Write',
+        { file_path: outsideMemory, content: 'name' },
+        workdir,
+        '/h',
+        {
+          runnerHome: runner,
+          sharedPaths: [`${runner}/orgs/org-1/agents/agent-12345678`],
+        },
+      ).decision,
     ).toBe('ask');
     expect(
-      evaluate('Bash', { command: `cat ${outsideMemory}`, dangerouslyDisableSandbox: true }, workdir, '/h', {
-        runnerHome: runner,
-        sharedPaths: [`${runner}/orgs/org-1/agents/agent-12345678`],
-      }).decision,
+      evaluate(
+        'Bash',
+        { command: `cat ${outsideMemory}`, dangerouslyDisableSandbox: true },
+        workdir,
+        '/h',
+        {
+          runnerHome: runner,
+          sharedPaths: [`${runner}/orgs/org-1/agents/agent-12345678`],
+        },
+      ).decision,
     ).toBe('ask');
     expect(
       evaluate(
         'Write',
-        { file_path: '/h/.claude/projects/runner/memory/MEMORY.md', content: 'name' },
+        {
+          file_path: '/h/.claude/projects/runner/memory/MEMORY.md',
+          content: 'name',
+        },
         workdir,
         '/h',
         { runnerHome: runner },
@@ -213,7 +300,10 @@ describe('evaluate policy', () => {
     const started = performance.now();
     evaluate(
       'Bash',
-      { command: `echo ${'a='.repeat(40)}${'@'.repeat(40)}`, dangerouslyDisableSandbox: true },
+      {
+        command: `echo ${'a='.repeat(40)}${'@'.repeat(40)}`,
+        dangerouslyDisableSandbox: true,
+      },
       workdir,
       home,
     );
@@ -528,6 +618,13 @@ describe('fixed bash path options', () => {
       'gh api -F@~/.config/gh/hosts.yml',
       'gh api --body-file=~/.config/gh/hosts.yml',
     ])
-      expect(evaluate('Bash', { command, dangerouslyDisableSandbox: true }, workdir, home).decision).toBe('deny');
+      expect(
+        evaluate(
+          'Bash',
+          { command, dangerouslyDisableSandbox: true },
+          workdir,
+          home,
+        ).decision,
+      ).toBe('deny');
   });
 });

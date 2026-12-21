@@ -24,19 +24,25 @@ it('keeps team kind immutable at the engine boundary and requires dev repository
     baseBranch: null,
     gitCredentialCliId: null,
   });
-  await expect(fixture.engine.createTask({
-    orgId: fixture.orgId,
-    author: { kind: 'member', memberId: fixture.memberId },
-    title: 'Requires repository',
-    criteria: ['Run safely'],
-    assignee: { kind: 'team', id: team.id },
-    verifierAgentId: fixture.outsiderAgentId,
-  })).rejects.toMatchObject({ status: 409, code: 'team_repository_required' });
+  await expect(
+    fixture.engine.createTask({
+      orgId: fixture.orgId,
+      author: { kind: 'member', memberId: fixture.memberId },
+      title: 'Requires repository',
+      criteria: ['Run safely'],
+      assignee: { kind: 'team', id: team.id },
+      verifierAgentId: fixture.outsiderAgentId,
+    }),
+  ).rejects.toMatchObject({ status: 409, code: 'team_repository_required' });
   const configured = await fixture.engine.updateTeam(fixture.orgId, team.id, {
     repoUrl: 'https://example.test/team/repo.git',
     baseBranch: 'main',
   });
-  expect(configured).toMatchObject({ kind: 'dev', repoUrl: 'https://example.test/team/repo.git', baseBranch: 'main' });
+  expect(configured).toMatchObject({
+    kind: 'dev',
+    repoUrl: 'https://example.test/team/repo.git',
+    baseBranch: 'main',
+  });
 });
 
 it('keeps the leader in the team and returns 409 if the leader is removed', async () => {
@@ -285,12 +291,20 @@ it('removing an agent disables routines it owns or is assigned to', async () => 
   fixtures.push(fixture);
   {
     const routine = await fixture.engine.createRoutine({
-      name: 'Owned by outsider', owner: { kind: 'agent', id: fixture.outsiderAgentId }, createdByMemberId: fixture.memberId,
-      scheduleKind: 'cron', cronExpression: '0 9 * * *', taskTitle: 'Do it', taskCriteria: ['Done'],
+      name: 'Owned by outsider',
+      owner: { kind: 'agent', id: fixture.outsiderAgentId },
+      createdByMemberId: fixture.memberId,
+      scheduleKind: 'cron',
+      cronExpression: '0 9 * * *',
+      taskTitle: 'Do it',
+      taskCriteria: ['Done'],
       assignee: { kind: 'agent', id: fixture.outsiderAgentId },
     });
     await fixture.engine.deleteAgent(fixture.orgId, fixture.outsiderAgentId);
-    const [row] = await fixture.db.select().from(schema.routines).where(eq(schema.routines.id, routine.id));
+    const [row] = await fixture.db
+      .select()
+      .from(schema.routines)
+      .where(eq(schema.routines.id, routine.id));
     expect(row?.enabled).toBe(false);
   }
 });

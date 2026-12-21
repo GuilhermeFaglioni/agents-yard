@@ -15,8 +15,8 @@ import {
   sql,
 } from 'drizzle-orm';
 import { getUnreadCount } from './channels';
-import { discoverOAuth, refreshOAuthToken } from './mcp-oauth';
 import { approvalDeliveryLine } from './gateway/gateway';
+import { discoverOAuth, refreshOAuthToken } from './mcp-oauth';
 import { nextRunHeartbeat } from './run-transition';
 import { buildScreenTurn, formatClock } from './screen';
 import { decryptSecret, encryptSecret } from './secrets';
@@ -25,8 +25,8 @@ import {
   formatUntrustedExternalContent,
   insertTaskEvent,
   lockTaskTreeForRun,
-  publishReopenedTask,
   publishRelatedTaskChanges,
+  publishReopenedTask,
   publishTaskChanges,
   publishTaskCompletionSignal,
   remindOrBlockTaskRun,
@@ -589,7 +589,10 @@ async function collectDeliveries(tx: Tx, runId: string): Promise<Delivery[]> {
     const [org] = await tx
       .select({ timezone: schema.organizations.timezone })
       .from(schema.organizations)
-      .innerJoin(schema.agentRuns, eq(schema.agentRuns.orgId, schema.organizations.id))
+      .innerJoin(
+        schema.agentRuns,
+        eq(schema.agentRuns.orgId, schema.organizations.id),
+      )
       .where(eq(schema.agentRuns.id, runId));
     zone = resolveTimeZone(org?.timezone);
     return zone;
@@ -1209,16 +1212,23 @@ async function buildContext(
           ? `${teamDir}/worktrees/${verifyRootTaskId.slice(0, 12)}`
           : teamDir;
       const [taskChannel] = task.originChannelId
-        ? await db.select({ name: schema.channels.name, kind: schema.channels.kind }).from(schema.channels)
-          .where(eq(schema.channels.id, task.originChannelId)).limit(1)
+        ? await db
+            .select({ name: schema.channels.name, kind: schema.channels.kind })
+            .from(schema.channels)
+            .where(eq(schema.channels.id, task.originChannelId))
+            .limit(1)
         : [];
       taskPromptLines = [
         `Tarefa ${task.id.slice(0, 8)}: ${task.title}`,
         task.description,
         ...(taskChannel && taskChannel.kind !== 'dm'
-          ? [`Canal da tarefa: #${taskChannel.name}. Quando a tarefa pedir para postar ou avisar algo, use esse canal.`]
+          ? [
+              `Canal da tarefa: #${taskChannel.name}. Quando a tarefa pedir para postar ou avisar algo, use esse canal.`,
+            ]
           : []),
-        ...(task.eventContext ? [formatUntrustedExternalContent(task.eventContext)] : []),
+        ...(task.eventContext
+          ? [formatUntrustedExternalContent(task.eventContext)]
+          : []),
         'Critérios de aceite:',
         ...task.criteria.map(({ id, text }) => `[${id}] ${text}`),
         ...(run.reason === 'task'
@@ -1431,7 +1441,10 @@ async function commitFailure({
   retryDelaysMs: number[];
   clock: () => Date;
   gateway: EngineDeps['gateway'];
-  deliveredItemIds: Array<{ id: string; kind: 'approval' | 'question' | 'help' }>;
+  deliveredItemIds: Array<{
+    id: string;
+    kind: 'approval' | 'question' | 'help';
+  }>;
   observedSessionId: string | null;
   sessionPromptHash: string;
   events: EngineDeps['events'];
@@ -3216,7 +3229,11 @@ export function createRunHandlers({
             fail = ev;
             continue;
           }
-          if (ev.type === 'tool_result' && ev.ok && skillReads.has(ev.toolUseId))
+          if (
+            ev.type === 'tool_result' &&
+            ev.ok &&
+            skillReads.has(ev.toolUseId)
+          )
             ev.output = '[Conteúdo da skill carregado]';
           turnEvents.push(ev);
           if (ev.type === 'tool_call' || ev.type === 'tool_result') {
@@ -3669,53 +3686,55 @@ export function createRunHandlers({
       candidate.reason !== 'verify'
     )
       return { ok: false, code: 'task_run' };
-    const result = await db.transaction(async (tx) => {
-      let reopened: Awaited<ReturnType<typeof reopenTaskForRunRetry>> = null;
-      if (candidate.taskId) {
-        reopened = await reopenTaskForRunRetry(tx, candidate, actor.memberId);
-        if (!reopened)
-          return { ok: false as const, code: 'task_not_blocked' as const };
-      }
-      await lockRunBeforeMessage(tx, candidate);
-      if (candidate.parentRunId) {
-        const [parent] = await tx
-          .select({ status: schema.agentRuns.status })
-          .from(schema.agentRuns)
-          .where(eq(schema.agentRuns.id, candidate.parentRunId));
-        if (parent?.status !== 'waiting_agents')
-          throw new RetryAborted('parent_not_waiting');
-      }
-      const [row] = await tx
-        .update(schema.agentRuns)
-        .set({
-          status: 'queued',
-          heartbeatAt: nextRunHeartbeat(clock),
-          turnSeq: sql`${schema.agentRuns.turnSeq} + 1`,
-          attempts: 0,
-          errorCode: null,
-          errorMessage: null,
-          finishedAt: null,
-        })
-        .where(
-          and(
-            eq(schema.agentRuns.id, runId),
-            eq(schema.agentRuns.status, 'failed'),
-          ),
-        )
-        .returning({ turnSeq: schema.agentRuns.turnSeq });
-      if (!row) throw new RetryAborted('not_failed');
-      await queue.enqueue(tx, {
-        name: 'agent_run.execute',
-        payload: { runId },
-        jobKey: `run:${runId}:${row.turnSeq}`,
-        priority: 0,
+    const result = await db
+      .transaction(async (tx) => {
+        let reopened: Awaited<ReturnType<typeof reopenTaskForRunRetry>> = null;
+        if (candidate.taskId) {
+          reopened = await reopenTaskForRunRetry(tx, candidate, actor.memberId);
+          if (!reopened)
+            return { ok: false as const, code: 'task_not_blocked' as const };
+        }
+        await lockRunBeforeMessage(tx, candidate);
+        if (candidate.parentRunId) {
+          const [parent] = await tx
+            .select({ status: schema.agentRuns.status })
+            .from(schema.agentRuns)
+            .where(eq(schema.agentRuns.id, candidate.parentRunId));
+          if (parent?.status !== 'waiting_agents')
+            throw new RetryAborted('parent_not_waiting');
+        }
+        const [row] = await tx
+          .update(schema.agentRuns)
+          .set({
+            status: 'queued',
+            heartbeatAt: nextRunHeartbeat(clock),
+            turnSeq: sql`${schema.agentRuns.turnSeq} + 1`,
+            attempts: 0,
+            errorCode: null,
+            errorMessage: null,
+            finishedAt: null,
+          })
+          .where(
+            and(
+              eq(schema.agentRuns.id, runId),
+              eq(schema.agentRuns.status, 'failed'),
+            ),
+          )
+          .returning({ turnSeq: schema.agentRuns.turnSeq });
+        if (!row) throw new RetryAborted('not_failed');
+        await queue.enqueue(tx, {
+          name: 'agent_run.execute',
+          payload: { runId },
+          jobKey: `run:${runId}:${row.turnSeq}`,
+          priority: 0,
+        });
+        return { ok: true as const, reopened };
+      })
+      .catch((error: unknown) => {
+        if (error instanceof RetryAborted)
+          return { ok: false as const, code: error.code };
+        throw error;
       });
-      return { ok: true as const, reopened };
-    }).catch((error: unknown) => {
-      if (error instanceof RetryAborted)
-        return { ok: false as const, code: error.code };
-      throw error;
-    });
     if (!result.ok) return result;
     // GUI-29: a interface sai do estado de falha sem esperar o worker.
     await events.publish({
@@ -3725,7 +3744,8 @@ export function createRunHandlers({
       runId,
       agentId: candidate.agentId,
     });
-    if (result.reopened) await publishReopenedTask(events, result.reopened, runId);
+    if (result.reopened)
+      await publishReopenedTask(events, result.reopened, runId);
     return { ok: true };
   };
 

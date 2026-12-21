@@ -42,7 +42,9 @@ function mount(a: ApprovalDTO, isOwner: boolean) {
   return onDecide;
 }
 const openDialog = async () => {
-  const trigger = screen.getByRole('button', { name: T('desktopApprovalReview') });
+  const trigger = screen.getByRole('button', {
+    name: T('desktopApprovalReview'),
+  });
   fireEvent.click(trigger);
   return {
     trigger,
@@ -59,9 +61,15 @@ describe('A38 · aprovação de sessão de desktop', () => {
     const radios = within(dlg).getAllByRole('radio') as HTMLInputElement[];
     expect(radios.length).toBe(3);
     expect(radios.map((r) => r.checked)).toEqual([true, false, false]);
-    expect(within(dlg).getByLabelText(T('validity_15m'), { exact: false })).toBeTruthy();
-    expect(within(dlg).getByLabelText(T('validity_1h'), { exact: false })).toBeTruthy();
-    expect(within(dlg).getByLabelText(T('validity_run'), { exact: false })).toBeTruthy();
+    expect(
+      within(dlg).getByLabelText(T('validity_15m'), { exact: false }),
+    ).toBeTruthy();
+    expect(
+      within(dlg).getByLabelText(T('validity_1h'), { exact: false }),
+    ).toBeTruthy();
+    expect(
+      within(dlg).getByLabelText(T('validity_run'), { exact: false }),
+    ).toBeTruthy();
     expect(dlg.textContent).toContain(T('scrReasonUntrusted'));
     expect(dlg.textContent).toContain('abrir o app Notas');
   });
@@ -77,7 +85,9 @@ describe('A38 · aprovação de sessão de desktop', () => {
       fireEvent.click(within(dlg).getByLabelText(T(label), { exact: false }));
       fireEvent.click(within(dlg).getByRole('button', { name: T('approve') }));
       await waitFor(() =>
-        expect(onDecide).toHaveBeenCalledWith('ap1', 'approve', { validity: value }),
+        expect(onDecide).toHaveBeenCalledWith('ap1', 'approve', {
+          validity: value,
+        }),
       );
     });
   }
@@ -95,7 +105,13 @@ describe('A38 · aprovação de sessão de desktop', () => {
     expect(dlg.querySelector('fieldset')?.hasAttribute('disabled')).toBe(true);
     expect(within(dlg).getByText(T('desktopOwnerOnly'))).toBeTruthy();
     for (const name of ['approve', 'deny'])
-      expect((within(dlg).getByRole('button', { name: T(name) }) as HTMLButtonElement).disabled).toBe(true);
+      expect(
+        (
+          within(dlg).getByRole('button', {
+            name: T(name),
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(true);
     expect(onDecide).not.toHaveBeenCalled();
   });
 
@@ -103,9 +119,7 @@ describe('A38 · aprovação de sessão de desktop', () => {
     mount(approval(), true);
     const { dlg, trigger } = await openDialog();
     fireEvent.keyDown(dlg, { key: 'Escape' });
-    await waitFor(() =>
-      expect(screen.queryByRole('dialog')).toBeNull(),
-    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(document.activeElement).toBe(trigger);
   });
 });
@@ -119,31 +133,45 @@ describe('A38 · atalho perigoso', () => {
 
   it('A38: sem seletor de validade; "Aprovar esta ação" envia só a decisão', async () => {
     const onDecide = mount(dangerous, true);
-    fireEvent.click(screen.getByRole('button', { name: T('desktopApprovalReview') }));
+    fireEvent.click(
+      screen.getByRole('button', { name: T('desktopApprovalReview') }),
+    );
     const dlg = await screen.findByRole('dialog', {
       name: T('desktopDangerTitle', { name: 'Renato' }),
     });
     expect(within(dlg).queryAllByRole('radio').length).toBe(0);
     expect(dlg.textContent).toContain('Atalho cmd+space');
-    fireEvent.click(within(dlg).getByRole('button', { name: T('desktopApproveAction') }));
-    await waitFor(() => expect(onDecide).toHaveBeenCalledWith('ap1', 'approve'));
+    fireEvent.click(
+      within(dlg).getByRole('button', { name: T('desktopApproveAction') }),
+    );
+    await waitFor(() =>
+      expect(onDecide).toHaveBeenCalledWith('ap1', 'approve'),
+    );
   });
 
   it('A38: o motivo/resumo do atalho perigoso também é rotulado como não confiável (cartão e diálogo)', async () => {
     mount(dangerous, true);
     expect(document.body.textContent).toContain(T('scrReasonUntrusted'));
-    fireEvent.click(screen.getByRole('button', { name: T('desktopApprovalReview') }));
+    fireEvent.click(
+      screen.getByRole('button', { name: T('desktopApprovalReview') }),
+    );
     const dlg = await screen.findByRole('dialog');
     expect(dlg.textContent).toContain(T('scrReasonUntrusted'));
   });
 
   it('A38: membro vê a variante desabilitada', async () => {
     mount(dangerous, false);
-    fireEvent.click(screen.getByRole('button', { name: T('desktopApprovalReview') }));
+    fireEvent.click(
+      screen.getByRole('button', { name: T('desktopApprovalReview') }),
+    );
     const dlg = await screen.findByRole('dialog');
     expect(dlg.querySelector('fieldset')?.hasAttribute('disabled')).toBe(true);
     expect(
-      (within(dlg).getByRole('button', { name: T('desktopApproveAction') }) as HTMLButtonElement).disabled,
+      (
+        within(dlg).getByRole('button', {
+          name: T('desktopApproveAction'),
+        }) as HTMLButtonElement
+      ).disabled,
     ).toBe(true);
   });
 });
@@ -176,20 +204,37 @@ describe('A38 · navegador e estados finais', () => {
       false,
     );
     fireEvent.click(screen.getByRole('button', { name: T('approve') }));
-    await waitFor(() => expect(onDecide).toHaveBeenCalledWith('ap1', 'approve'));
+    await waitFor(() =>
+      expect(onDecide).toHaveBeenCalledWith('ap1', 'approve'),
+    );
   });
 
   it('A38: negada e expirada mostram o desfecho; sem botões', () => {
-    mount(approval({ status: 'denied', decidedBy: { id: 'm1', name: 'Guilherme' } }), true);
+    mount(
+      approval({
+        status: 'denied',
+        decidedBy: { id: 'm1', name: 'Guilherme' },
+      }),
+      true,
+    );
     expect(screen.getByText(new RegExp(T('approvalDenied')))).toBeTruthy();
-    expect(screen.queryByRole('button', { name: T('desktopApprovalReview') })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: T('desktopApprovalReview') }),
+    ).toBeNull();
     cleanup();
     mount(approval({ status: 'expired' }), true);
     expect(screen.getByText(new RegExp(T('approvalExpired')))).toBeTruthy();
   });
 
   it('A38: aprovada mostra a validade escolhida', () => {
-    mount(approval({ status: 'approved', validity: '1h', decidedBy: { id: 'm1', name: 'Guilherme' } }), true);
+    mount(
+      approval({
+        status: 'approved',
+        validity: '1h',
+        decidedBy: { id: 'm1', name: 'Guilherme' },
+      }),
+      true,
+    );
     expect(screen.getByText(new RegExp(T('validity_1h')))).toBeTruthy();
   });
 });

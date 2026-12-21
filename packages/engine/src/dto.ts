@@ -1,8 +1,8 @@
 import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
 import { eq } from 'drizzle-orm';
-import { EngineError, type MessageDTO, type RunDTO } from './types';
 import type { TaskRefDTO } from './types';
+import { EngineError, type MessageDTO, type RunDTO } from './types';
 
 export async function loadMessage(db: Db, id: string): Promise<MessageDTO> {
   const [row] = await db

@@ -12,10 +12,10 @@ import { avatarConfig } from '../chat/avatar';
 import { applyDmLive, channelEntries, dmEntries } from '../chat/dm';
 import type { RunDTO } from '../chat/types';
 import { DesktopBarHost } from '../components/DesktopBar';
-import { COSTS_REFRESH_MS, costsKey } from '../costs/model';
 import { NewDmModal } from '../components/NewDmModal';
 import { PersonAvatar } from '../components/PersonAvatar';
 import { EvidenceProvider } from '../components/StepsList';
+import { COSTS_REFRESH_MS, costsKey } from '../costs/model';
 import { useMigrationConflictNotice } from '../files/migrationConflict';
 import { FileLinkContext, fileHref } from '../files/WorkspaceLinks';
 import { applyTheme, readTheme, THEME_EVENT } from '../lib/theme';
@@ -123,8 +123,7 @@ function Layout() {
   // Passo 12 · 14: contador de alertas de orçamento na lateral (mesmo cache da página de custos).
   const costs = useQuery({
     queryKey: costsKey(orgId, 'month'),
-    queryFn: () =>
-      (api.costs as NonNullable<typeof api.costs>)(orgId, 'month'),
+    queryFn: () => (api.costs as NonNullable<typeof api.costs>)(orgId, 'month'),
     enabled: !!org && !!api.costs,
     refetchInterval: COSTS_REFRESH_MS,
     staleTime: 30_000,

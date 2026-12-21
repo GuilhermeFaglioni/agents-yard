@@ -28,6 +28,7 @@ export function SegmentedControl({
   );
   // O thumb segue a aba ativa medida (não a divisão igual): as abas têm larguras
   // diferentes por causa do texto, e a medida mantém thumb e aba alinhados.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: items.length refaz a medida e observa os botões novos quando a lista muda.
   useLayoutEffect(() => {
     const measure = () => {
       const el = refs.current[index];
@@ -53,7 +54,7 @@ export function SegmentedControl({
     }
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(measure);
-    refs.current.forEach((b) => b && ro.observe(b));
+    for (const b of refs.current) if (b) ro.observe(b);
     return () => ro.disconnect();
   }, [scrollable, index, items.length]);
   const move = (e: KeyboardEvent, to: number) => {

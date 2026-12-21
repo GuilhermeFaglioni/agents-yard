@@ -29,7 +29,12 @@ type Realtime = {
   close(socket: Socket): void | Promise<void>;
   closeAll?: () => Promise<void>;
 };
-type App = { fetch(request: Request, env?: { requestIP?: string }): Response | Promise<Response> };
+type App = {
+  fetch(
+    request: Request,
+    env?: { requestIP?: string },
+  ): Response | Promise<Response>;
+};
 
 export function createServer({
   app,
@@ -90,9 +95,18 @@ export function createServer({
           : new Response('WebSocket upgrade required', { status: 426 });
       }
       const address = server.requestIP?.(request)?.address;
-      const response = await app.fetch(request, address ? { requestIP: address } : {});
-      if (response.status === 404 && (path === '/hooks' || path.startsWith('/hooks/')))
-        return Response.json({ error: { code: 'not_found', message: 'Webhook not found' } }, { status: 404 });
+      const response = await app.fetch(
+        request,
+        address ? { requestIP: address } : {},
+      );
+      if (
+        response.status === 404 &&
+        (path === '/hooks' || path.startsWith('/hooks/'))
+      )
+        return Response.json(
+          { error: { code: 'not_found', message: 'Webhook not found' } },
+          { status: 404 },
+        );
       if (production && response.status === 404 && !path.startsWith('/api/'))
         return webApp.fetch(request);
       return response;

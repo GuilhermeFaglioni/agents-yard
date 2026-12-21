@@ -3,7 +3,15 @@ import { type Db, newId, schema } from '@agents-yard/db';
 import { createHashEmbedder, type Embedder } from '@agents-yard/providers';
 import { and, desc, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
+import { isGoalTool, runAgentGoalTool } from '../agent-goals';
 import { getUnreadCount } from '../channels';
+import type { JobQueue, Tx } from '../queue';
+import {
+  isRecordsTool,
+  type RecordsToolName,
+  runRecordsTool,
+} from '../records';
+import { nextRunHeartbeat } from '../run-transition';
 import {
   createDesktopSessionTx,
   desktopReady,
@@ -13,17 +21,7 @@ import {
   type ScreenEvent,
   type Validity,
 } from '../screen';
-import type { JobQueue, Tx } from '../queue';
-import { nextRunHeartbeat } from '../run-transition';
-import { isRecordsTool, type RecordsToolName, runRecordsTool } from '../records';
-import { isGoalTool, runAgentGoalTool } from '../agent-goals';
 import { RECALL_TOOL_NAME, runRecallTool } from '../semantic';
-import {
-  extractHosts,
-  textField,
-  unmentionedHosts,
-  unmentionedWarning,
-} from './url-guard';
 import {
   approveTask,
   completeTask,
@@ -38,6 +36,12 @@ import {
 import type { EngineDeps, EngineEvent, StepDTO } from '../types';
 import { actionHash } from './hash';
 import { evaluate, resolvePhysicalPath } from './policy';
+import {
+  extractHosts,
+  textField,
+  unmentionedHosts,
+  unmentionedWarning,
+} from './url-guard';
 
 const DAY = 24 * 60 * 60 * 1000;
 const ACTIVE_RUN_STATUSES = [
@@ -965,7 +969,7 @@ function safeUtilityArgs(words: string[], workdir: string, home: string) {
           arg.slice(1).includes('e')) ||
         arg === '--regexp' ||
         arg.startsWith('--regexp='),
-  );
+    );
   const positional: string[] = [];
   const values = optionValueFlags[utility] ?? new Set<string>();
   for (let i = 0; i < args.length; i++) {
@@ -1964,9 +1968,16 @@ export function createToolGateway(deps: {
                   required: ['name', 'type'],
                   properties: {
                     name: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,39}$' },
-                    type: { type: 'string', enum: ['text', 'number', 'date', 'boolean', 'enum'] },
+                    type: {
+                      type: 'string',
+                      enum: ['text', 'number', 'date', 'boolean', 'enum'],
+                    },
                     required: { type: 'boolean' },
-                    values: { type: 'array', maxItems: 50, items: { type: 'string', maxLength: 80 } },
+                    values: {
+                      type: 'array',
+                      maxItems: 50,
+                      items: { type: 'string', maxLength: 80 },
+                    },
                   },
                 },
               },
@@ -1988,7 +1999,8 @@ export function createToolGateway(deps: {
         },
         {
           name: 'records_update',
-          description: 'Altere campos de um registro (mesclados aos existentes).',
+          description:
+            'Altere campos de um registro (mesclados aos existentes).',
           inputSchema: {
             type: 'object',
             additionalProperties: false,
@@ -2032,7 +2044,10 @@ export function createToolGateway(deps: {
                   required: ['field', 'op', 'value'],
                   properties: {
                     field: { type: 'string' },
-                    op: { type: 'string', enum: ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains'] },
+                    op: {
+                      type: 'string',
+                      enum: ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains'],
+                    },
                     value: {},
                   },
                 },
@@ -2048,7 +2063,10 @@ export function createToolGateway(deps: {
                 additionalProperties: false,
                 required: ['op'],
                 properties: {
-                  op: { type: 'string', enum: ['count', 'sum', 'avg', 'min', 'max'] },
+                  op: {
+                    type: 'string',
+                    enum: ['count', 'sum', 'avg', 'min', 'max'],
+                  },
                   field: { type: 'string' },
                   groupBy: { type: 'string' },
                 },
@@ -2901,9 +2919,15 @@ export function createToolGateway(deps: {
       taskId = run.taskId;
       if (action === 'create_task') {
         const [parentTask] = run.taskId
-          ? await db.select({ eventDepth: schema.tasks.eventDepth }).from(schema.tasks).where(and(
-              eq(schema.tasks.id, run.taskId), eq(schema.tasks.orgId, ctx.orgId),
-            ))
+          ? await db
+              .select({ eventDepth: schema.tasks.eventDepth })
+              .from(schema.tasks)
+              .where(
+                and(
+                  eq(schema.tasks.id, run.taskId),
+                  eq(schema.tasks.orgId, ctx.orgId),
+                ),
+              )
           : [];
         if (run.taskId && !parentTask)
           throw new Error(
@@ -3808,11 +3832,24 @@ export function createToolGateway(deps: {
         ),
       );
     if (!run || run.reason === 'verify')
-      return { content: 'A execução não permite atualizar objetivos.', isError: true };
-    const result = await runAgentGoalTool(db, { orgId: ctx.orgId, agentId: ctx.agentId }, name, input);
+      return {
+        content: 'A execução não permite atualizar objetivos.',
+        isError: true,
+      };
+    const result = await runAgentGoalTool(
+      db,
+      { orgId: ctx.orgId, agentId: ctx.agentId },
+      name,
+      input,
+    );
     if (!result.isError) {
       const goalId = (input as { goalId: string }).goalId;
-      await events.publish({ type: 'agent.goal.updated', orgId: ctx.orgId, agentId: ctx.agentId, goalId });
+      await events.publish({
+        type: 'agent.goal.updated',
+        orgId: ctx.orgId,
+        agentId: ctx.agentId,
+        goalId,
+      });
     }
     return result;
   }
@@ -4204,7 +4241,8 @@ export function createToolGateway(deps: {
       return callYardRequestApproval(ctx, req.input);
     if (name === 'desktop_request_session')
       return callDesktopRequestSession(ctx, req.input);
-    if (name === 'request_human_help') return callRequestHumanHelp(ctx, req.input);
+    if (name === 'request_human_help')
+      return callRequestHumanHelp(ctx, req.input);
     if (
       name === 'create_task' ||
       name === 'complete_task' ||
@@ -4644,7 +4682,10 @@ export function createToolGateway(deps: {
       try {
         const url = new URL(String(value));
         if (!['http:', 'https:'].includes(url.protocol)) return null;
-        return { host: url.hostname.toLowerCase(), clean: `${url.origin}${url.pathname}` };
+        return {
+          host: url.hostname.toLowerCase(),
+          clean: `${url.origin}${url.pathname}`,
+        };
       } catch {
         return null;
       }
@@ -4751,7 +4792,9 @@ export function createToolGateway(deps: {
           )
           .returning({ id: schema.approvals.id });
         if (claimed)
-          return { status: decided.status as 'approved' | 'denied' | 'expired' };
+          return {
+            status: decided.status as 'approved' | 'denied' | 'expired',
+          };
       }
       if ((await pendingCount(tx, ctx)) >= 3)
         return { status: 'limit' as const };
@@ -5341,9 +5384,9 @@ export function createToolGateway(deps: {
         throw new GatewayError('Conflict', 'already_decided');
       if (row.expiresAt.getTime() <= clock().getTime())
         throw new GatewayError('Conflict', 'expired');
-      const isScreenTool = (SCREEN_APPROVAL_TOOLS as readonly string[]).includes(
-        row.toolName,
-      );
+      const isScreenTool = (
+        SCREEN_APPROVAL_TOOLS as readonly string[]
+      ).includes(row.toolName);
       if (isScreenTool && input.rememberRule !== undefined)
         throw new GatewayError(
           'ValidationError',
@@ -5479,17 +5522,15 @@ export function createToolGateway(deps: {
             'Agent has reached the 50 rule limit',
           );
         ruleId = newId();
-        await tx
-          .insert(schema.agentRules)
-          .values({
-            id: ruleId,
-            orgId: input.orgId,
-            agentId: run.agentId,
-            text: input.rememberRule.trim(),
-            authorMemberId: input.memberId,
-            source: 'approval_denial',
-            sourceId: row.id,
-          });
+        await tx.insert(schema.agentRules).values({
+          id: ruleId,
+          orgId: input.orgId,
+          agentId: run.agentId,
+          text: input.rememberRule.trim(),
+          authorMemberId: input.memberId,
+          source: 'approval_denial',
+          sourceId: row.id,
+        });
       }
       if (row.toolName === 'add_rule' && input.decision === 'approve') {
         const data = asRecord(row.input);

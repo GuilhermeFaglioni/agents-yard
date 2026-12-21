@@ -357,9 +357,7 @@ export function Sidebar(p: SidebarProps) {
                 <Coins size={16} aria-hidden="true" />
               </span>
             ),
-            badge: p.costAlerts
-              ? { n: p.costAlerts, tone: 'warn' }
-              : undefined,
+            badge: p.costAlerts ? { n: p.costAlerts, tone: 'warn' } : undefined,
           })}
         </Section>
 

@@ -170,14 +170,18 @@ describe('A9 · progresso do objetivo (fatia 2)', () => {
     expect(input.type).toBe('number');
     fireEvent.change(input, { target: { value: '60' } });
     await waitFor(() =>
-      expect(updateGoal).toHaveBeenCalledWith('o1', 'a3', expect.any(String), { progress: 60 }),
+      expect(updateGoal).toHaveBeenCalledWith('o1', 'a3', expect.any(String), {
+        progress: 60,
+      }),
     );
   });
 
   it('A9: membro sem permissão vê o percentual como texto, sem campo editável', async () => {
     await setup({}, { canManage: false });
     await screen.findByText(ACTIVE);
-    expect(screen.queryByLabelText(T('goalProgressAria', { text: ACTIVE }))).toBeNull();
+    expect(
+      screen.queryByLabelText(T('goalProgressAria', { text: ACTIVE })),
+    ).toBeNull();
     expect(screen.getAllByText(/%$/).length).toBeGreaterThan(0);
   });
 });

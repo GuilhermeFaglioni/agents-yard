@@ -48,8 +48,10 @@
   --ay-signal-fg: #2a2100;
 
   /* Elevação: borda para repouso, sombra só para o que flutua */
-  --ay-shadow-float: 0 1px 2px rgba(11, 38, 74, 0.1), 0 12px 32px -12px rgba(11, 38, 74, 0.28);
-  --ay-shadow-modal: 0 2px 6px rgba(11, 38, 74, 0.12), 0 24px 60px -20px rgba(11, 38, 74, 0.4);
+  --ay-shadow-float:
+    0 1px 2px rgba(11, 38, 74, 0.1), 0 12px 32px -12px rgba(11, 38, 74, 0.28);
+  --ay-shadow-modal:
+    0 2px 6px rgba(11, 38, 74, 0.12), 0 24px 60px -20px rgba(11, 38, 74, 0.4);
 
   /* Lateral esmalte (usados pelo escopo .ay-sb) */
   --ay-rail-fg: #edf2f8;
@@ -101,8 +103,10 @@
   --ay-signal: #fbd530;
   --ay-signal-fg: #2a2100;
 
-  --ay-shadow-float: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px -12px rgba(0, 0, 0, 0.7);
-  --ay-shadow-modal: 0 2px 6px rgba(0, 0, 0, 0.45), 0 24px 60px -20px rgba(0, 0, 0, 0.8);
+  --ay-shadow-float:
+    0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px -12px rgba(0, 0, 0, 0.7);
+  --ay-shadow-modal:
+    0 2px 6px rgba(0, 0, 0, 0.45), 0 24px 60px -20px rgba(0, 0, 0, 0.8);
 
   --ay-rail-hover: rgba(255, 255, 255, 0.06);
   --ay-rail-on: rgba(255, 255, 255, 0.11);
@@ -121,7 +125,9 @@
   --ay-line-6: #0a8fa6;
 
   /* Tipografia: uma família para tudo; mono só para código, caminhos e números */
-  --ay-font-sans: "Atkinson Hyperlegible Next", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --ay-font-sans:
+    "Atkinson Hyperlegible Next", system-ui, -apple-system, "Segoe UI",
+    sans-serif;
   --ay-font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
   /* Escala fixa (razão ~1.14), em rem; o corpo de mensagem é 15px */
   --ay-text-xs: 0.75rem; /* 12 */
@@ -156,8 +162,18 @@
   /* Movimento: informa estado, nunca decora. Entradas em expo-out; sem quique. */
   --ay-ease: cubic-bezier(0.16, 1, 0.3, 1); /* padrão: expo-out */
   --ay-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --ay-ease-in: cubic-bezier(0.7, 0, 0.84, 0); /* saídas: começa devagar e some rápido */
-  --ay-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1); /* movimento contínuo (marcador entre paradas) */
+  --ay-ease-in: cubic-bezier(
+    0.7,
+    0,
+    0.84,
+    0
+  ); /* saídas: começa devagar e some rápido */
+  --ay-ease-in-out: cubic-bezier(
+    0.65,
+    0,
+    0.35,
+    1
+  ); /* movimento contínuo (marcador entre paradas) */
   --ay-dur-fast: 100ms; /* hover, pressionar */
   --ay-dur: 160ms; /* troca de estado */
   --ay-dur-slow: 240ms; /* marcador, cartão */

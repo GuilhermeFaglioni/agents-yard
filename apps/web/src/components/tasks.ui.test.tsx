@@ -9,8 +9,8 @@ import { TaskBoard } from './TaskBoard';
 import { TaskCard } from './TaskCard';
 import { TaskForm } from './TaskForm';
 import {
-  type TaskDetailProps,
   TaskActivityView,
+  type TaskDetailProps,
   TaskDetailView,
 } from './TaskPanel';
 

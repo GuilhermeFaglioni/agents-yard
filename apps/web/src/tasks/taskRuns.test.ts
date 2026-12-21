@@ -2,13 +2,13 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
 import { fetchApi } from '../chat/api';
 import type { TaskRunDTO } from '../chat/types';
+import { applyTaskNotification } from './taskNotice';
 import {
   applyTaskRunsEvent,
   groupRuns,
   roleOfRun,
   taskRunsKey,
 } from './taskRuns';
-import { applyTaskNotification } from './taskNotice';
 
 const originalFetch = globalThis.fetch;
 afterEach(() => {
@@ -101,7 +101,13 @@ describe('notification de tarefa', () => {
   const notify = (n: unknown) => seen.push(n);
   it('notificações de tarefa viram aviso; dm é ignorada', () => {
     seen.length = 0;
-    for (const kind of ['task_done', 'task_blocked', 'task_cancelled', 'task_due', 'task_overdue'] as const)
+    for (const kind of [
+      'task_done',
+      'task_blocked',
+      'task_cancelled',
+      'task_due',
+      'task_overdue',
+    ] as const)
       expect(
         applyTaskNotification({
           event: {

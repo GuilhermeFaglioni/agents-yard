@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { buildRows } from '../chat/rows';
 import { emptyChannelState } from '../chat/reducer';
+import { buildRows } from '../chat/rows';
 import type { MessageDTO } from '../chat/types';
 import { taskFixture } from './fixtures';
 import {
