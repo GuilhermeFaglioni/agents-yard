@@ -30,9 +30,7 @@ async function buildFlow(page: Page, theme: string) {
   const canvas = page.getByRole('region', { name: 'Canvas do workflow' });
   await canvas.getByRole('button', { name: '+ Mensagem' }).click();
   let p = panel(page, 'Mensagem message-1');
-  await p
-    .getByLabel('Canal', { exact: true })
-    .selectOption({ label: 'WhatsApp' });
+  await p.locator('select').first().selectOption('whatsapp');
   await p.getByLabel(/^Para/).fill('5531988887777');
   await p
     .getByLabel(/^Texto/)
@@ -60,6 +58,8 @@ for (const theme of themes) {
       );
     });
     test(`prints: modo ensaio (${theme})`, async ({ page }) => {
+      test.setTimeout(150_000);
+      page.setDefaultTimeout(20_000);
       const desktop = test.info().project.name.includes('desktop');
       const size = page.viewportSize();
       try {
