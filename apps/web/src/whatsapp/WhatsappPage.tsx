@@ -689,7 +689,7 @@ function Outbox({
 }
 
 /** GUI-54 (R12): caixa de envio, agora ou agendado. */
-function Composer({
+export function Composer({
   api,
   orgId,
   conversationId,
@@ -859,7 +859,7 @@ const STATUS_ICON = {
   failed: TriangleAlert,
 } as const;
 
-function MessageBubble({
+export function MessageBubble({
   message,
   mediaUrl,
   group,

@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import type { ChatApi } from './chat/api';
 import type { Realtime } from './chat/realtime';
 import { CostsPage } from './costs/CostsPage';
+import { InboxPage } from './inbox/InboxPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { AppLayout } from './pages/AppLayout';
 import { ChannelPage } from './pages/ChannelPage';
@@ -175,6 +176,12 @@ const costsRoute = createRoute({
   component: CostsPage,
 });
 
+const inboxRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/atendimento',
+  component: InboxPage,
+});
+
 const whatsappRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/whatsapp',
@@ -212,6 +219,7 @@ export const routeTree = rootRoute.addChildren([
     filesRoute,
     costsRoute,
     whatsappRoute,
+    inboxRoute,
     settingsRoute,
   ]),
 ]);
