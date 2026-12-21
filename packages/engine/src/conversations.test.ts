@@ -1,7 +1,11 @@
 import { expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { asc, eq } from 'drizzle-orm';
-import { completeConversationTurn } from './conversations';
+import {
+  type ConversationInference,
+  completeConversationTurn,
+} from './conversations';
+import { createInferenceLayer, type InferenceProvider } from './inference';
 import { createToolGateway, type TurnCtx } from './gateway/gateway';
 import { createEngineFixture } from './test-utils';
 
@@ -499,6 +503,487 @@ it('A6: executeRun de turno com stay_silent encerra a conversa', async () => {
       status: 'stopped',
       endedReason: 'no_reply',
     });
+  } finally {
+    await f.close();
+  }
+});
+
+// ---- Fatia 2 (spec 21): contexto por turno e conversation_control ----
+
+async function runningTurnCtx(
+  f: Fixture,
+  turn: { runId: string; agentId: string },
+): Promise<TurnCtx> {
+  await f.db
+    .update(schema.agentRuns)
+    .set({ status: 'running' })
+    .where(eq(schema.agentRuns.id, turn.runId));
+  return {
+    orgId: f.orgId,
+    runId: turn.runId,
+    agentId: turn.agentId,
+    channelId: f.channelId,
+    triggerMemberId: f.memberId,
+    turnSeq: 1,
+  } as TurnCtx;
+}
+
+async function control(
+  f: Fixture,
+  turn: { runId: string; agentId: string },
+  input: Record<string, unknown>,
+) {
+  const ctx = await runningTurnCtx(f, turn);
+  return gatewayFor(f).call(ctx, { name: 'conversation_control', input });
+}
+
+it('S2-A1: conversation_control só é listada em run de conversa', async () => {
+  const f = await createEngineFixture();
+  try {
+    await addAgent(f, 'logus');
+    const { ctx, conversation } = await start(f, {
+      participants: ['logus'],
+      topic: 'Tema',
+    });
+    const names = async (c: TurnCtx) =>
+      (await gatewayFor(f).listTools(c)).map(({ name }) => name);
+    expect(await names(ctx)).not.toContain('conversation_control');
+    const [t1] = await turns(f, conversation!.id);
+    expect(await names(await runningTurnCtx(f, t1!))).toContain(
+      'conversation_control',
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+it('S2-A2: entrada inválida, next desconhecido/próprio e segunda chamada → isError', async () => {
+  const f = await createEngineFixture();
+  try {
+    await addAgent(f, 'logus');
+    const { conversation } = await start(f, {
+      participants: ['logus'],
+      topic: 'Tema',
+    });
+    const [t1] = await turns(f, conversation!.id);
+    for (const input of [
+      {},
+      { next: 'ninguem' },
+      { next: 'logus' },
+      { summary: '' },
+      { end_reason: 'x'.repeat(301) },
+      { end: 'sim' },
+      { foo: 1 },
+    ])
+      expect(
+        (await control(f, t1!, input)).isError,
+        JSON.stringify(input),
+      ).toBe(true);
+    expect((await control(f, t1!, { summary: 'ok' })).isError).toBe(false);
+    expect((await control(f, t1!, { summary: 'de novo' })).isError).toBe(true);
+    const steps = await f.db
+      .select()
+      .from(schema.agentRunSteps)
+      .where(eq(schema.agentRunSteps.kind, 'conversation_control'));
+    expect(steps).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+it('S2-A3: end encerra a conversa como agreed sem run novo', async () => {
+  const f = await createEngineFixture();
+  try {
+    const logusId = await addAgent(f, 'logus');
+    const { conversation } = await start(f, {
+      participants: ['logus'],
+      topic: 'Tema',
+    });
+    const [t1] = await turns(f, conversation!.id);
+    expect(
+      (await control(f, t1!, { end: true, end_reason: 'Fechamos sexta' }))
+        .isError,
+    ).toBe(false);
+    const jobs = f.queue.jobs.length;
+    const result = await finishTurn(f, t1!.runId, logusId, 'Fechado!');
+    expect(result).toMatchObject({ status: 'done', nextRunId: null });
+    const [done] = await f.db.select().from(schema.conversations);
+    expect(done).toMatchObject({ status: 'done', endedReason: 'agreed' });
+    const list = await turns(f, conversation!.id);
+    expect(list).toHaveLength(1);
+    expect(list[0]!.decision).toMatchObject({ endReason: 'Fechamos sexta' });
+    expect(f.queue.jobs.length).toBe(jobs);
+  } finally {
+    await f.close();
+  }
+});
+
+it('S2-A4: next vence menção e round-robin', async () => {
+  const f = await createEngineFixture();
+  try {
+    const logusId = await addAgent(f, 'logus');
+    const designId = await addAgent(f, 'design');
+    const { conversation } = await start(f, {
+      participants: ['logus', 'design'],
+      topic: 'Tema',
+    });
+    const [t1] = await turns(f, conversation!.id);
+    expect((await control(f, t1!, { next: 'design' })).isError).toBe(false);
+    await finishTurn(f, t1!.runId, logusId, '@yardie, e você?');
+    const list = await turns(f, conversation!.id);
+    expect(list[1]).toMatchObject({ agentId: designId });
+    expect(list[0]!.decision).toMatchObject({
+      provider: 'rules',
+      next: designId,
+      reason: 'control',
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it('S2-A5/A6: resumo persiste e o prompt seguinte traz resumo e falas anteriores', async () => {
+  const prompts: string[] = [];
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run(turn) {
+      prompts.push(turn.prompt);
+      yield { type: 'done', text: `Fala ${prompts.length}.`, sessionId: null };
+    },
+  }));
+  try {
+    const [yardie] = await f.db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.id, f.yardieId));
+    const logusId = await addAgent(f, 'logus');
+    await f.db
+      .update(schema.agents)
+      .set({ machineId: yardie!.machineId })
+      .where(eq(schema.agents.id, logusId));
+    const { conversation } = await start(f, {
+      participants: ['logus'],
+      topic: 'Tema',
+      max_rounds: 4,
+    });
+    const [t1] = await turns(f, conversation!.id);
+    expect(
+      (await control(f, t1!, { summary: 'Sexta é a data provável.' })).isError,
+    ).toBe(false);
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'queued' })
+      .where(eq(schema.agentRuns.id, t1!.runId));
+    await f.engine.executeRun(t1!.runId);
+    const [after] = await f.db.select().from(schema.conversations);
+    expect(after!.summary).toMatchObject({ text: 'Sexta é a data provável.' });
+    const list = await turns(f, conversation!.id);
+    await f.engine.executeRun(list[1]!.runId);
+    expect(prompts[1]).toContain('Resumo até aqui: "Sexta é a data provável."');
+    expect(prompts[1]).toContain('Falas desta conversa:');
+    expect(prompts[1]).toContain('[@logus] Fala 1.');
+    expect(prompts[1]).toContain('conversation_control');
+    expect(prompts[1]).toContain('não use `delegate` nem `start_conversation`');
+  } finally {
+    await f.close();
+  }
+});
+
+// ---- Passo 12 · 23: inferência no orquestrador ----
+
+function fakeProvider(
+  answers: (req: Parameters<InferenceProvider['infer']>[0]) => {
+    next?: [string, number];
+    met?: number;
+  },
+  seen: { calls: number; state: string } = { calls: 0, state: '' },
+): InferenceProvider {
+  return {
+    id: 'fake',
+    async infer(req) {
+      seen.calls++;
+      seen.state = req.state;
+      const a = answers(req);
+      return {
+        provider: 'fake',
+        answers: [
+          ...(a.next
+            ? [{ id: 'next_speaker', choice: a.next[0], confidence: a.next[1] }]
+            : []),
+          ...(a.met !== undefined
+            ? [{ id: 'objective_met', value: a.met, confidence: 0.9 }]
+            : []),
+        ],
+      };
+    },
+  };
+}
+
+async function threeWay(f: Fixture, objective?: string) {
+  const logusId = await addAgent(f, 'logus');
+  const zedId = await addAgent(f, 'zed');
+  const { conversation } = await start(f, {
+    participants: ['logus', 'zed'],
+    topic: 'Lançamento',
+    ...(objective ? { objective } : {}),
+    max_rounds: 6,
+  });
+  const [t1] = await turns(f, conversation!.id);
+  return { logusId, zedId, conversation: conversation!, t1: t1! };
+}
+
+async function finishWith(
+  f: Fixture,
+  t: { runId: string; agentId: string },
+  body: string,
+  inference?: ConversationInference | null,
+) {
+  const messageId = await agentMessage(f, t.agentId, t.runId, body);
+  return f.db.transaction((tx) =>
+    completeConversationTurn(tx, f.queue, {
+      runId: t.runId,
+      messageId,
+      replyBody: body,
+      ...(inference ? { inference } : {}),
+    }),
+  );
+}
+
+const infer = (
+  next: string | undefined,
+  confidence = 0.9,
+  extra: Partial<ConversationInference> = {},
+): ConversationInference => ({
+  provider: 'fake',
+  ...(next ? { next: { agentId: next, confidence } } : {}),
+  fellBack: [],
+  ...extra,
+});
+
+it('A1/A2: inferência escolhe o próximo; menção e controle vencem', async () => {
+  const f = await createEngineFixture();
+  try {
+    const { zedId, t1 } = await threeWay(f);
+    // t1 é o primeiro participante (zed ou logus); rodízio levaria ao seguinte.
+    const target = zedId === t1.agentId ? f.yardieId : zedId;
+    await finishWith(f, t1, 'Sem menção.', infer(target));
+    const [d1] = await turns(f, t1.conversationId);
+    expect(d1!.decision).toMatchObject({
+      provider: 'fake',
+      next: target,
+      reason: 'inference',
+      confidence: 0.9,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it('A2: menção vence inferência', async () => {
+  const f = await createEngineFixture();
+  try {
+    const { logusId, zedId, t1 } = await threeWay(f);
+    const mention = t1.agentId === logusId ? 'zed' : 'logus';
+    const mentionId = mention === 'zed' ? zedId : logusId;
+    const other = [f.yardieId, logusId, zedId].find(
+      (id) => id !== t1.agentId && id !== mentionId,
+    )!;
+    await finishWith(f, t1, `Passo para @${mention}.`, infer(other));
+    const list = await turns(f, t1.conversationId);
+    expect(list[1]!.agentId).toBe(mentionId);
+    expect(list[0]!.decision).toMatchObject({ reason: 'mention' });
+  } finally {
+    await f.close();
+  }
+});
+
+it('A3: baixa confiança (fallback) e provider ausente caem no rodízio', async () => {
+  const f = await createEngineFixture();
+  try {
+    const { t1 } = await threeWay(f);
+    await finishWith(
+      f,
+      t1,
+      'Sem menção.',
+      infer(f.yardieId, 0.1, { fellBack: ['next_speaker'] }),
+    );
+    const list = await turns(f, t1.conversationId);
+    expect(list[0]!.decision).toMatchObject({ reason: 'round_robin' });
+  } finally {
+    await f.close();
+  }
+});
+
+it('A4: objective_met alto encerra com objective_met; com fallback segue', async () => {
+  const f = await createEngineFixture();
+  try {
+    const { t1, conversation } = await threeWay(f, 'Escolher um dia');
+    const result = await finishWith(
+      f,
+      t1,
+      'Fechamos sexta.',
+      infer(undefined, 0.9, { objectiveMet: { value: 1, confidence: 0.9 } }),
+    );
+    expect(result).toMatchObject({ status: 'done', nextRunId: null });
+    const [after] = await f.db
+      .select()
+      .from(schema.conversations)
+      .where(eq(schema.conversations.id, conversation.id));
+    expect(after).toMatchObject({
+      status: 'done',
+      endedReason: 'objective_met',
+    });
+    const [d] = await turns(f, conversation.id);
+    expect(d!.decision).toMatchObject({ provider: 'fake', reason: 'objective_met' });
+  } finally {
+    await f.close();
+  }
+});
+
+it('A4: objective_met em fallback não encerra', async () => {
+  const f = await createEngineFixture();
+  try {
+    const { t1 } = await threeWay(f, 'Escolher um dia');
+    const result = await finishWith(
+      f,
+      t1,
+      'Talvez.',
+      infer(undefined, 0.9, {
+        objectiveMet: { value: 1, confidence: 1 },
+        fellBack: ['objective_met'],
+      }),
+    );
+    expect(result).toMatchObject({ status: 'active' });
+  } finally {
+    await f.close();
+  }
+});
+
+it('A5: sem inferência o comportamento é o rodízio de antes', async () => {
+  const f = await createEngineFixture();
+  try {
+    const { t1 } = await threeWay(f);
+    await finishWith(f, t1, 'Sem menção.');
+    const list = await turns(f, t1.conversationId);
+    expect(list[0]!.decision).toMatchObject({
+      provider: 'rules',
+      reason: 'round_robin',
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it('inferConversationDecision: pergunta handles sem o atual, monta o estado e devolve o resultado', async () => {
+  const seen = { calls: 0, state: '' };
+  let questions: string[] = [];
+  const layer = createInferenceLayer({
+    primary: {
+      id: 'fake',
+      async infer(req) {
+        seen.calls++;
+        seen.state = req.state;
+        questions = req.questions.map((q) => q.id);
+        return {
+          provider: 'fake',
+          answers: [{ id: 'next_speaker', choice: 'zed', confidence: 0.95 }],
+        };
+      },
+    },
+  });
+  const f = await createEngineFixture();
+  try {
+    const { zedId, t1 } = await threeWay(f);
+    const { inferConversationDecision } = await import('./conversations');
+    const result = await inferConversationDecision(f.db, layer, {
+      runId: t1.runId,
+      replyBody: 'Minha fala.',
+    });
+    expect(questions).toEqual(['next_speaker']);
+    expect(seen.state).toContain('Lançamento');
+    expect(seen.state).toContain('Minha fala.');
+    expect(result?.provider).toBe('fake');
+    if (t1.agentId !== zedId) expect(result?.next?.agentId).toBe(zedId);
+    expect(
+      await inferConversationDecision(f.db, undefined, {
+        runId: t1.runId,
+        replyBody: 'x',
+      }),
+    ).toBeNull();
+    expect(
+      await inferConversationDecision(f.db, layer, {
+        runId: newId(),
+        replyBody: 'x',
+      }),
+    ).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
+it('A3: provider que lança vira rodízio (executeRun) e A6: inferência roda fora da transação', async () => {
+  let locked = 'none' as 'free' | 'blocked' | 'none';
+  let dbRef: Fixture['db'] | null = null;
+  let convId = '';
+  const layer = createInferenceLayer({
+    primary: {
+      id: 'fake',
+      async infer() {
+        try {
+          await dbRef!.transaction(async (tx) => {
+            await tx
+              .select()
+              .from(schema.conversations)
+              .where(eq(schema.conversations.id, convId))
+              .for('update', { noWait: true });
+          });
+          locked = 'free';
+        } catch {
+          locked = 'blocked';
+        }
+        return {
+          provider: 'fake',
+          answers: [{ id: 'next_speaker', choice: 'zed', confidence: 0.95 }],
+        };
+      },
+    },
+  });
+  const f = await createEngineFixture(
+    () => ({
+      kind: 'claude_code',
+      async *run() {
+        yield { type: 'done', text: 'Sem menção aqui.', sessionId: null };
+      },
+    }),
+    { inference: layer },
+  );
+  try {
+    dbRef = f.db;
+    const zedId = await addAgent(f, 'zed');
+    const [yardie] = await f.db
+      .select()
+      .from(schema.agents)
+      .where(eq(schema.agents.id, f.yardieId));
+    await f.db
+      .update(schema.agents)
+      .set({ machineId: yardie!.machineId })
+      .where(eq(schema.agents.id, zedId));
+    const logusId = await addAgent(f, 'logus');
+    await f.db
+      .update(schema.agents)
+      .set({ machineId: yardie!.machineId })
+      .where(eq(schema.agents.id, logusId));
+    const { conversation } = await start(f, {
+      participants: ['logus', 'zed'],
+      topic: 'Tema',
+      max_rounds: 6,
+    });
+    convId = conversation!.id;
+    const [t1] = await turns(f, convId);
+    await f.engine.executeRun(t1!.runId);
+    expect(locked).toBe('free');
+    const [d] = await turns(f, convId);
+    expect(d!.decision).toMatchObject({ provider: 'fake', reason: 'inference' });
   } finally {
     await f.close();
   }

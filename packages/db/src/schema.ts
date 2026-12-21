@@ -1292,7 +1292,7 @@ export const agentRunSteps = pgTable(
     check('agent_run_steps_seq_check', sql`${table.seq} >= 1`),
     check(
       'agent_run_steps_kind_check',
-      sql`${table.kind} in ('context', 'model_call', 'message', 'error', 'tool_call', 'tool_result', 'approval', 'question', 'silent', 'delegate', 'task', 'message_sent', 'memory_updated', 'team_memory_updated', 'skill_used', 'screenshot')`,
+      sql`${table.kind} in ('context', 'model_call', 'message', 'error', 'tool_call', 'tool_result', 'approval', 'question', 'silent', 'delegate', 'task', 'message_sent', 'memory_updated', 'team_memory_updated', 'skill_used', 'screenshot', 'conversation_control')`,
     ),
   ],
 );

@@ -9,6 +9,7 @@ import {
   createToolGateway,
   GatewayError,
   graphileTaskList,
+  inferenceLayerFromEnv,
 } from '@agents-yard/engine';
 import { embedderFromEnv } from '@agents-yard/providers';
 import { and, eq, isNull } from 'drizzle-orm';
@@ -347,6 +348,7 @@ const engine = createEngine({
   queue,
   gateway,
   embedder,
+  inference: inferenceLayerFromEnv(process.env),
   cleanupDevWorktree: async (orgId, teamId, rootTaskId) => {
     const result = await hub.gitWorktreeRemove(orgId, { teamId, rootTaskId });
     if (!result.ok)

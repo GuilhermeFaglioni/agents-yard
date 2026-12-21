@@ -30,6 +30,7 @@ import { roundUsd } from './costs';
 import { approvalDeliveryLine } from './gateway/gateway';
 import {
   completeConversationTurn,
+  inferConversationDecision,
   conversationPromptLines,
 } from './conversations';
 import { discoverOAuth, refreshOAuthToken } from './mcp-oauth';
@@ -1666,6 +1667,7 @@ async function commitTurn({
   finalText,
   clock,
   gateway,
+  inference,
   attempt,
   events,
 }: {
@@ -1683,9 +1685,18 @@ async function commitTurn({
   finalText: string;
   clock: () => Date;
   gateway: EngineDeps['gateway'];
+  inference?: EngineDeps['inference'];
   attempt: number;
   events: EngineDeps['events'];
 }) {
+  // Rede fora da transação: nenhum lock de linha é segurado durante a chamada.
+  const conversationInference =
+    run.reason === 'conversation' && finalText.trim()
+      ? await inferConversationDecision(db, inference, {
+          runId,
+          replyBody: truncateReply(finalText.trim()),
+        })
+      : null;
   let closePublisher: (() => Promise<void>) | undefined;
   let cascadePublisher: (() => Promise<void>) | undefined;
   const result = await db.transaction(async (tx) => {
@@ -2015,6 +2026,7 @@ async function commitTurn({
             runId,
             messageId,
             replyBody: messageId ? truncateReply(finalText.trim()) : '',
+            inference: messageId ? conversationInference : null,
           })
         : null;
     const firstStepSeq = await nextStepSeq(tx, runId);
@@ -2175,6 +2187,7 @@ export function createRunHandlers({
   clock = () => new Date(),
   retryDelaysMs = [5000, 30000, 120000],
   gateway,
+  inference,
 }: EngineDeps) {
   const activeRunAbortControllers = new Map<string, AbortController>();
   const cancelTaskRuns = (runIds: string[]) => {
@@ -3520,6 +3533,7 @@ export function createRunHandlers({
         finalText,
         clock,
         gateway,
+        inference,
         attempt,
         events,
       });

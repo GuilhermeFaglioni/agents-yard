@@ -1106,7 +1106,8 @@ export type ToolDef = {
     | 'request_human_help'
     | 'desktop_request_session'
     | WhatsappToolName
-    | 'start_conversation';
+    | 'start_conversation'
+    | 'conversation_control';
   description: string;
   inputSchema: Record<string, unknown>;
 };
@@ -1195,7 +1196,7 @@ async function insertStep(
   tx: Tx,
   orgId: string,
   runId: string,
-  kind: 'approval' | 'question' | 'silent',
+  kind: 'approval' | 'question' | 'silent' | 'conversation_control',
   data: Record<string, unknown>,
 ) {
   await tx.insert(schema.agentRunSteps).values({
@@ -2411,6 +2412,28 @@ export function createToolGateway(deps: {
           },
         },
       });
+    if (run && run.reason === 'conversation') {
+      const [turn] = await db
+        .select({ id: schema.conversationTurns.id })
+        .from(schema.conversationTurns)
+        .where(eq(schema.conversationTurns.runId, ctx.runId));
+      if (turn)
+        tools.push({
+          name: 'conversation_control',
+          description:
+            'Controle da conversa entre agentes: escolha quem fala em seguida (next), encerre quando o objetivo foi cumprido (end) e atualize o resumo (summary). Depois escreva sua fala como texto final.',
+          inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              next: { type: 'string', pattern: '^[a-z0-9_]{2,32}$' },
+              end: { type: 'boolean' },
+              end_reason: { type: 'string', maxLength: 300 },
+              summary: { type: 'string', minLength: 1, maxLength: 1500 },
+            },
+          },
+        });
+    }
     return tools;
   }
 
@@ -4593,6 +4616,120 @@ export function createToolGateway(deps: {
         content: `Conversa iniciada com ${outcome.handles.map((handle) => `@${handle}`).join(', ')}; @${outcome.firstHandle} fala primeiro. O sistema passa a vez sozinho: termine seu turno agora sem escrever nada.`,
         isError: false,
       };
+    }
+    if (name === 'conversation_control') {
+      const data = asRecord(req.input);
+      const keys = Object.keys(data);
+      const len = (value: string) => Array.from(value).length;
+      if (
+        keys.length < 1 ||
+        keys.some(
+          (key) => !['next', 'end', 'end_reason', 'summary'].includes(key),
+        ) ||
+        (data.next !== undefined &&
+          (typeof data.next !== 'string' ||
+            !/^[a-z0-9_]{2,32}$/.test(data.next))) ||
+        (data.end !== undefined && typeof data.end !== 'boolean') ||
+        (data.end_reason !== undefined &&
+          (typeof data.end_reason !== 'string' ||
+            len(data.end_reason) > 300)) ||
+        (data.summary !== undefined &&
+          (typeof data.summary !== 'string' ||
+            len(data.summary.trim()) < 1 ||
+            len(data.summary) > 1500))
+      )
+        return {
+          content:
+            'Entrada inválida para conversation_control: informe ao menos um de next (handle), end (boolean), end_reason (até 300) ou summary (1 a 1500 caracteres).',
+          isError: true,
+        };
+      const outcome = await db.transaction(async (tx) => {
+        await lockRun(tx, ctx.runId);
+        const [run] = await tx
+          .select()
+          .from(schema.agentRuns)
+          .where(
+            and(
+              eq(schema.agentRuns.id, ctx.runId),
+              eq(schema.agentRuns.orgId, ctx.orgId),
+              eq(schema.agentRuns.agentId, ctx.agentId),
+              eq(schema.agentRuns.status, 'running'),
+            ),
+          );
+        if (!run || run.turnSeq !== ctx.turnSeq)
+          return { error: 'A execução não está ativa.' };
+        const [turn] = await tx
+          .select({ conversationId: schema.conversationTurns.conversationId })
+          .from(schema.conversationTurns)
+          .where(eq(schema.conversationTurns.runId, ctx.runId));
+        if (run.reason !== 'conversation' || !turn)
+          return {
+            error: 'conversation_control só existe em turnos de conversa.',
+          };
+        const previous = await tx
+          .select({ data: schema.agentRunSteps.data })
+          .from(schema.agentRunSteps)
+          .where(
+            and(
+              eq(schema.agentRunSteps.runId, ctx.runId),
+              eq(schema.agentRunSteps.kind, 'conversation_control'),
+            ),
+          );
+        if (
+          previous.some((step) => asRecord(step.data).turnSeq === ctx.turnSeq)
+        )
+          return {
+            error:
+              'conversation_control já foi usada neste turno; escreva sua fala agora.',
+          };
+        const [conversation] = await tx
+          .select()
+          .from(schema.conversations)
+          .where(eq(schema.conversations.id, turn.conversationId));
+        const step: Record<string, unknown> = { turnSeq: ctx.turnSeq };
+        if (typeof data.next === 'string') {
+          const rows = await tx
+            .select({ id: schema.agents.id, handle: schema.agents.handle })
+            .from(schema.agents)
+            .where(
+              and(
+                inArray(
+                  schema.agents.id,
+                  conversation?.participantAgentIds ?? [],
+                ),
+                eq(schema.agents.handle, data.next),
+                isNull(schema.agents.deletedAt),
+              ),
+            );
+          const target = rows[0];
+          if (!target || target.id === ctx.agentId)
+            return {
+              error: `next deve ser outro participante da conversa; @${data.next} não é.`,
+            };
+          step.next = target.id;
+          step.nextHandle = target.handle;
+        }
+        if (typeof data.end === 'boolean') step.end = data.end;
+        if (typeof data.end_reason === 'string')
+          step.endReason = data.end_reason.trim();
+        if (typeof data.summary === 'string')
+          step.summary = data.summary.trim();
+        await insertStep(
+          tx,
+          ctx.orgId,
+          ctx.runId,
+          'conversation_control',
+          step,
+        );
+        return { ok: true as const };
+      });
+      return 'error' in outcome
+        ? { content: outcome.error, isError: true }
+        : {
+            content:
+              'Controle registrado. Agora escreva sua fala como texto final da resposta.',
+            isError: false,
+          };
     }
     if (name === 'delegate') {
       if (!ctx.channelId)

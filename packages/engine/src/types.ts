@@ -505,4 +505,6 @@ export type EngineDeps = {
   messaging?: WorkflowMessageSender;
   /** Embedder da busca semântica (GUI-31); padrão: hash local. */
   embedder?: import('@agents-yard/providers').Embedder;
+  /** Camada de inferência das conversas entre agentes (passo 12 · 23); sem ela, só regras. */
+  inference?: import('./inference').InferenceLayer;
 };

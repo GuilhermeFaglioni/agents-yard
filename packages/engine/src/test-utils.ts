@@ -5,7 +5,7 @@ import type { EngineDeps } from './types';
 
 export async function createEngineFixture(
   brainFor?: (agent: typeof schema.agents.$inferSelect) => Brain,
-  extra: Pick<Partial<EngineDeps>, 'messaging'> = {},
+  extra: Pick<Partial<EngineDeps>, 'messaging' | 'inference'> = {},
 ) {
   const db = await createTestDb();
   const orgId = newId();
