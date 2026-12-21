@@ -673,5 +673,19 @@ GUI-68 (Decidir com IA, Ferramenta, Aprovação humana, Mensagem), branch `claud
   (o GitHub não deixa retargetá-los sem commits novos). Linear: GUI-40/41/42/45/46/49/51/52/60/68 e a mãe
   GUI-43 em Done.
 
-Próxima: GUI-69 (A12 no CI), WhatsApp (GUI-54/55/56 sobre o #23 rebaseado), depois a fase "Próximo" (GUI-53, 61, 62) e o resto
+## GUI-69 · A12 do runner no CI (sessão de 21/12/2026)
+- Spec `docs/specs/estabilidade/03-a12-no-ci.md`. Causa medida no próprio runner do GitHub com um traço
+  temporário: `ubuntu-latest` é Ubuntu 26.04, com coreutils do uutils 0.10, cujo `mkdir` não é atômico (dois
+  processos simultâneos podem criar a mesma pasta; 70/400 pares). A trava do CLI falso do A12 era esse
+  `mkdir`, então nunca acusava sobreposição; o agendador estava certo.
+- Correção: o CLI falso do A12 é o próprio binário de teste (`TestA12FakeClaudeProcess`, via script que só faz
+  `exec`), com trava `os.Mkdir` e encontro por `os.ReadDir`. Em falha o teste mostra o traço do CLI falso.
+- Provas: no runner do GitHub (uutils 0.10), workflow temporário já removido: `-count=50 -race` 50/50, `-cpu 1`
+  20/20, pacote `-count=3` verde (o teste antigo falhou 5/5 ali). Local: as mesmas contagens, e com uutils 0.10 no PATH; o teste
+  antigo falha com o uutils 0.10 local; com as duas camadas de série desligadas o novo acusa "same session
+  overlapped".
+- Lição para outros testes com CLI falso em `sh`: no CI as ferramentas são uutils; não usar `mkdir`/`ls`
+  como trava ou contador entre processos.
+
+Próxima: WhatsApp (GUI-54/55/56 sobre o #23 rebaseado), depois a fase "Próximo" (GUI-53, 61, 62) e o resto
 do backlog que dependia dos workflows.
