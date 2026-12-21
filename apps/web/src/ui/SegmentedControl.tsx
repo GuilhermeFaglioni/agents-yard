@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
+import { useWheelScrollX } from './useWheelScrollX';
 
 export type SegmentItem = { id: string; label: string };
 
@@ -22,6 +23,9 @@ export function SegmentedControl({
 }) {
   const [box, setBox] = useState({ x: 0, w: 0 });
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  // Sem touchpad, a roda do mouse rola as abas na horizontal.
+  useWheelScrollX(listRef, scrollable);
   const index = Math.max(
     0,
     items.findIndex((i) => i.id === value),
@@ -66,6 +70,7 @@ export function SegmentedControl({
   };
   return (
     <div
+      ref={listRef}
       className={scrollable ? 'ay-seg sc' : 'ay-seg'}
       role="tablist"
       aria-label={ariaLabel}

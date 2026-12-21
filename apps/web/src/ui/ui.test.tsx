@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, jest, mock } from 'bun:test';
 import { useState } from 'react';
 import { I18nextProvider } from 'react-i18next';
 import i18n from '../i18n';
+import { wheelToScrollLeft } from './useWheelScrollX';
 import { Button } from './Button';
 import { Dialog } from './Dialog';
 import { Modal } from './Modal';
@@ -266,5 +267,29 @@ describe('Switch, Tag, Skeleton', () => {
     expect(el.getAttribute('aria-hidden')).toBe('true');
     expect(el.className).toContain('ay-skel');
     expect(el.style.width).toBe('120px');
+  });
+});
+
+describe('wheelToScrollLeft (roda do mouse rola faixas horizontais)', () => {
+  const strip = (scrollLeft = 0) => ({ scrollLeft, scrollWidth: 500, clientWidth: 200 });
+  const wheel = (deltaY: number, extra: Partial<WheelEvent> = {}) =>
+    ({ deltaX: 0, deltaY, deltaMode: 0, shiftKey: false, ...extra }) as WheelEvent;
+  it('roda vertical vira rolagem horizontal e para na ponta', () => {
+    const el = strip();
+    expect(wheelToScrollLeft(el, wheel(120))).toBe(true);
+    expect(el.scrollLeft).toBe(120);
+    el.scrollLeft = 300;
+    expect(wheelToScrollLeft(el, wheel(120))).toBe(false);
+    expect(el.scrollLeft).toBe(300);
+  });
+  it('não mexe quando não há overflow ou o gesto já é horizontal', () => {
+    const fits = { scrollLeft: 0, scrollWidth: 200, clientWidth: 200 };
+    expect(wheelToScrollLeft(fits, wheel(120))).toBe(false);
+    expect(wheelToScrollLeft(strip(), wheel(5, { deltaX: 80 }))).toBe(false);
+  });
+  it('modo linha multiplica o passo', () => {
+    const el = strip();
+    wheelToScrollLeft(el, wheel(3, { deltaMode: 1 }));
+    expect(el.scrollLeft).toBe(48);
   });
 });

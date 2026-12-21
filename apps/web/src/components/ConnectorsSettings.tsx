@@ -74,6 +74,7 @@ import {
   trustedUnlinked,
 } from './TrustedUnlinked';
 import { Wizard, type WizardStep } from './Wizard';
+import { useWheelScrollX } from '../ui/useWheelScrollX';
 
 export type ConnectorKind = 'all' | 'mcp' | 'cli';
 type Os = 'macos' | 'linux';
@@ -1728,6 +1729,8 @@ export function ConnectorsSection({
   useEffect(() => setFilter(kind ?? 'all'), [kind]);
   const [q, setQ] = useState('');
   const [cat, setCat] = useState<ConnectorCategory | 'all'>('all');
+  const catRef = useRef<HTMLDivElement | null>(null);
+  useWheelScrollX(catRef);
   const [picked, setPicked] = useState<Picked>(null);
   const [adding, setAdding] = useState<ConnectorPresetDTO | null>(null);
   const [custom, setCustom] = useState(false);
@@ -1901,6 +1904,7 @@ export function ConnectorsSection({
           </div>
           {/* biome-ignore lint/a11y/useSemanticElements: filtros de categoria como botões alternáveis */}
           <div
+            ref={catRef}
             className="ay-cat-filter"
             role="group"
             aria-label={t('connCategoryLabel')}
