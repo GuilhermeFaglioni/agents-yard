@@ -1,6 +1,7 @@
 # Passo 12 · Fatia 9 — Presença viva dos agentes (GUI-24)
 
 ## Objetivo
+
 O avatar de cada agente mostra o que ele está fazendo agora, com animação leve e um rótulo legível que
 não depende só de cor: ocioso, na fila, pensando, digitando, usando uma ferramenta, esperando aprovação,
 esperando resposta, esperando outros agentes, bloqueado e offline. Aparece na lateral, no cabeçalho do
@@ -8,6 +9,7 @@ canal, nas mensagens e na ficha do agente. O estado vem do servidor em tempo rea
 `agent.activity`, sem polling). "Bloqueado" leva direto ao pedido de ajuda.
 
 ## Fora de escopo
+
 - Novos desenhos no avatar (`packages/ui`): os estados existentes (idle, running, waiting, typing, done,
   blocked, paused) bastam.
 - Prioridade entre várias runs abertas do mesmo agente: continua valendo a run aberta mais recente.
@@ -16,6 +18,7 @@ canal, nas mensagens e na ficha do agente. O estado vem do servidor em tempo rea
 - Avatares de agentes em listas de tarefa, times e rotinas.
 
 ## Decisões
+
 - `activity.state` continua igual (`idle | working | waiting | offline`), para clientes antigos. O detalhe
   novo é opcional: `activity.detail`, `activity.tool` e `activity.channelId`.
 - Tarefa bloqueada: só conta a tarefa atribuída diretamente ao agente (não a time), e só quando ele não tem
@@ -31,6 +34,7 @@ canal, nas mensagens e na ficha do agente. O estado vem do servidor em tempo rea
   (o avatar já desliga as dele).
 
 ## Requisitos
+
 - R1 (engine): `withActivity` preenche `detail`: run `queued` → `queued`; `running` com um `tool_call` sem
   `tool_result` do mesmo `toolUseId` → `tool` + `tool` (nome); `running` sem ferramenta aberta →
   `thinking`; `waiting_approval` → `approval`; `waiting_input` → `question`; `waiting_agents` → `agents`;
@@ -56,6 +60,7 @@ canal, nas mensagens e na ficha do agente. O estado vem do servidor em tempo rea
 - R8 (web): CSS novo respeita `prefers-reduced-motion`.
 
 ## Contratos
+
 ```ts
 activity: {
   state: 'idle' | 'working' | 'waiting' | 'offline';
@@ -72,6 +77,7 @@ Avatar: idle → idle; queued, thinking, typing, agents → typing; tool → run
 waiting; blocked → blocked; offline → paused.
 
 ## Critérios de aceite
+
 - A1 (R1): run `queued` → `detail: 'queued'`; `running` sem passos → `thinking`.
 - A2 (R1): `running` com `tool_call` aberto → `tool` com o nome; depois do `tool_result` → `thinking`.
 - A3 (R1): `waiting_approval`, `waiting_input`, `waiting_agents` → `approval`, `question`, `agents`.
@@ -96,6 +102,7 @@ waiting; blocked → blocked; offline → paused.
 - A15 (R8): o CSS novo tem regra de `prefers-reduced-motion` que desliga as animações do ponto.
 
 ## Seams
+
 - Engine: `packages/engine/src/agents.ts` (`withActivity`, `redactActivity`), `types.ts`; testes em
   `packages/engine/src/presenca-viva.test.ts`.
 - Servidor: `apps/server/src/realtime/events.ts` (`publishStepActivity`), `index.ts`, `app.ts`,

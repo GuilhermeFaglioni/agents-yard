@@ -1,15 +1,18 @@
 # Workflows · 04 · Para cada, Juntar, Subworkflow e tratamento de erro (GUI-52)
 
 ## Objetivo
+
 Os nós que tornam o motor "hardcore" e o tratamento de erro no estilo do n8n: repetir um trecho para cada item
 com concorrência, abrir ramos e juntar (todos ou o primeiro), chamar outro workflow com limite de profundidade,
 tentar de novo por nó, seguir por uma porta de erro e disparar um workflow de erro.
 
 ## Fora de escopo
+
 Decidir com IA, Ferramenta, Aprovação humana e Mensagem: viram issue própria (cada um mexe em outra parte do
 produto: gateway de ferramentas, cartões de aprovação, canais). Cancelar uma execução pela tela.
 
 ## Decisões
+
 - **Paralelo = qualquer nó com mais de uma seta de saída** (o motor já roda todas, GUI-49). O nó novo é o
   **Juntar** (`join`), com `mode: 'all' | 'first'`. Ele tem um passo só por execução (`dedupe_key`
   `<run>:join:<nó>`); cada chegada grava `input.arrivals[<nó de origem>]`.
@@ -36,6 +39,7 @@ produto: gateway de ferramentas, cartões de aprovação, canais). Cancelar uma 
   `workflow_run_steps.attempt`.
 
 ## Contratos
+
 - Protocolo: nós `join`, `subworkflow`, `forEach`; campos `retry` e `onError` em qualquer nó; aresta
   `branch: 'error'` só de nó com `onError: 'continue'`; `errorWorkflowId` na definição.
   Constantes `WORKFLOW_MAX_DEPTH = 5`, `WORKFLOW_FOREACH_MAX_ITEMS = 200`.
@@ -43,6 +47,7 @@ produto: gateway de ferramentas, cartões de aprovação, canais). Cancelar uma 
   o workflow de erro no editor.
 
 ## Requisitos
+
 - R1 Para cada respeita a concorrência e junta os resultados na ordem.
 - R2 Juntar `first` segue na primeira chegada e cancela os outros ramos; `all` espera todas as chegadas possíveis.
 - R3 Falha tenta de novo conforme configurado; esgotada, segue pela porta de erro ou falha a execução e dispara o
@@ -52,6 +57,7 @@ produto: gateway de ferramentas, cartões de aprovação, canais). Cancelar uma 
 - R6 O canvas cria e configura os nós novos.
 
 ## Critérios de aceite
+
 - A1 (R5) Definição com os nós novos válida passa; concorrência fora de 1–20, `retry.max` fora de 1–5, seta de
   erro sem `onError: 'continue'` e Juntar com modo desconhecido são recusados.
 - A2 (R1) Para cada sobre 20 itens com concorrência 3 nunca tem mais de 3 filhas rodando e junta 20 resultados

@@ -1,12 +1,14 @@
 # Passo 12 · Fatia 13 — "Meu dia": objetivos, impedimentos, aprovações e entregas (GUI-28)
 
 ## Objetivo
+
 Uma tela por pessoa que responde "o que precisa de mim agora?" sem abrir mais nada: os objetivos de todos
 os agentes dela (progresso e risco), o que está travado e pede decisão, as aprovações pendentes que ela pode
 decidir e as entregas recentes. É o princípio 2 do produto (o humano só é chamado quando importa, com
 contexto suficiente para decidir). Cada pessoa vê só o que é dela; o owner da org pode ver o time.
 
 ## Fora de escopo
+
 - Virar a tela inicial depois do login. A raiz `/` continua indo para o primeiro canal: a suíte E2E
   (`e2e/helpers.ts`, `auth.setup.ts`, `login.spec.ts`) depende disso e não roda neste ambiente. Trocar a
   inicial fica para a GUI-36 (E2E no CI), junto com o ajuste dessas fixtures.
@@ -18,6 +20,7 @@ contexto suficiente para decidir). Cada pessoa vê só o que é dela; o owner da
 - Evento novo de tempo real: a tela revalida com os eventos que já existem.
 
 ## Decisões de produto
+
 - **Quem é "dono" no escopo pessoal (`scope=me`)**: agentes não apagados com `owner_member_id` = a pessoa.
   O owner da org também leva os agentes sem dono (legado), como em `canManageAgent`.
 - **Escopo do time (`scope=team`)**: todos os agentes não apagados da org. Só o owner da org; membro comum
@@ -32,13 +35,14 @@ contexto suficiente para decidir). Cada pessoa vê só o que é dela; o owner da
      (pergunta aberta, tarefa bloqueada atribuída a ele ou run falha).
   2. `stalled`: progresso abaixo de 100 e o objetivo sem atualização há mais de 72 h (`updated_at`).
   3. `on_track`: o resto.
-  A lista vem ordenada por risco (blocked, stalled, on_track) e depois pelo progresso crescente.
+     A lista vem ordenada por risco (blocked, stalled, on_track) e depois pelo progresso crescente.
 - **Entregas**: tarefas `done` nos últimos 7 dias, mais novas primeiro, no máximo 10. Entrega é critério
   cumprido, não "respondi".
 - **Limites**: impedimentos e aprovações até 50 cada (os mais antigos primeiro: quem espera há mais tempo);
   runs falhas só dos últimos 7 dias.
 
 ## Requisitos
+
 - R1 (servidor): `GET /api/orgs/:orgId/my-day?scope=me|team` (padrão `me`) devolve `MyDayDTO`.
   400 `invalid_query` para outro `scope`; 403 `not_member` fora da org; 403 `not_owner` para `scope=team`
   de membro comum.
@@ -75,28 +79,65 @@ contexto suficiente para decidir). Cada pessoa vê só o que é dela; o owner da
   (nunca só cor); progresso com `role="progressbar"`.
 
 ## Contrato
+
 ```ts
 type MyDayRisk = 'blocked' | 'stalled' | 'on_track';
 type MyDayAgent = { id: string; name: string; handle: string };
 type MyDayDTO = {
   scope: 'me' | 'team';
-  goals: Array<{ id: string; agent: MyDayAgent; text: string; progress: number; updatedAt: string; risk: MyDayRisk }>;
+  goals: Array<{
+    id: string;
+    agent: MyDayAgent;
+    text: string;
+    progress: number;
+    updatedAt: string;
+    risk: MyDayRisk;
+  }>;
   blocked: Array<
-    | { kind: 'question'; id: string; agent: MyDayAgent; channelId: string | null; taskId: string | null;
-        question: QuestionDTO; createdAt: string }
-    | { kind: 'task'; id: string; agent: MyDayAgent | null; title: string; channelId: string | null;
-        blocker: { reason: string; needs: string; code: string | null } | null; createdAt: string }
-    | { kind: 'run_failed'; id: string; agent: MyDayAgent; channelId: string; errorCode: string | null;
-        errorMessage: string | null; retryable: boolean; createdAt: string }
+    | {
+        kind: 'question';
+        id: string;
+        agent: MyDayAgent;
+        channelId: string | null;
+        taskId: string | null;
+        question: QuestionDTO;
+        createdAt: string;
+      }
+    | {
+        kind: 'task';
+        id: string;
+        agent: MyDayAgent | null;
+        title: string;
+        channelId: string | null;
+        blocker: { reason: string; needs: string; code: string | null } | null;
+        createdAt: string;
+      }
+    | {
+        kind: 'run_failed';
+        id: string;
+        agent: MyDayAgent;
+        channelId: string;
+        errorCode: string | null;
+        errorMessage: string | null;
+        retryable: boolean;
+        createdAt: string;
+      }
   >;
   approvals: Array<ApprovalDTO & { taskId: string | null; agent: MyDayAgent }>;
-  deliveries: Array<{ id: string; title: string; agent: MyDayAgent | null; channelId: string | null; completedAt: string }>;
+  deliveries: Array<{
+    id: string;
+    title: string;
+    agent: MyDayAgent | null;
+    channelId: string | null;
+    completedAt: string;
+  }>;
 };
 ```
 `createdAt` do item é quando passou a pedir a pessoa (criação da pergunta, `updated_at` da tarefa
 bloqueada, `finished_at` da run). `blocked` vem do mais antigo para o mais novo.
 
 ## Casos de borda
+
 - Agente apagado: some de tudo (objetivos e itens).
 - Pergunta ou aprovação expirada (`expires_at` no passado), mesmo com status `pending`: não aparece.
 - Run falha reexecutada volta a `queued` (mesma linha): sai da lista sozinha.
@@ -104,6 +145,7 @@ bloqueada, `finished_at` da run). `blocked` vem do mais antigo para o mais novo.
   da pessoa (criada por ela ou atribuída a ela) no escopo `me`; no time, só tarefas de agente.
 
 ## Critérios de aceite
+
 - A1 (R1, R2): membro A, com `scope=me`, vê os objetivos ativos do próprio agente e não os do agente de B
   nem objetivos concluídos; owner com `scope=me` vê também o agente sem dono.
 - A2 (R1): owner com `scope=team` vê os objetivos dos agentes de A e de B; membro com `scope=team` recebe
@@ -130,6 +172,7 @@ bloqueada, `finished_at` da run). `blocked` vem do mais antigo para o mais novo.
   sem valor vazio.
 
 ## Seams
+
 - Servidor: `apps/server/src/my-day.ts` (`loadMyDay(db, { orgId, member, scope, now })`, puro sobre o
   banco) e a rota em `apps/server/src/app.ts`. Testes em `apps/server/src/my-day.test.ts` pela rota HTTP
   (`createApp` + PGlite + gateway real).
@@ -139,4 +182,5 @@ bloqueada, `finished_at` da run). `blocked` vem do mais antigo para o mais novo.
   `apps/web/src/pages/passo12.myDay.test.tsx`.
 
 ## Ordem de trabalho (TDD)
+
 Para cada critério: commit `test:` com o teste em vermelho, depois `feat:` mínimo que o torna verde.

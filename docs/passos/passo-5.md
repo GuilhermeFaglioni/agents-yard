@@ -5,6 +5,7 @@ que o design assume: tarefas atribuídas a **agente, time ou pessoa** (sem perte
 líder** e **subtarefas** como tarefas completas.
 
 ## Decisões (dono do produto, 2026-11-18)
+
 - Design: `docs/design/README.md` + wireframes 01–05 são a referência; checklist de
   `docs/design/instrucoes-agente-principal.md` obrigatório em toda fatia de UI; divergência sem justificativa é bloqueante.
 - Tarefa: responsável = agente | time | pessoa; canal vira só **origem** (link). Verificador continua agente.
@@ -17,11 +18,13 @@ líder** e **subtarefas** como tarefas completas.
   filhas ainda abertas.
 
 ## Fatias
+
 1. **01 back** (Luna): modelo e motor (§ contratos).
 2. **02 web estrutura + canal + login** (Sonnet): F1, F2 e login de F5 — independe do back.
 3. **03 web tarefas + agentes/times** (Sonnet): F3 e F4 — depois do 01.
 
 ## Pronto quando
+
 - Todas as telas batem com os wireframes (conferência lado a lado pelo orquestrador); a janela nunca rola; criar = modal; ver/editar = painel.
 - Crio tarefa para o "Time Dev" → o líder distribui em subtarefas para membros → filhas concluem → mãe vai para revisão
   e é aprovada; o quadro "por responsável" mostra tudo.

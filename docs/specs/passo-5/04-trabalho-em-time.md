@@ -6,6 +6,7 @@ os arquivos na própria pasta e o revisor não podia lê-la (pediu aprovação e
 **Dono:** GPT-6 Luna. **Branch:** `passo-5-04-time`.
 
 ## D1 Pasta da tarefa (compartilhada pela árvore)
+
 - Cada tarefa raiz tem `RUNNER_HOME/tasks/<rootTaskId-curto>/` ("pasta da tarefa"). Toda execução `task`/`verify`
   da árvore pode ler e escrever nela; o resto continua igual (cwd = pasta do agente).
 - Protocolo v6: `turn.addDirs?: string[]` (caminhos relativos a RUNNER_HOME, validados pelo runner: só `tasks/<id>`);
@@ -18,6 +19,7 @@ os arquivos na própria pasta e o revisor não podia lê-la (pediu aprovação e
   membros precisam ver ficam aqui." O líder também recebe a instrução de distribuir o trabalho e gravar os entregáveis
   nessa pasta. Verificador lê entregas ali (além da pasta do responsável).
 ## D2 Espera por subtarefas
+
 - Fim de turno de execução `task` cuja tarefa tem filhas abertas (`open|in_progress|in_review|blocked`) e o agente não
   chamou `complete_task`/`report_blocker`: a execução termina `done` **sem lembrete e sem impedimento**; a tarefa fica
   `in_progress` (evento `waiting_children`).
@@ -41,9 +43,11 @@ os arquivos na própria pasta e o revisor não podia lê-la (pediu aprovação e
   dependências terminarem, e usar `resume_task` em vez de deixar uma filha bloqueada. `report_blocker`
   explica que esperar uma irmã é válido porque o líder poderá retomar a tarefa.
 ## D3 Aprovação pendente
+
 - `report_blocker` e `complete_task` num turno que criou aprovação/pergunta ainda pendente → `isError`: "Há um pedido
   de aprovação/pergunta pendente; termine o turno e aguarde a decisão."
 ## Critérios de aceite
+
 - **A1** Argv do runner com `--add-dir` e settings do sandbox incluindo a pasta; runner recusa addDirs fora de `tasks/`.
 - **A2** Gateway: membro da árvore lê/escreve na pasta da tarefa (allow); verify só lê; agente fora da árvore → ask.
 - **A3** Líder distribui e termina → mãe `in_progress` sem lembrete; filhas concluem → líder acordado uma vez com o
@@ -51,4 +55,5 @@ os arquivos na própria pasta e o revisor não podia lê-la (pediu aprovação e
 - **A4** report_blocker após pedir aprovação no mesmo turno → isError.
 - **A5** Paridade do protocolo v6; hello v5 recusado.
 ## Verificação
+
 `bun run typecheck && bun run lint && bun run test` (inclui Go).

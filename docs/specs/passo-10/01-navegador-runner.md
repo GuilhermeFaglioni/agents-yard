@@ -78,23 +78,23 @@ não confiável, produz frames ao vivo e fecha a sessão por ociosidade.
 
 ## Critérios de aceite e testes
 
-| ID | Critério | Teste (`runner/`) |
-|---|---|---|
-| A1 | `browser_open` + `browser_read` devolvem o título e o texto delimitados | `TestA1_OpenRead` (+ `TestA1_RealChromium`, `BROWSER_E2E=1`) |
-| A2 | Perfil por agente: mesmo caminho para o mesmo agente, distinto entre agentes; cookie persiste (real) | `TestA2_ProfileDir`, `TestA2_RealChromiumCookie` |
-| A3b | Outro run do mesmo agente → `browser_busy`; após `run_ended` funciona | `TestA3b_Busy` |
-| A3 | Fecha aos 10 min, no fim do run e no shutdown; relógio congela em approval/help/human | `TestA3_IdleCloses`, `TestA3_FrozenStates`, `TestA3_RunEndedAndShutdown` |
-| A4 | `browser_type` recusa sensível; `browser_read` mascara | `TestA4_TypeSensitive`, `TestA4_ReadMasks` |
-| A5 | Saídas de página delimitadas e delimitadores injetados neutralizados | `TestA5_Delimiters`, `TestA5_AllOutputsWrapped` |
-| A6 | Frames: ≤ 2/s, tamanho, só com espectador e só se mudar, marcador sensível | `TestA6_Frames*` |
-| A7 | `browser_wait_human` | `TestA7_WaitHuman` |
-| A8 | Injeção: domínio fora da lista, URL longa, envio por clique x,y/texto/ref, `\n`, `submit` | `TestA8_*` |
-| A9 | SSRF no proxy (IPs, nomes, rebinding, HTTP e CONNECT) | `TestA9_*` |
-| A10 | Screenshot em bloco de imagem; recusa com foco sensível; evidência | `TestA10_*` |
-| A11 | Caminho > 1024 e query > 512 → `browser_url_invalid` | `TestA11_URLLimits` |
-| A12 | `tools/list`/`browser_disabled`; `mcp.go` aceita lista de blocos | `TestA12_*`, `TestMCPContentBlocks` |
-| A13 | Controle humano e `screen.input` | `TestA13_HumanControl` |
-| A14 | Exclusão de perfil | `TestA14_ProfileDelete` |
+| ID  | Critério                                                                                             | Teste (`runner/`)                                                        |
+| --- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| A1  | `browser_open` + `browser_read` devolvem o título e o texto delimitados                              | `TestA1_OpenRead` (+ `TestA1_RealChromium`, `BROWSER_E2E=1`)             |
+| A2  | Perfil por agente: mesmo caminho para o mesmo agente, distinto entre agentes; cookie persiste (real) | `TestA2_ProfileDir`, `TestA2_RealChromiumCookie`                         |
+| A3b | Outro run do mesmo agente → `browser_busy`; após `run_ended` funciona                                | `TestA3b_Busy`                                                           |
+| A3  | Fecha aos 10 min, no fim do run e no shutdown; relógio congela em approval/help/human                | `TestA3_IdleCloses`, `TestA3_FrozenStates`, `TestA3_RunEndedAndShutdown` |
+| A4  | `browser_type` recusa sensível; `browser_read` mascara                                               | `TestA4_TypeSensitive`, `TestA4_ReadMasks`                               |
+| A5  | Saídas de página delimitadas e delimitadores injetados neutralizados                                 | `TestA5_Delimiters`, `TestA5_AllOutputsWrapped`                          |
+| A6  | Frames: ≤ 2/s, tamanho, só com espectador e só se mudar, marcador sensível                           | `TestA6_Frames*`                                                         |
+| A7  | `browser_wait_human`                                                                                 | `TestA7_WaitHuman`                                                       |
+| A8  | Injeção: domínio fora da lista, URL longa, envio por clique x,y/texto/ref, `\n`, `submit`            | `TestA8_*`                                                               |
+| A9  | SSRF no proxy (IPs, nomes, rebinding, HTTP e CONNECT)                                                | `TestA9_*`                                                               |
+| A10 | Screenshot em bloco de imagem; recusa com foco sensível; evidência                                   | `TestA10_*`                                                              |
+| A11 | Caminho > 1024 e query > 512 → `browser_url_invalid`                                                 | `TestA11_URLLimits`                                                      |
+| A12 | `tools/list`/`browser_disabled`; `mcp.go` aceita lista de blocos                                     | `TestA12_*`, `TestMCPContentBlocks`                                      |
+| A13 | Controle humano e `screen.input`                                                                     | `TestA13_HumanControl`                                                   |
+| A14 | Exclusão de perfil                                                                                   | `TestA14_ProfileDelete`                                                  |
 
 - **R17 (2ª revisão) Destino amarrado.** `AllowSubmit(dest)` arma um destino (URL sem query), consumido no primeiro
   POST que casa e limpo ao fim da chamada. Bloqueios de navegação respondem 204 (o documento é preservado); Click e

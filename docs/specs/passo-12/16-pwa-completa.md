@@ -1,12 +1,14 @@
 # Passo 12 · Fatia 16 — PWA completa: instalável, offline e notificações push (GUI-32)
 
 ## Objetivo
+
 O celular é PWA (sem app nativo). A fatia garante: (1) instalação com manifest e ícones completos;
 (2) abertura sem rede com o shell e os dados recentes; (3) notificações push self-host (VAPID) para o que
 importa — pedido de aprovação, impedimento escalado e entrega concluída — com controle por dispositivo do
 que notifica; (4) tocar na notificação abre a tela certa.
 
 ## Decisões (autonomia delegada pelo dono)
+
 - **Service worker próprio** (`injectManifest` do `vite-plugin-pwa`, `src/sw.ts`), sem Workbox em tempo de
   execução: a lógica fica em funções puras em `src/sw/` testadas com `bun test` e objetos falsos de
   `self`/`caches`/`clients`. Nenhum pacote novo na web.
@@ -50,12 +52,14 @@ que notifica; (4) tocar na notificação abre a tela certa.
   HTML, SW com `fetch`). Lighthouse real não foi executado.
 
 ## Fora de escopo
+
 Notificação de DM e de prazos (`task_due`/`task_overdue`), lembrete por e-mail, horário de silêncio,
 agrupar várias notificações, aprovar direto pela notificação (ações), badge numérico do ícone, screenshots
 no manifest (sem navegador para capturar), botão "Sair", fila de envio com retentativa (falha de rede no
 envio é registrada e descartada), sincronizar mutações feitas offline.
 
 ## Requisitos
+
 - R1 (web, instalação): manifest com `id: '/'`, `name`, `short_name`, `description`, `lang`, `start_url: '/'`,
   `scope: '/'`, `display: 'standalone'`, `theme_color`/`background_color` = `--ay-bg` claro (`#f4f7fb`),
   ícones `icon-192.png`, `icon-512.png`, `icon-maskable-512.png` (purpose `maskable`) e `icon.svg`.
@@ -101,10 +105,16 @@ envio é registrada e descartada), sincronizar mutações feitas offline.
   `i18n/passo12pwa.ts`; CSS só com tokens `--ay-*`.
 
 ## Contratos
+
 ```ts
 // Web ↔ servidor
 type PushConfig = { enabled: boolean; publicKey: string | null };
-type PushPrefs = { approval: boolean; blocked: boolean; done: boolean; preview: boolean };
+type PushPrefs = {
+  approval: boolean;
+  blocked: boolean;
+  done: boolean;
+  preview: boolean;
+};
 // PUT /api/orgs/:orgId/push/subscription
 type PushSubscribeBody = {
   subscription: { endpoint: string; keys: { p256dh: string; auth: string } };
@@ -114,12 +124,18 @@ type PushSubscribeBody = {
 // resposta de PUT e GET: { subscription: { endpoint: string; locale: string; prefs: PushPrefs } }
 // Payload cifrado enviado ao navegador
 type PushPayload = {
-  v: 1; kind: 'approval' | 'blocked' | 'done' | 'test'; tag: string; url: string;
-  locale: 'pt-BR' | 'en-US'; agent?: string; title?: string;
+  v: 1;
+  kind: 'approval' | 'blocked' | 'done' | 'test';
+  tag: string;
+  url: string;
+  locale: 'pt-BR' | 'en-US';
+  agent?: string;
+  title?: string;
 };
 ```
 
 ## Casos de borda
+
 - `p256dh` precisa decodificar para 65 bytes com `0x04`; `auth` para 16 bytes; endpoint ≤ 2048 caracteres.
 - Mesmo endpoint de volta com outro membro (troca de conta no aparelho): a linha passa ao novo membro e às
   preferências enviadas (ou ao padrão).
@@ -128,6 +144,7 @@ type PushPayload = {
 - Push service fora do ar: registra no log e segue (sem retentativa nesta fatia).
 
 ## Critérios de aceite
+
 - A1 (R1): o manifest exportado por `src/pwa/manifest.ts` tem todos os campos de R1; os PNG em `public/`
   têm as dimensões declaradas; `index.html` traz o link do manifest (via plugin) e as metas de R1.
 - A2 (R2): `checkDist` aceita um dist completo e reprova cada falta de R2 (um caso por item).
@@ -156,6 +173,7 @@ type PushPayload = {
   interruptor e envia teste; paridade de chaves PT/EN.
 
 ## Seams
+
 - Web: `apps/web/src/pwa/manifest.ts`, `apps/web/scripts/check-dist.ts` (+ `src/checkDist.test.ts`),
   `apps/web/src/sw/*.ts` (+ testes), `apps/web/src/sw.ts` (só cola), `apps/web/src/pwa/offline.ts`,
   `apps/web/src/push/*` (API, cliente do navegador e seção de Configurações com dependências injetáveis).
@@ -164,5 +182,6 @@ type PushPayload = {
 - Banco: `packages/db/drizzle/0047_push_subscriptions.sql`, `src/schema.ts`.
 
 ## Ordem de trabalho (TDD)
+
 Por grupo de critérios: commit `test:` (vermelho) e depois `feat:` (verde), na ordem A1–A2, A3–A4 e
 A10–A11, A5, A6, A7, A8, A9, A12.

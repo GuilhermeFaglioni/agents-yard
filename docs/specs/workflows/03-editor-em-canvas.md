@@ -1,15 +1,18 @@
 # Workflows · 03 · Editor em canvas no desktop (GUI-60)
 
 ## Objetivo
+
 No desktop, o workflow aparece e se edita como caixas e setas, no estilo do n8n. No celular continua a lista
 da GUI-51. Os dois editores mexem na mesma definição: editar em um reflete no outro. Durante e depois de uma
 execução, cada nó do canvas mostra o estado do seu passo mais recente.
 
 ## Fora de escopo
+
 Nós avançados (Para cada, Paralelo/juntar, Subworkflow) e workflow de erro (GUI-52); realtime por WebSocket
 (o canvas usa o mesmo recarregamento por intervalo da linha do tempo enquanto a execução roda); desfazer/refazer.
 
 ## Decisões
+
 - **React Flow** (`@xyflow/react` 12, MIT) desenha o canvas. Ele já traz nós focáveis, setas do teclado para
   mover o nó selecionado e Delete/Backspace para apagar, com rótulos ARIA.
 - **Estado único do editor = grafo** (`apps/web/src/workflows/graph.ts`): gatilho, limites, `start`, nós, arestas
@@ -27,11 +30,13 @@ Nós avançados (Para cada, Paralelo/juntar, Subworkflow) e workflow de erro (GU
 - **Desktop ≥ 900 px** abre no canvas com alternância Canvas/Lista; abaixo disso só a lista.
 
 ## Contratos
+
 - `WorkflowDefinition.layout?: Record<string, { x: number; y: number }>` (protocolo; erro de validação
   `invalid layout for <id>`).
 - Sem rota nova: publicar continua `PUT/POST` da GUI-49 com a definição (agora com `layout`).
 
 ## Requisitos
+
 - R1 O grafo adiciona, liga, desliga, move e apaga nós (Agente, Esperar, Condição) e converte para uma
   definição válida; uma definição que a lista representa volta igual pela lista.
 - R2 Editar na lista preserva as posições dos nós que continuam e posiciona os novos.
@@ -44,6 +49,7 @@ Nós avançados (Para cada, Paralelo/juntar, Subworkflow) e workflow de erro (GU
 - R8 Desktop abre no canvas e alterna com a lista; celular mostra só a lista.
 
 ## Critérios de aceite
+
 - A1 (R1) Montar no grafo o workflow de exemplo (Agente → Condição; sim: Agente; não: Esperar) gera definição
   válida e a mesma lista que o editor em lista monta.
 - A2 (R2) Adicionar um passo pela lista mantém as posições dos nós antigos e dá posição ao novo.

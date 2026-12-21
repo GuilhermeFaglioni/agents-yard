@@ -35,8 +35,8 @@ atual e a proposta na tela. Publicar é sempre um clique de uma pessoa.
 
 - A1. `diffWorkflowDefinitions` aponta nós adicionados, removidos e alterados, ligações e gatilho; definições iguais
   dão diferença vazia.
-- A2. `workflow_draft` com a definição do exemplo do lead grava um rascunho pendente com os nós Decidir, Aprovação,
-  Mensagem e Esperar e não cria workflow.
+- A2. `workflow_draft` com a definição do exemplo do lead grava um rascunho pendente com os nós Decidir (quente ou
+  frio), Aprovação, Agente (responder) e Esperar (dois dias) e não cria workflow.
 - A3. Definição inválida ou agente de outra org: a ferramenta devolve erro com os motivos e nada é gravado.
 - A4. As ferramentas aparecem só para o bot do workspace e nunca em `verify`; um agente comum que as chama recebe erro.
 - A5. `workflow_propose_change` grava o rascunho com a versão de base e devolve a diferença; a versão publicada não muda.

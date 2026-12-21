@@ -3,6 +3,7 @@
 Branch de trabalho: `claude/eager-tesla-ab5qmm` (nunca a main). Atualizar a cada marco.
 
 ## Decisões do dono (11/12/2026)
+
 - Meta: produto "100x melhor" em feature e design; trabalho autônomo, sem pedir autorização a cada passo.
 - Prioridades: confiabilidade do término, design/UX do chat e novas funcionalidades (dívida/verificação fica por último).
 - Caso de uso: cada pessoa configura os próprios agentes e objetivos.
@@ -12,28 +13,34 @@ Branch de trabalho: `claude/eager-tesla-ab5qmm` (nunca a main). Atualizar a cada
 - `agentes-chat/` é só leitura (AGPL), nunca copiar.
 
 ## Fluxo de engenharia (16/12/2026)
+
 - Adotado com `agent-engineering:setup-project`: entrada em `AGENTS.md` (importada por `CLAUDE.md`), guia em `docs/agent-engineering.md` com fontes, verificação, roteamento de skills e registro de adoção.
 - Este arquivo é a fonte da próxima fatia: ler ao retomar e atualizar a cada marco. A fila está em "Estado para a próxima sessão", no fim.
 - Propostos, sem decisão: glossário, ADRs e CI.
 
 ## Contexto
+
 - Manter o contexto da sessão abaixo de 35%; salvar estado aqui e na memória a cada marco.
 
 ## Baseline verificado
+
 - `bun install` e `bun run typecheck`: ok. `go test ./...` no runner: ok.
 - Suíte TS (container lento): db 36, server 237, engine 351 + 1 falha, web 1100 + 1 falha. As duas falhas são de tempo: engine `A7: inicia sessão nova…` estoura 5s (passa com `--timeout 30000`); web `Toast > aparece em região de status…` falha por tempo. Runner (Go): ok.
 
 ## Feito
+
 - `docs/fluxo-implementacao.md` cita `main`.
 - Passo 11 · fatia 1 (objetivos do agente; spec em `docs/specs/passo-11/01-objetivos-do-agente.md`): tabela `agent_goals` (migração 0041), módulo `packages/engine/src/agent-goals.ts`, bloco "Objetivos ativos" no prompt (`execute-run.ts`), rotas `/agents/:id/goals` (só owner escreve). Testes A1–A6 verdes. A aba web (A7–A10) está com subagente.
 - Nota: snapshots do drizzle estavam defasados (0039/0040 à mão); `bun run generate` inclui tabelas já existentes, então a 0041 foi reescrita à mão só com `agent_goals`.
 
 ## Pendências herdadas
+
 - Validar em execução real: guarda do sandbox (`execute-run.ts`) e regra anti-URL em `WORK_RULES`.
 - Verificar navegador interno do agente (commit 8104c9e).
 - Isolamento no Linux (usuário por agente, cgroups) não feito.
 
 ## Fatia 3 concluída (12/12/2026, dono por pessoa)
+
 - Spec `docs/specs/passo-11/03-dono-por-pessoa.md` com a classificação dos 52 usos de `requireOwner`: 13 do agente (viram `canManageAgent`), 39 da org (seguem `requireOwner`).
 - Migração 0043 (`owner_member_id`, FK composta com a org) escrita à mão, sem snapshot.
 - `canManageAgent` vale para owner da org ou dono do agente. Reatribuição só pelo owner da org (`PATCH /agents/:agentId/owner`).
@@ -45,31 +52,35 @@ Branch de trabalho: `claude/eager-tesla-ab5qmm` (nunca a main). Atualizar a cada
   - Criação de agente grava o criador como dono, mas nenhum teste cobre o campo.
   - Biome reclama de formatação em `schema.ts`, `screen-routes.ts` e `AgentGoalsTab.tsx` (já existia).
 
-
 ## Fatia 1 e 2 concluídas (11/12/2026)
+
 - Fatia 1 (objetivos do agente): banco, engine, prompt, rotas e aba web (`AgentGoalsTab`, 7 testes). Suítes: server 238/0 verde; engine 350/5 na primeira rodada (falhas de gateway em estado intermediário), depois gateway 73/0 no HEAD.
 - Fatia 2 (progresso do objetivo, spec `docs/specs/passo-11/02-progresso-do-objetivo.md`): coluna `progress` 0–100 com CHECK (migração 0042, journal à mão, sem snapshot), `update_goal` anunciada fora de `verify`, bloco de prompt com id e %, PATCH aceita `progress`, aba web edita progresso (owner). A1–A7 verdes.
 - Realtime dos objetivos segue fora de escopo.
 - Pendente: confirmar suíte completa do engine no HEAD (rodada em segundo plano); o web completo não foi rodado após a fatia 2.
 
 ## Design do chat · fatia 1 (12/12/2026, barra offline)
+
 - Spec `docs/specs/passo-12/01-barra-offline.md`. Lacuna real: a barra usava "máquina" (wireframe 05 diz "computador") e não tinha botão "Ver agente", embora a chave existisse.
 - Feito: texto PT-BR e EN-US igual ao wireframe; botão "Ver agente" leva ao agente offline na aba Agentes. A1–A3 verdes em `channelView.test.tsx` (10/0).
 - Conferido e já implementado, sem mudança: estado vazio e estado de erro do canal.
 - Fora desta fatia: "Tentar de novo" da falha de run e "Ver log" (exigem API de reexecução e logs; backend).
 
 ## Auditoria de design do chat (wireframe 05, 12/12)
+
 - Sem fatia nova: conferidos os estados do wireframe 05 contra o código web. Já existem: cartão de pergunta com resposta e autor (`QuestionCard`), cartão de aprovação com `detail` completo e expansão (`ApprovalCard`), estado de falha com motivo legível (`runErrorText`), estado vazio do canal (`channelEmptyTitle`), toasts de 5 s não bloqueantes, e a barra offline do canal (passo 12 · 01).
 - Lacunas que restam não são de web: "Tentar de novo" e "Ver log" (falha de run) dependem de API de reexecução e de logs; "Diretório / Motivo / Risco" do cartão de aprovação dependem de campos novos no `ApprovalDTO` (protocolo e engine).
 - Próxima frente de design precisa dessas APIs ou de uma superfície ainda não auditada.
 
 ## Passo 12 · 03 concluído (contexto no cartão de aprovação)
+
 - Spec `docs/specs/passo-12/03-aprovacao-contexto.md`. `ApprovalDTO` ganhou `directory` (absoluto, ou `null`), `reason` (vem de `Evaluation.message`) e `risk` (`low`|`medium`|`high`; Bash = high, demais = medium). Migração 0044 com colunas nullable; journal à mão, sem snapshot.
 - Cartão web mostra "Diretório / Motivo / Risco" só quando o campo existe. Sem CSS próprio para `.ay-card-context` ainda.
 - Verde: engine 365/0, db 42/0, server 245/0, web 1117/0, typecheck da raiz.
 - Dívidas novas: biome já falhava no commit base (não reformatado); `.ay-card-context` sem estilo.
 
 ## Passo 12 · 04 concluído (falha de run: "Tentar de novo" e "Ver log")
+
 - Spec `docs/specs/passo-12/04-falha-de-run.md`. `retryRun` no engine; rotas de reexecução e de log no servidor; botões na web (A1–A8).
 - Fora desta fatia: reexecução de runs de tarefa e de filhas de delegação (devolvem `task_run`; exigem reconciliar a árvore). "Ver log" mostra código, mensagem e passos de erro; a transcrição e os passos de ferramenta não são expostos.
 - Após "Tentar de novo" a UI só atualiza quando o worker publica o próximo evento.
@@ -77,11 +88,13 @@ Branch de trabalho: `claude/eager-tesla-ab5qmm` (nunca a main). Atualizar a cada
 - Não validado: sandbox real e anti-URL.
 
 ## Próximos passos
+
 1. Término confiável (spec 04) fechado: A1, A2 e A4 já cobertos; A3 ganhou teste que passou no primeiro run. Anti-URL (A5) sem teste de comportamento (depende do modelo). Sandbox real não validado aqui.
 2. Design do chat: a auditoria do wireframe 05 (da693d0) não achou lacuna só de web. Próximo passo de design depende de decisão de protocolo: (a) botão "Tentar de novo" e "Ver log" da falha de run (API de reexecução e de logs); (b) campos "Diretório / Motivo / Risco" no ApprovalDTO (protocolo e engine). FORMATO DECIDIDO pelo dono (12/12/2026): `ApprovalDTO` ganha três campos: `directory` (string, caminho absoluto), `reason` (texto curto livre) e `risk` (enum `low` | `medium` | `high`). Próxima sessão: implementar em TDD (spec nova docs/specs/passo-12/03-aprovacao-contexto.md, teste `test:` antes de `feat:`), começando pelo protocolo e pelo engine, depois o cartão web. Campos devem ser opcionais no banco até o engine preencher, para não quebrar aprovações antigas.
 3. Dívidas: biome em schema.ts, screen-routes.ts e AgentGoalsTab.tsx; realtime dos objetivos; criação de agente (dono) já coberta.
 
 ## Estado para a próxima sessão (12/12/2026, contexto ~40%, passou do limite de 35%)
+
 - Branch: `claude/eager-tesla-ab5qmm`, sincronizada com o remoto, árvore limpa.
 - Concluído: fatias 1 a 3 do passo 11; término confiável (spec 04); barra offline do canal (passo 12 · 01); auditoria do wireframe 05 (da693d0).
 - Abertos, nesta ordem: (1) reexecução de runs de tarefa e de filhas de delegação; (2) log completo (transcrição e passos de ferramenta); (3) biome nos três arquivos antigos; (4) realtime dos objetivos e da UI após reexecução; (5) estilo do `.ay-card-context`.
@@ -90,24 +103,27 @@ Branch de trabalho: `claude/eager-tesla-ab5qmm` (nunca a main). Atualizar a cada
 - Processo: SDD (spec com R e A em docs/specs/passo-N/) e TDD (`test:` antes de `feat:`), commits em português, push na própria branch.
 
 ## Linear (fonte das tarefas desde 16/12/2026)
+
 As tarefas vivem no projeto "Agents Yard" do Linear (time GUI). Concluído: GUI-2 (objetivos do agente, sub-issues GUI-6 a GUI-10), GUI-3, GUI-4, GUI-5, GUI-11 (progresso dos objetivos, fatia 2) e GUI-12 (dono por pessoa, fatia 3). Em aberto, rótulo `claude`: GUI-13 (término confiável: sandbox coberto, falta teste de comportamento do anti-URL), GUI-14 (navegador interno), GUI-15 (isolamento Linux), GUI-16 (testes lentos), GUI-17 (design e UX, passo 12 em andamento). Pegar a próxima pelo Linear e atualizar o status ao concluir; este arquivo guarda só o contexto técnico. Os blocos de estado acima, de 12/12, descrevem o que já foi entregue.
 
 Backlog ampliado em 16/12/2026 (meta: melhor versão do produto, 100% de autonomia, redesign liberado): GUI-23 motion, GUI-24 presença viva dos agentes, GUI-25 linha do tempo ao vivo, GUI-26 paleta de comandos, GUI-27 onboarding e templates, GUI-28 "Meu dia", GUI-29 realtime dos objetivos, GUI-30 custo e orçamento, GUI-31 busca semântica, GUI-32 PWA completa, GUI-33 reexecução de tarefa e delegação, GUI-34 E2E Playwright e regressão visual. Ordem sugerida: GUI-34 primeiro (rede de segurança), depois GUI-23 a GUI-25 (design e motion), GUI-27 e GUI-28 (features centrais), e o resto.
 
 ## Redesign do zero (GUI-35, iniciado 16/12/2026)
+
 - Autorização do dono: refazer a interface do zero; `docs/design/` e `design/` são evidência e anti-referência. Usar a skill `impeccable` (contexto em `apps/web`; PRODUCT.md criado na raiz com as respostas do dono: usuário "qualquer pessoa, produto pago no futuro", diferencial "entrega que termina de verdade + agente com computador próprio", nome provisório, PT-BR e EN-US).
 - Rodando em paralelo: GUI-34 (E2E Playwright) num worktree por subagente; direção de design (DESIGN.md, tokens, motion) por subagente com a skill `impeccable`.
 - Ao retomar: checar `git log`, o Linear (GUI-34, GUI-35) e se DESIGN.md existe.
 
 ## Estado em 16/12/2026 (E2E e redesign integrados)
+
 - GUI-34 concluído: `bun run e2e` (Playwright, Postgres real temporário na porta 54329, API :3000, web :5173; 7 testes, ~13 s) passa contra a UI redesenhada. Spec em `docs/specs/passo-13/01-suite-e2e.md` (A1–A5), guia em `e2e/README.md`. Seletores só por papel e rótulo. Ainda fora do `bun run test`, do CI e do `lint`; sem runner conectado, respostas de agente não são testadas.
 - O E2E achou 3 bugs reais, já corrigidos: DELETE de objetivo e de regra devolvia 415 (web envia sem content-type); o evento `agent.updated` apagava `canManage` no cache; `POST /agents` não devolvia `canManage`.
 - GUI-35 (redesign "A Linha"): `DESIGN.md`, tokens e as telas canal, aprovação e Objetivos aplicadas (commits `9cf1224` a `92709fd`). Falta migrar rotinas, configurações, skills, conexões, arquivos e tela do agente (`pages.css`, `settings.css`, `routines.css`, `skills.css`, `connections.css`, `files.css`, `screen.css`), tema do sistema como padrão, remover aliases legados, finish review da skill, e corrigir cortes de texto (cabeçalho do canal no celular, abas do painel direito). Aba Objetivos no celular não verificada.
 - Modo demo do web sem Postgres: `cd apps/web && VITE_FAKE=1 VITE_FAKE_DEMO=1 bunx vite`.
 - Aprendizado: worktree de subagente pode vir de base desatualizada; conferir o commit antes de começar.
 
-
 ## Fila do Linear (sessões de 17/12/2026; a sexta entregou a GUI-17)
+
 Pedido do dono: trabalhar as issues com rótulo `claude` nesta ordem: GUI-16, GUI-13, GUI-14, GUI-33, GUI-29,
 GUI-15, GUI-17, GUI-23, GUI-24, GUI-25, GUI-26, GUI-27, GUI-28, GUI-30, GUI-31, GUI-32, GUI-36. Para cada uma: ler a
 issue e os comentários, criar branch própria a partir de `claude/eager-tesla-ab5qmm`, SDD + TDD, rodar os
@@ -115,6 +131,7 @@ testes, abrir PR em rascunho com base `claude/eager-tesla-ab5qmm`, comentar o li
 In Progress ao começar e In Review ao abrir o PR. Não fazer merge.
 
 Feito nesta sessão:
+
 - GUI-16 (In Review): PR #1, branch `claude/gui-16-testes-lentos`. A7 do engine virou `it.each` por cenário;
   o Toast usa relógio falso. Spec `docs/specs/estabilidade/01-testes-lentos.md`. Engine 372/0, web 1119/0.
 - GUI-13 (In Review): PR #2, branch `claude/gui-13-termino-confiavel`. Guarda contra URL inventada no gateway
@@ -406,6 +423,7 @@ Teste lento novo: server `seed cria a org com o fuso de SEED_TIMEZONE…` estour
 até isolado (passa com `--timeout 30000`). Mesmo tipo de problema da GUI-16; ainda sem issue.
 
 ## GUI-35 terminada (sessão de 17/12/2026, tarde)
+
 - Branch `claude/project-thread-cxo8jd` a partir da `claude/eager-tesla-ab5qmm` (5a335a0); PR em rascunho com base
   `claude/eager-tesla-ab5qmm`. Não depende de nenhum PR aberto.
 - Feito: telas restantes no mundo Linha (`pages.css`, `settings.css`, `routines.css`, `skills.css`, `connections.css`,
@@ -426,6 +444,7 @@ até isolado (passa com `--timeout 30000`). Mesmo tipo de problema da GUI-16; ai
   referências visuais do CI (GUI-36) depois do merge deste.
 
 ## Integração dos PRs #1 a #18 (sessão de 17/12/2026, noite)
+
 - Os 18 PRs entraram na `claude/eager-tesla-ab5qmm` por merge commit, na ordem #1 → #18 (#14 → #15 → #16 seguidos;
   migrações 0045 `agent_budget`, 0046 `semantic_index`, 0047 `push_subscriptions`). Nenhum PR mirava a `main` e
   nenhuma base mudou. As 18 issues do Linear (GUI-13 a 17, 23 a 33, 35 e 36) estão em Done.
@@ -456,6 +475,7 @@ Próxima: abrir issues para o teste Go instável e para zerar o lint; commitar a
 os prints; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `main`.
 
 ## GUI-37 e GUI-38 (sessão de 18/12/2026, madrugada)
+
 - Branch única `claude/project-thread-u2w4j3` a partir da `claude/eager-tesla-ab5qmm` (66f2895), PR em rascunho
   contra a `claude/eager-tesla-ab5qmm` cobrindo as duas issues (esta sessão só podia publicar nesta branch).
 - GUI-37 (spec `docs/specs/passo-12/19-icone-custos.md`; a fatia 18 é a dos conectores do PR #19): o `¤` virou o
@@ -526,6 +546,7 @@ estouram 5 s no CI; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai 
 
 Próxima: prints da fatia 1, depois GUI-54 (envio e resposta do agente com aprovação, liga por conversa, limites), GUI-55
 (resumos e alertas) e GUI-56 (mídia, áudio transcrito e busca), no mesmo branch e PR.
+
 ## GUI-41 lint verde (18/12/2026, noite)
 
 - Branch `claude/gui-41-lint-verde`. Commits separados: `organizeImports` do Biome, `bun run format` (rodado até
@@ -551,11 +572,13 @@ Próxima: prints da fatia 1, depois GUI-54 (envio e resposta do agente com aprov
   resumo de atividade. Candidatos a issue se o dono quiser.
 - Prints de antes e depois em `agents-yard-telas/icones/` nos arquivos do projeto (spec temporário revertido).
 ## Frente de workflows (GUI-43: GUI-49 → GUI-51 → GUI-60 → GUI-52), iniciada 18/12/2026
+
 Pedido do dono: implementar as issues do Linear do roteiro (doc do roteiro ligado na GUI-43). Cada issue com
 branch, testes, PR em rascunho contra `claude/eager-tesla-ab5qmm`, link no Linear, In Progress/In Review, sem merge.
 Outras frentes em paralelo na mesma base: WhatsApp (GUI-50+), orçamento (GUI-45), CI/lint/ícones (GUI-40/41/42).
 
 GUI-49 (motor durável), branch `claude/project-thread-9sdp29`:
+
 - Spec `docs/specs/workflows/01-motor-duravel.md` (A1–A12).
 - Definição e linguagem de expressões fechada (sem eval) em `packages/protocol/src/workflow.ts`.
 - Tabelas `workflows`, `workflow_versions`, `workflow_runs`, `workflow_run_steps` e coluna
@@ -573,6 +596,7 @@ GUI-49 (motor durável), branch `claude/project-thread-9sdp29`:
 - Próxima: GUI-51 (editor em lista e rotinas migradas), depois GUI-60 (canvas) e GUI-52.
 
 GUI-51 (editor em lista), branch `claude/gui-51-workflows-editor` (empilhada sobre a da GUI-49, PR #24):
+
 - Spec `docs/specs/workflows/02-editor-em-lista.md` (A1–A8). Decisão: rotinas continuam com tela e motor
   próprios (disparam igual por construção); a tela de workflows lista cada rotina como workflow de um passo.
 - Modelo lista ↔ definição em `apps/web/src/workflows/model.ts` (Condição sempre no fim da sua lista; grafo com
@@ -591,6 +615,7 @@ GUI-51 (editor em lista), branch `claude/gui-51-workflows-editor` (empilhada sob
   `TestA12TurnScheduler…` falha por tempo às vezes (GUI-38); os pacotes TS passam.
 
 GUI-60 (canvas no desktop), branch `claude/gui-60-workflows-canvas`, PR #28 (rascunho, base `claude/gui-51-workflows-editor`):
+
 - Spec `docs/specs/workflows/03-editor-em-canvas.md` (A1–A9). `@xyflow/react` 12 adicionado em `apps/web`.
 - Estado único do editor = grafo (`apps/web/src/workflows/graph.ts`); a lista é derivada (`graphToList`) e fica só
   leitura quando o grafo não cabe nela. Posições no campo opcional `layout` da definição (protocolo valida).
@@ -601,6 +626,7 @@ GUI-60 (canvas no desktop), branch `claude/gui-60-workflows-canvas`, PR #28 (ras
   gerados pelo mesmo truque do `prints.spec.ts` temporário + revert.
 
 GUI-52 (nós avançados), branch `claude/gui-52-workflows-nos-avancados`, PR #30 (rascunho, base a branch da GUI-60):
+
 - Spec `docs/specs/workflows/04-nos-avancados.md` (A1–A8). Migração `0050_workflow_advanced_nodes.sql`.
 - Motor: `forEach` e `subworkflow` abrem execuções filhas (`startRunTx`, `parent_step_id`, `depth`, `item_index` único);
   `join` tem um passo por execução (`<run>:join:<nó>`) e acumula `input.arrivals`; `retry` cria passo novo com
@@ -612,6 +638,7 @@ GUI-52 (nós avançados), branch `claude/gui-52-workflows-nos-avancados`, PR #30
   In Review. Merge é do dono, na ordem da pilha. Conflito previsto: migração 0048 do orçamento (#22) vs. 0048–0050 daqui.
 
 GUI-68 (Decidir com IA, Ferramenta, Aprovação humana, Mensagem), branch `claude/project-thread-v3x27f`, PR #31 (rascunho, base a branch da GUI-52):
+
 - Spec `docs/specs/workflows/05-nos-ia-ferramenta-aprovacao-mensagem.md` (A1–A9). **Sem migração nova** (nada de 0051+).
 - Decisão: ferramentas e conectores só rodam dentro de agentes (máquina do agente, gateway, aprovações). Decidir com IA e
   Ferramenta criam tarefa para o agente indicado como o nó Agente (`taskSpec` em `workflows.ts`). Decidir lê a última linha
@@ -627,6 +654,7 @@ GUI-68 (Decidir com IA, Ferramenta, Aprovação humana, Mensagem), branch `claud
   só leitura quando há Decidir ou Aprovação; no canvas, saídas com nome por nó (`outputsOf`) e renomear uma saída leva a seta.
 - Fora: Meu dia e push para aprovação de workflow; envio real por WhatsApp; e-mail.
 ## GUI-45 orçamento que bloqueia (18/12/2026, PR #22 em rascunho, branch `claude/project-thread-zaa8gt`)
+
 - Spec `docs/specs/passo-12/20-orcamento-que-bloqueia.md` (R1–R9, A1–A10, notas de implementação no fim). Padrão ao
   estourar segue `warn` (pergunta do roadmap aberta). Migração 0048 à mão; outras frentes podem ter criado outra 0048:
   renumerar no merge se colidir.
@@ -668,6 +696,7 @@ GUI-68 (Decidir com IA, Ferramenta, Aprovação humana, Mensagem), branch `claud
   `schema.ts`, `_journal.json`, `i18n/index.ts`, `settings.css` (bloco no fim) e `SettingsPage.tsx`.
 
 ## Integração dos PRs #21 a #31 (21/12/2026)
+
 - Entraram na `claude/eager-tesla-ab5qmm` (main intocada), nesta ordem: #26 (lint), #21 (banco de teste rápido),
   #25 (ícones), workflows #24 → #27 → #28 → #30 → #31, #22 (orçamento) e #29 (servidor MCP). O #23 (WhatsApp)
   ficou de fora: a sessão dele rebaseia sobre a base nova.
@@ -691,6 +720,7 @@ GUI-68 (Decidir com IA, Ferramenta, Aprovação humana, Mensagem), branch `claud
   GUI-43 em Done.
 
 ## GUI-69 · A12 do runner no CI (sessão de 21/12/2026)
+
 - Spec `docs/specs/estabilidade/03-a12-no-ci.md`. Causa medida no próprio runner do GitHub com um traço
   temporário: `ubuntu-latest` é Ubuntu 26.04, com coreutils do uutils 0.10, cujo `mkdir` não é atômico (dois
   processos simultâneos podem criar a mesma pasta; 70/400 pares). A trava do CLI falso do A12 era esse
@@ -767,6 +797,7 @@ transcrição local com whisper.cpp atrás de uma interface `Transcriber` (perfi
   `agents-yard-telas/whatsapp/` nos arquivos do projeto.
 
 ## Integração dos PRs #32, #33 e #34 (21/12/2026)
+
 - Entraram na `claude/eager-tesla-ab5qmm` (main intocada), nesta ordem, sem conflitos: #32 (WhatsApp GUI-54/55, já com
   o #23), #33 (WhatsApp GUI-56, empilhado no #32) e #34 (A12 do runner estável no CI, GUI-69).
 - Migrações do WhatsApp: 0053_whatsapp, 0054_whatsapp_agents, 0055_whatsapp_digest, 0056_whatsapp_media, depois da
@@ -781,6 +812,7 @@ Próxima: fase "Próximo" (GUI-53, 61, 62) e o resto do backlog que dependia dos
 "Próxima" das seções acima já foram cumpridas.
 
 ## Conversas entre agentes (passo 12 · 20–25, 21/12/2026)
+
 - Ramo `claude/conversas-entre-agentes` (não enviado ao remoto), sobre a base `claude/eager-tesla-ab5qmm`. Commits:
   `cd39b58f` (merge da base, migração de conversas renumerada para 0057), `01fb9d01` (fatias 2–3), `ba730df6` (fatia 4).
 - Specs `docs/specs/passo-12/20` a `25` (contratos, contexto e controle, camada de inferência, inferência no

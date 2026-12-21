@@ -3,11 +3,13 @@
 Issue: GUI-49 (mãe: GUI-43). Roadmap: fase Agora, item 1, fatia (a).
 
 ## Objetivo
+
 Um workflow definido em JSON roda de ponta a ponta pela API, grava cada passo, sobrevive a reinício do
 servidor sem repetir passo, espera dias como estado no banco e fica preso à versão em que começou.
 Sem editor (vem na GUI-51 e na GUI-60).
 
 ## Fora de escopo
+
 - Editor web (GUI-51 lista, GUI-60 canvas) e migração das rotinas (GUI-51).
 - Gatilhos por webhook e por evento do app: chegam com a migração das rotinas (GUI-51). Aqui ficam o
   disparo manual pela API e o gatilho de horário, que reaproveita o cron das rotinas (`nextCronOccurrence`).
@@ -15,6 +17,7 @@ Sem editor (vem na GUI-51 e na GUI-60).
 - Realtime das execuções na web.
 
 ## Decisões
+
 - A definição e o validador ficam em `packages/protocol/src/workflow.ts`, em TypeScript puro, sem
   dependência nova. A web vai usar o mesmo validador no editor. (A nota da issue sugeria Zod; o pacote de
   protocolo não depende de Zod e a validação manual evita mexer no `bun.lock`.)
@@ -34,29 +37,51 @@ Sem editor (vem na GUI-51 e na GUI-60).
 ## Contratos
 
 ### Definição (`WorkflowDefinition`, `version: 1`)
+
 ```ts
-type WorkflowTrigger = { kind: 'manual' } | { kind: 'cron'; cron: string; timezone: string };
+type WorkflowTrigger =
+  | { kind: 'manual' }
+  | { kind: 'cron'; cron: string; timezone: string };
 type WorkflowNode =
-  | { id: string; type: 'agent'; agentId: string; title: string; description?: string; criteria: string[] }
+  | {
+      id: string;
+      type: 'agent';
+      agentId: string;
+      title: string;
+      description?: string;
+      criteria: string[];
+    }
   | { id: string; type: 'condition'; expression: string }
   | { id: string; type: 'wait'; mode: 'duration'; seconds: number }
-  | { id: string; type: 'wait'; mode: 'until'; at: string }          // ISO 8601
-  | { id: string; type: 'wait'; mode: 'event'; event: string; timeoutSeconds?: number };
+  | { id: string; type: 'wait'; mode: 'until'; at: string } // ISO 8601
+  | {
+      id: string;
+      type: 'wait';
+      mode: 'event';
+      event: string;
+      timeoutSeconds?: number;
+    };
 type WorkflowEdge = { from: string; to: string; branch?: 'true' | 'false' };
 type WorkflowDefinition = {
-  version: 1; trigger: WorkflowTrigger; start: string; nodes: WorkflowNode[]; edges: WorkflowEdge[];
-  limits?: { maxSteps?: number; dailyRuns?: number };   // padrões 50 e 20; tetos 500 e 1000
+  version: 1;
+  trigger: WorkflowTrigger;
+  start: string;
+  nodes: WorkflowNode[];
+  edges: WorkflowEdge[];
+  limits?: { maxSteps?: number; dailyRuns?: number }; // padrões 50 e 20; tetos 500 e 1000
 };
 ```
 Regras: ids únicos (`[a-z0-9_-]{1,40}`), `start` existe, arestas apontam para nós existentes, arestas
 que saem de Condição têm `branch` e as demais não têm, expressão compila, espera de 1 s a 365 dias.
 
 ### Dados de uma execução
+
 `{ input, steps: { <nodeId>: { output } } }`, com o output mais recente de cada nó.
 Outputs: Agente `{ taskId, status, summary }` (resumo da última entrega); Condição `{ result }`;
 Esperar `{ waitedUntil }`, `{ event, payload }` ou `{ timedOut: true }`.
 
 ### Tabelas (migração 0048, à mão)
+
 - `workflows`: id, org, nome, criador, `published_version_id`, `trigger_kind`, `cron_expression`,
   `timezone`, `next_run_at`, `enabled`, timestamps, `deleted_at`.
 - `workflow_versions`: id, workflow, org, `version` (único por workflow), `definition` jsonb, `created_at`.
@@ -70,6 +95,7 @@ Esperar `{ waitedUntil }`, `{ event, payload }` ou `{ timedOut: true }`.
 - `tasks.workflow_step_id` (único quando preenchido) e `origin_kind` aceita `workflow`.
 
 ### Rotas
+
 - `GET/POST /api/orgs/:orgId/workflows` (POST: owner; corpo `{ name, definition }`; cria a versão 1).
 - `GET /api/orgs/:orgId/workflows/:workflowId` (inclui a versão publicada).
 - `POST /api/orgs/:orgId/workflows/:workflowId/versions` (owner; publica nova versão).
@@ -79,6 +105,7 @@ Esperar `{ waitedUntil }`, `{ event, payload }` ou `{ timedOut: true }`.
 - `POST /api/orgs/:orgId/workflow-runs/:runId/events` (owner; `{ event, payload? }`).
 
 ## Requisitos
+
 - R1: definição inválida é recusada com a lista de erros; agente de outra org é recusado.
 - R2: publicar cria versão nova imutável; execuções novas usam a publicada, as em andamento seguem a sua.
 - R3: disparo manual cria a execução e o primeiro passo e enfileira `workflow.step`.
@@ -94,12 +121,14 @@ Esperar `{ waitedUntil }`, `{ event, payload }` ou `{ timedOut: true }`.
 - R10: execução termina `succeeded` quando não sobra passo pendente nem em espera.
 
 ## Seams de teste
+
 `packages/protocol` (validador e expressões, puros); `createEngine` com PGlite e `MemoryJobQueue`
 (`createWorkflow`, `publishWorkflowVersion`, `startWorkflowRun`, `executeWorkflowStep`,
 `processWorkflowTimers`, `signalWorkflowEvent`); rotas do servidor em `app.test.ts`. Relógio sempre
 passado como `now` (relógio falso).
 
 ## Critérios de aceite
+
 - A1: validador aceita a definição de exemplo e recusa ids repetidos, aresta órfã, `branch` fora de
   Condição e expressão inválida (R1).
 - A2: expressões avaliam comparações, lógica e caminhos ausentes como `null`; não executam código (R5).

@@ -132,11 +132,11 @@ tipos conhecidos. O evento vira contexto não confiável da tarefa.
 
 Os filtros se aplicam aos campos disponíveis em cada evento:
 
-| Evento | `teamId` | `agentId` | `assigneeId` | `channelId` | `keyword` |
-| --- | --- | --- | --- | --- | --- |
-| `task.*` | Time responsável ou time do agente responsável | Agente responsável | Pessoa, agente ou time responsável | Canal de origem, quando existe | Não se aplica |
-| `message.created` | Não se aplica | Agente autor | Não se aplica | Canal da mensagem | Corpo da mensagem, busca literal sem diferenciar maiúsculas |
-| `agent.added_to_team` / `member.added_to_team` | Time que recebeu o agente | Agente adicionado | ID do agente adicionado | Não se aplica | Não se aplica |
+| Evento                                         | `teamId`                                       | `agentId`          | `assigneeId`                       | `channelId`                    | `keyword`                                                   |
+| ---------------------------------------------- | ---------------------------------------------- | ------------------ | ---------------------------------- | ------------------------------ | ----------------------------------------------------------- |
+| `task.*`                                       | Time responsável ou time do agente responsável | Agente responsável | Pessoa, agente ou time responsável | Canal de origem, quando existe | Não se aplica                                               |
+| `message.created`                              | Não se aplica                                  | Agente autor       | Não se aplica                      | Canal da mensagem              | Corpo da mensagem, busca literal sem diferenciar maiúsculas |
+| `agent.added_to_team` / `member.added_to_team` | Time que recebeu o agente                      | Agente adicionado  | ID do agente adicionado            | Não se aplica                  | Não se aplica                                               |
 
 Emitir no ponto transacional do engine depois que mutação/evento de domínio foi persistido:
 criação/troca de estado em `tasks.ts`/`execute-run.ts`, mensagem em `post-message.ts`, associação
@@ -146,8 +146,9 @@ em `teams.ts`; publicar por outbox/Graphile para não perder evento em crash. Ca
 canais que o owner agente não pode ver; para owner time, um membro agente do time precisa ter acesso
 ao canal. Filtro por time também corresponde a tarefa atribuída a agente que pertence ao time.
 Excluir mensagem cujo `author_agent_id` seja o agente dono da rotina acionada. Deduplicar por rotina
-+ evento de origem; mesmo teto diário R6. Nenhum evento pode disparar uma rotina recursivamente além
-desses limites.
+
+- evento de origem; mesmo teto diário R6. Nenhum evento pode disparar uma rotina recursivamente além
+  desses limites.
 
 **R9 — Prazos.** Worker Graphile periódico consulta tarefas ativas com prazo. Lembrete ao
 responsável em `due_at - reminder_offset_minutes`, offset positivo configurável por tarefa, padrão
@@ -223,8 +224,16 @@ redigidos. APIs de histórico autorizado continuam lendo o transcript completo.
 
 ```ts
 rules: Array<{ id: string; text: string }>;
-skills: Array<{ id: string; name: string; whenToUse: string; files: Array<{ path: string; content: string }> }>;
-followUp: { mode: 'live'|'checkups'|'result_only'; intervalMinutes: 5|15|30|60 };
+skills: Array<{
+  id: string;
+  name: string;
+  whenToUse: string;
+  files: Array<{ path: string; content: string }>;
+}>;
+followUp: {
+  mode: 'live' | 'checkups' | 'result_only';
+  intervalMinutes: 5 | 15 | 30 | 60;
+}
 ```
 
 `rules` e `skills` são opcionais no wire para compatibilidade estrutural, mas servidor v10 sempre
@@ -264,13 +273,13 @@ aprovações, perguntas, resultado ou transições de estado.
 
 ## §5 Fatias, dependências e critérios
 
-| Fatia | Escopo / depende de | Critérios verificáveis |
-|---|---|---|
-| 01 rotinas + prazos back | R1–R2, R6, R9; motor, schema atual, Graphile | A1: presets cron respeitam fuso/DST e tick idempotente; A2: recuperação após downtime agenda somente um disparo; A3: teto diário, pause/resume/run-now corretos; A4: tarefa gerada segue pipeline normal e registra origem; A5: lembrete único e escalonamento idempotente marcam tarefa atrasada. |
-| 02 webhooks + eventos back | R3, R7–R8; 01 para rotina/tarefa e event bus | A6: HMAC válido aceita, assinatura incorreta/ausente e payload >256 KiB rejeitam; A7: filtro, rate limit e últimas 50 entregas corretos sem vazar corpo/segredo; A8: evento elegível cria tarefa com contexto não confiável; A9: dedupe, profundidade máxima 3, exclusão da mensagem do agente e teto diário bloqueiam loops. |
-| 03 regras + skills + acompanhamento back/runner | R4–R5, R10–R13; base de gateway/skills v9 | A10: limites de regra e rememberRule negado são atômicos; add_rule só salva após aprovação humana visível no canal, tem no máximo um pedido pendente por execução e respeita o teto de 50 regras ao aprovar; A11: parser ZIP/editor recusa traversal, symlink e limites; somente skills vinculadas/elegíveis são listadas com caminhos no system prompt e lidas sob demanda de um diretório privado por sessão; A12: modos filtram realtime/resumo sem remover transcript nem esconder aprovações; A13: v10 round-trip TS/Go e v9 recusado. |
-| 04 web rotinas | APIs R14 e wireframe `docs/design/wireframes/10-rotinas-regras.html`; 01–02 | A14: owner cria/edita/pausa/retoma/roda agora e consulta histórico; membro sem owner recebe 403; A15: prazo/acompanhamento aparecem e persistem no formulário; A16: segredo só aparece após rotação e histórico não expõe corpo. |
-| 05 web agente | APIs R10–R14; depende de 03 | A17: abas Regras/Skills CRUD e vínculo por agente respeitam escopo; A18: ação “Lembrar como regra” envia texto junto da negação; A19: default de acompanhamento persiste e modo da tarefa pode ser substituído. |
+| Fatia                                           | Escopo / depende de                                                         | Critérios verificáveis                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ----------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 01 rotinas + prazos back                        | R1–R2, R6, R9; motor, schema atual, Graphile                                | A1: presets cron respeitam fuso/DST e tick idempotente; A2: recuperação após downtime agenda somente um disparo; A3: teto diário, pause/resume/run-now corretos; A4: tarefa gerada segue pipeline normal e registra origem; A5: lembrete único e escalonamento idempotente marcam tarefa atrasada.                                                                                                                                                                                                                                          |
+| 02 webhooks + eventos back                      | R3, R7–R8; 01 para rotina/tarefa e event bus                                | A6: HMAC válido aceita, assinatura incorreta/ausente e payload >256 KiB rejeitam; A7: filtro, rate limit e últimas 50 entregas corretos sem vazar corpo/segredo; A8: evento elegível cria tarefa com contexto não confiável; A9: dedupe, profundidade máxima 3, exclusão da mensagem do agente e teto diário bloqueiam loops.                                                                                                                                                                                                               |
+| 03 regras + skills + acompanhamento back/runner | R4–R5, R10–R13; base de gateway/skills v9                                   | A10: limites de regra e rememberRule negado são atômicos; add_rule só salva após aprovação humana visível no canal, tem no máximo um pedido pendente por execução e respeita o teto de 50 regras ao aprovar; A11: parser ZIP/editor recusa traversal, symlink e limites; somente skills vinculadas/elegíveis são listadas com caminhos no system prompt e lidas sob demanda de um diretório privado por sessão; A12: modos filtram realtime/resumo sem remover transcript nem esconder aprovações; A13: v10 round-trip TS/Go e v9 recusado. |
+| 04 web rotinas                                  | APIs R14 e wireframe `docs/design/wireframes/10-rotinas-regras.html`; 01–02 | A14: owner cria/edita/pausa/retoma/roda agora e consulta histórico; membro sem owner recebe 403; A15: prazo/acompanhamento aparecem e persistem no formulário; A16: segredo só aparece após rotação e histórico não expõe corpo.                                                                                                                                                                                                                                                                                                            |
+| 05 web agente                                   | APIs R10–R14; depende de 03                                                 | A17: abas Regras/Skills CRUD e vínculo por agente respeitam escopo; A18: ação “Lembrar como regra” envia texto junto da negação; A19: default de acompanhamento persiste e modo da tarefa pode ser substituído.                                                                                                                                                                                                                                                                                                                             |
 
 Seams de teste são APIs públicas do engine (rotinas, deadlines, regra/skill), endpoint Hono,
 `graphileTaskList`, publicação/event bus e validação do frame `turn`. Critérios de aceitação devem

@@ -5,9 +5,11 @@ repositório sozinha: roda só à mão, nas portas fixas 3000 e 5173, sem runner
 capturas de referência.
 
 ## Objetivo
+
 Uma falha de fluxo ou de visual quebra o CI com captura anexada; as portas 3000 e 5173 deixam de ser requisito.
 
 ## Fora de escopo
+
 - Gerar as capturas de referência da regressão visual: só depois que o redesign (GUI-35) estabilizar, e no CI
   (Linux), nunca nesta máquina. Esta fatia deixa a regressão visual pronta e desligada até existirem referências.
 - Pagar a dívida de formatação antiga do `bun run lint` (dezenas de arquivos de `apps/` fora do formato; ver
@@ -16,6 +18,7 @@ Uma falha de fluxo ou de visual quebra o CI com captura anexada; as portas 3000 
   serviço Postgres via `E2E_DATABASE_URL`.
 
 ## Decisões
+
 - **Portas.** A config do Playwright escolhe as portas e as passa para a pilha (`e2e/stack.ts`) por
   `E2E_API_PORT` e `E2E_WEB_PORT`. Sem as variáveis, pega duas portas livres do sistema (porta 0). Com
   `E2E_REUSE_STACK=1` e sem as variáveis, usa 3000/5173, as mesmas que `bun e2e/stack.ts` usa sozinho, para as duas
@@ -42,6 +45,7 @@ Uma falha de fluxo ou de visual quebra o CI com captura anexada; as portas 3000 
   `workflow_dispatch` com `update_snapshots`, que sobe as imagens como artefato para commit.
 
 ## Requisitos
+
 - R1: as portas da API e do web vêm de `E2E_API_PORT`/`E2E_WEB_PORT` ou são escolhidas livres; nada no E2E
   depende de 3000 ou 5173 estarem livres.
 - R2: o proxy do Vite e a porta do web vêm do ambiente.
@@ -55,6 +59,7 @@ Uma falha de fluxo ou de visual quebra o CI com captura anexada; as portas 3000 
 - R8: regressão visual de telas-chave em claro/escuro × desktop/celular, ligada por flag.
 
 ## Contratos
+
 - `e2e/lib/ports.ts`: `resolvePorts(env, pickFreePort) → { api, web }`; `parsePort(name, value)`.
 - `apps/web/src/devServer.ts`: `devServerOptions(env) → { port, strictPort, proxy }`.
 - `apps/server/src/env.ts`: `trustedOriginsFor(env) → string[]`.
@@ -64,11 +69,13 @@ Uma falha de fluxo ou de visual quebra o CI com captura anexada; as portas 3000 
 - `.github/workflows/ci.yml`: jobs `check` e `e2e`.
 
 ## Casos de borda
+
 - Porta fora de 1–65535, não numérica ou API = web: erro com o nome da variável.
 - Marcador repetido no histórico do canal: vale o último do prompt (a mensagem que disparou o turno).
 - Retomada depois da aprovação (`--resume`): o CLI falso recupera o marcador pelo arquivo de estado da sessão.
 
 ## Critérios de aceite
+
 - A1 (R1): `resolvePorts` usa `E2E_API_PORT`/`E2E_WEB_PORT` quando definidas, recusa valores inválidos e portas
   iguais, escolhe portas livres e distintas quando não definidas e usa 3000/5173 com `E2E_REUSE_STACK=1`.
 - A2 (R2): `devServerOptions` lê `WEB_PORT` (com `strictPort`) e `API_PROXY_TARGET`; sem elas, 5173 e
@@ -97,10 +104,12 @@ Uma falha de fluxo ou de visual quebra o CI com captura anexada; as portas 3000 
   desktop e celular, só no projeto `visual`.
 
 ## Seams
+
 - Unitários (`bun test`): `e2e/lib/*.test.ts` (A1, A4–A8), `apps/web/src/devServer.test.ts` (A2),
   `apps/server/src/env.test.ts` (A3).
 - E2E (Playwright, Chromium real contra a pilha): `e2e/tests/*.spec.ts` (A9–A14) e `e2e/visual/*.spec.ts` (A15).
 
 ## Verificação neste ambiente
+
 O container não tem Chromium (o download é bloqueado) nem servidor Postgres: A9–A15 só foram checados por
 typecheck, lint e `playwright test --list`; rodam de fato no CI. A1–A8 rodam aqui.

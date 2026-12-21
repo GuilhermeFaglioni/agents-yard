@@ -28,6 +28,7 @@ Fonte única das fatias. Mudou algo aqui → atualizar este arquivo no mesmo com
 ## §2 Roteamento (motor, na mesma transação da mensagem)
 
 Para a **mensagem de pessoa** M no canal C:
+
 1. Menções `@handle` de agentes **membros de C** → uma execução para cada (`reason:'mention'`).
 2. Nenhuma menção a agente **e** `C.agents_always_reply` → uma execução do **chefe**
    (`reason:'chief'`): `C.chief_agent_id` se for membro de C; senão o `workspace_bot` da org (que pode
@@ -67,17 +68,42 @@ habilitada independentemente da lista nativa. Paridade Go↔TS testada. Runner v
 ## §6 API (servidor; todas sob sessão; escrita só para `owner` salvo indicação)
 
 DTOs:
+
 ```ts
-AgentDTO  = { id, handle, name, description, instructions, model: string|null,
-              effort: Effort|null, role: 'agent'|'workspace_bot', avatar, machineId, createdAt }
-ChannelDTO = { id, name, topic, chiefAgentId: string|null, agentsAlwaysReply: boolean, createdAt }
-MemberRef  = { kind:'member', id, name } | { kind:'agent', id, handle, name, role }
-RunDTO    += { reason: 'mention'|'chief'|'handoff', parentRunId: string|null, task: string|null }
-RunDTO.status += 'waiting_agents'
-MessageDTO += { rootMessageId: string|null }   // author.kind 'system' já previsto
-StepDTO.kind += 'delegate'                       // agent (handle), task; resumo "Delegou a @x: <task>"
+AgentDTO = {
+  id,
+  handle,
+  name,
+  description,
+  instructions,
+  model: string | null,
+  effort: Effort | null,
+  role: 'agent' | 'workspace_bot',
+  avatar,
+  machineId,
+  createdAt,
+};
+ChannelDTO = {
+  id,
+  name,
+  topic,
+  chiefAgentId: string | null,
+  agentsAlwaysReply: boolean,
+  createdAt,
+};
+MemberRef =
+  { kind: 'member', id, name } | { kind: 'agent', id, handle, name, role };
+RunDTO += {
+  reason: 'mention' | 'chief' | 'handoff',
+  parentRunId: string | null,
+  task: string | null,
+};
+RunDTO.status += 'waiting_agents';
+MessageDTO += { rootMessageId: string | null }; // author.kind 'system' já previsto
+StepDTO.kind += 'delegate'; // agent (handle), task; resumo "Delegou a @x: <task>"
 ```
 Rotas:
+
 - `GET  /api/orgs/:orgId/agents` (qualquer membro) → `AgentDTO[]`
 - `POST /api/orgs/:orgId/agents` → cria (`handle` único; `machineId` default = única máquina da org);
   adiciona ao canal se `channelIds` vier.

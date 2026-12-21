@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'bun:test';
-import { validateWorkflowDefinition, type WorkflowDefinition } from './workflow';
+import {
+  validateWorkflowDefinition,
+  type WorkflowDefinition,
+} from './workflow';
 import {
   diffWorkflowDefinitions,
   isEmptyWorkflowDiff,
@@ -36,7 +39,11 @@ describe('diffWorkflowDefinitions (GUI-61)', () => {
   it('A1: aponta nós adicionados, removidos e alterados, ligações e gatilho', () => {
     const next: WorkflowDefinition = {
       ...base,
-      trigger: { kind: 'cron', cron: '0 9 * * 1', timezone: 'America/Sao_Paulo' },
+      trigger: {
+        kind: 'cron',
+        cron: '0 9 * * 1',
+        timezone: 'America/Sao_Paulo',
+      },
       nodes: [
         {
           id: 'a',
@@ -76,17 +83,17 @@ describe('diffWorkflowDefinitions (GUI-61)', () => {
 });
 
 describe('catálogo e exemplo do lead (GUI-61)', () => {
-  it('A2: o exemplo do lead é válido e usa Decidir, Aprovação, Mensagem e Esperar', () => {
+  it('A2: o exemplo do lead é válido e usa Decidir, Aprovação, Agente e Esperar', () => {
     const example = workflowLeadExample('ag-1');
     const result = validateWorkflowDefinition(example);
     expect(result).toEqual({ ok: true, value: example });
     expect(new Set(example.nodes.map((n) => n.type))).toEqual(
-      new Set(['decide', 'approval', 'message', 'wait']),
+      new Set(['decide', 'approval', 'agent', 'wait']),
     );
   });
 
   it('A9: o catálogo cobre todos os tipos de nó', () => {
-    expect(WORKFLOW_NODE_CATALOG.map((n) => n.type).sort()).toEqual(
+    expect(WORKFLOW_NODE_CATALOG.map((n): string => n.type).sort()).toEqual(
       [
         'agent',
         'approval',

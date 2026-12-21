@@ -27,11 +27,13 @@ UI: `docs/design/README.md`, `docs/design/wireframes/06-dm.html` e checklist de
 ## §2 Roteamento (motor)
 
 Mensagem de **pessoa** M em canal C:
+
 - `C.kind='channel'`: regras do passo 3 inalteradas.
 - `C.kind='dm'` e o outro participante é agente → uma execução `reason:'dm'` desse agente (sem @).
   DM pessoa↔pessoa → ninguém.
 
 Mensagem de **agente** postada por `send_message` (§3):
+
 - em canal, com `mentions` → uma execução `reason:'message'` para cada agente mencionado membro de C;
 - em DM agente↔agente → uma execução `reason:'message'` do destinatário;
 - anti-loop: mesma cadeia `root_message_id`, hop+1 ≤ 4, agente não aciona a si mesmo, nem agente que já
@@ -47,11 +49,13 @@ Execução `dm`/`message`: prompt de turno D3 (passo 3) com contexto recente **d
 ## §3 Ferramenta `send_message` (gateway, ponte MCP)
 
 Entrada:
+
 ```ts
 { to: string,            // "#canal" | "@handle-de-agente" | "@pessoa" (nome ou id de membro)
   text: string,          // 1–4000
   mentions?: string[] }  // só com to "#canal": handles de agentes a acionar (sem @)
 ```
+
 - `#canal`: o agente precisa ser membro de C (o `workspace_bot` pode qualquer canal da org). Posta a
   mensagem; `mentions` acionam agentes (§2) e são inseridas no corpo como `@handle` se não estiverem.
 - `@agente` / `@pessoa`: abre-ou-recupera a DM entre o agente e o destino (cria na mesma transação se não
@@ -76,16 +80,22 @@ Sem mudança de versão (a ferramenta é MCP; o runner só repassa). Conferir qu
 ## §5 API
 
 DTOs:
+
 ```ts
-ChannelDTO += { kind: 'channel'|'dm', dmWith: MemberRef|null, unread: number }
-AgentRef = { kind: 'agent', id, handle, name, role, avatar: unknown|null }
-AgentDmDTO += { with: AgentRef }
-MessageDTO += { sentByTask: { id, title } | null }
-StepDTO.kind += 'message_sent'   // to, targetChannelId, messageId; resumo "Enviou para <to>"
-StepDTO.kind += 'final'          // texto final privado da execução task/verify; nunca é mensagem de canal
-RunDTO.reason += 'dm' | 'message'
+ChannelDTO += {
+  kind: 'channel' | 'dm',
+  dmWith: MemberRef | null,
+  unread: number,
+};
+AgentRef = { kind: 'agent', id, handle, name, role, avatar: unknown | null };
+AgentDmDTO += { with: AgentRef };
+MessageDTO += { sentByTask: { id, title } | null };
+StepDTO.kind += 'message_sent'; // to, targetChannelId, messageId; resumo "Enviou para <to>"
+StepDTO.kind += 'final'; // texto final privado da execução task/verify; nunca é mensagem de canal
+RunDTO.reason += 'dm' | 'message';
 ```
 Rotas (sessão; qualquer membro):
+
 - `POST /api/orgs/:orgId/dms` `{kind:'agent'|'member', id}` → `{channel}` (abre-ou-recupera; 400 consigo mesmo).
 - `GET /api/orgs/:orgId/channels` passa a devolver também as DMs do membro (com `kind`, `dmWith`, `unread`).
 - `POST /api/orgs/:orgId/channels/:channelId/read` `{messageId}` → 204 (avança `channel_reads`, nunca recua).
@@ -123,6 +133,7 @@ Eventos: `channel.created` da DM vai aos participantes; `message.created` já ex
 - Toast ao receber DM fora dela. PT-BR e EN-US.
 
 ## §7 Critérios de aceite
+
 - **A1** `POST /dms` duas vezes → mesmo canal; terceiro não acessa (404).
 - **A2** Pessoa escreve em DM com agente sem @ → execução `dm`; DM pessoa↔pessoa → nenhuma.
 - **A3** `send_message #geral` em tarefa → mensagem com `sent_by_task_id`, passo e `task_event`.
@@ -156,6 +167,7 @@ Eventos: `channel.created` da DM vai aos participantes; `message.created` já ex
   só são publicados após o commit.
 
 **Critérios de aceite**
+
 - **A1** Texto final de task/verify não cria mensagem nem delta de canal; persiste no passo e na Atividade,
   preservando o evento de transição quando houver.
 - **A2** Perguntas/aprovações e mensagens explícitas de `send_message` continuam visíveis; execução sem

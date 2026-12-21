@@ -7,6 +7,7 @@ conversar por **mensagem direta (DM)** com pessoas e outros agentes, inclusive d
 no canal e não existe ferramenta para isso.
 
 ## Decisões (dono do produto, 2026-11-18)
+
 - DM entra já, e a @menção em canal continua como opção.
 - DM = canal `kind:'dm'` com exatamente 2 participantes (pessoa↔agente, pessoa↔pessoa, agente↔agente);
   única por par; privada aos dois.
@@ -16,6 +17,7 @@ no canal e não existe ferramenta para isso.
   (não reabre a tarefa); o prompt traz a mensagem anterior do agente como contexto.
 
 ## Fatias
+
 0. **Contratos + wireframe** (orquestrador + Sonnet): `docs/specs/passo-6/00-contratos.md`,
    `docs/design/wireframes/06-dm.html`.
 1. **01 back DM** (Luna): dados, rotas, roteamento, eventos, privacidade.
@@ -25,6 +27,7 @@ no canal e não existe ferramenta para isso.
 4. Revisão (Gemini) + teste real.
 
 ## Pronto quando
+
 - Tarefa "avise o #geral que o deploy saiu" → mensagem do agente no #geral com selo "via tarefa".
 - Tarefa "pergunte ao Guilherme por DM se pode publicar" → DM aparece na lateral com badge; respondo e o
   agente responde na DM.

@@ -5,12 +5,12 @@ assinatura** (via runner), com a execução, os passos e o uso registrados.
 
 ## Decisões
 
-| Tema | Decisão |
-|---|---|
-| Fila de jobs | Graphile Worker (MIT, só Postgres). Job enfileirado por SQL na mesma transação da mensagem; `job_key` para dedupe; prioridades 0/1/2 |
-| Primeiro cérebro | Claude Code na assinatura, rodando no runner (`claude -p`, stream-json, `--resume`) |
-| Cérebros por API | Vercel AI SDK, por trás do nosso Model Gateway — entra num passo seguinte |
-| Interface | Chat mínimo já com `design/tokens.css` |
+| Tema             | Decisão                                                                                                                              |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Fila de jobs     | Graphile Worker (MIT, só Postgres). Job enfileirado por SQL na mesma transação da mensagem; `job_key` para dedupe; prioridades 0/1/2 |
+| Primeiro cérebro | Claude Code na assinatura, rodando no runner (`claude -p`, stream-json, `--resume`)                                                  |
+| Cérebros por API | Vercel AI SDK, por trás do nosso Model Gateway — entra num passo seguinte                                                            |
+| Interface        | Chat mínimo já com `design/tokens.css`                                                                                               |
 
 ## Entra
 

@@ -4,6 +4,7 @@
 **Branch:** `passo-4-03-web`.
 
 ## Requisitos
+
 - **R1** Página `/tasks` (colunas, abas, filtro) e painel da tarefa (critérios+evidência+veredito,
   linha do tempo, comentário, cancelar).
 - **R2** Cartão da tarefa na conversa ancorado na mensagem `system` com `taskId`; blocos `task`/`verify`
@@ -13,6 +14,7 @@
 - **R5** i18n PT-BR/EN-US; 360 px funcional; Markdown nas descrições/evidências (componente existente).
 
 ## Critérios de aceite
+
 - **A1** Formulário valida título e 1–20 critérios; erro do servidor exibido.
 - **A2** Cartão muda de status ao vivo com `task.updated`; `blocked` mostra motivo e chama atenção.
 - **A3** Painel mostra evidência por critério e veredito (reprovados destacados).
@@ -20,4 +22,5 @@
 - **A5** Comentário em tarefa `blocked` chama a API e o cartão volta a "em andamento" pelo evento.
 
 ## Verificação
+
 `bun run typecheck && bun run lint && bun run test`; visual pelo orquestrador.

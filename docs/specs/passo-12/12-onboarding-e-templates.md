@@ -1,6 +1,7 @@
 # Passo 12 · Fatia 12 — Onboarding e templates de agentes (GUI-27)
 
 ## Objetivo
+
 A pessoa cria o primeiro agente em poucos minutos a partir de um template (Dev, Conteúdo e redes,
 Atendimento, Pessoal). Cada template já traz instruções, ferramentas, regras e objetivos de exemplo,
 todos editáveis antes de criar. Um guia de primeiro uso e estados vazios úteis ensinam o fluxo do
@@ -10,6 +11,7 @@ Critério de pronto da issue: criar um agente por template em no máximo 3 passo
 EN-US; nenhum template pede segredo; teste do fluxo completo.
 
 ## Fora de escopo
+
 - **Template de time.** O produto tem times (`team`, com líder e tipo `dev`), mas um time exige agentes
   já existentes como líder e membros e, no tipo Dev, repositório e credencial de git. Um template de time
   que cria vários agentes e um time de uma vez não cabe com folga nesta fatia; fica para depois.
@@ -23,6 +25,7 @@ EN-US; nenhum template pede segredo; teste do fluxo completo.
 - Mudanças no servidor e no engine.
 
 ## Decisões
+
 - **Criação pelas rotas existentes, sem rota nova.** O cliente chama `POST /agents` (com `tools`, que o
   esquema do servidor já aceita), depois `POST /agents/:id/rules` para cada regra e
   `POST /agents/:id/goals` para cada objetivo, em sequência. Motivos: o conteúdo é editável no cliente, então
@@ -52,6 +55,7 @@ EN-US; nenhum template pede segredo; teste do fluxo completo.
   (`role = 'agent'`; o bot do workspace criado pelo seed não conta); a parada atual é a primeira não feita.
 
 ## Requisitos
+
 - R1 (catálogo): `apps/web/src/onboarding/templates.ts` exporta `AGENT_TEMPLATES` com os ids `dev`,
   `content`, `support` e `personal`, nessa ordem. Cada template tem `tools` (subconjunto de `TOOL_NAMES`) e
   conteúdo em `pt-BR` e `en-US`: `name`, `handle`, `description`, `instructions`, `rules[]`, `goals[]`.
@@ -88,6 +92,7 @@ EN-US; nenhum template pede segredo; teste do fluxo completo.
   os campos, listas com nome acessível.
 
 ## Critérios de aceite
+
 - A1 (R1): o catálogo tem exatamente `dev`, `content`, `support`, `personal`; cada um tem PT-BR e EN-US com
   todos os campos não vazios e textos diferentes entre as línguas.
 - A2 (R2): nenhum template tem chave de credencial e nenhum texto pede segredo; `tools` só tem nomes de
@@ -116,6 +121,7 @@ EN-US; nenhum template pede segredo; teste do fluxo completo.
 - A13 (R11): `onboarding.css` não tem hex, usa tokens `--ay-` e tem bloco `prefers-reduced-motion: reduce`.
 
 ## Seams
+
 - Catálogo: `apps/web/src/onboarding/templates.ts`; teste `templates.test.ts` ao lado.
 - Seletor: `apps/web/src/components/TemplatePickerModal.tsx` (props `takenHandles`, `onSubmit(draft)`,
   `onBlank`, `onClose`).
