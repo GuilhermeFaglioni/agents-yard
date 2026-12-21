@@ -15,6 +15,8 @@ import type {
 /** Evento de rotina gravado a cada mensagem recebida ao vivo (R8). */
 export const WHATSAPP_MESSAGE_EVENT = 'whatsapp.message.received';
 const PREVIEW_MAX = 200;
+/** GUI-54 (R8): janela de agrupamento das mensagens do contato. */
+const WHATSAPP_REPLY_WINDOW_MS = 8_000;
 const SECRET_FIELD = {
   table: 'whatsapp_instances',
   field: 'webhook_secret',
@@ -37,6 +39,10 @@ export type WhatsappConversationDTO = {
   unreadCount: number;
   lastMessageAt: string | null;
   lastMessagePreview: string | null;
+  /** GUI-54: quem responde e até onde os agentes chegam. */
+  ownerKind: 'none' | 'me' | 'agent';
+  ownerAgentId: string | null;
+  agentAccess: 'none' | 'approval' | 'auto';
 };
 export type WhatsappMessageDTO = {
   id: string;
@@ -78,8 +84,12 @@ function conversationDTO(
     unreadCount: row.unreadCount,
     lastMessageAt: iso(row.lastMessageAt),
     lastMessagePreview: row.lastMessagePreview,
+    ownerKind: row.ownerKind as WhatsappConversationDTO['ownerKind'],
+    ownerAgentId: row.ownerAgentId,
+    agentAccess: row.agentAccess as WhatsappConversationDTO['agentAccess'],
   };
 }
+export { conversationDTO as whatsappConversationDTO };
 function messageDTO(
   row: typeof schema.whatsappMessages.$inferSelect,
 ): WhatsappMessageDTO {
@@ -366,6 +376,12 @@ export async function applyWhatsappEvents(
             lastMessagePreview: sql`case when ${isNewer} then ${previewOf(message)} else ${c.lastMessagePreview} end`,
           })
           .where(eq(c.id, conversation.id));
+        if (counts && conversation.ownerKind === 'agent')
+          // GUI-54 (R8): mensagens seguidas do contato esperam a janela fechar.
+          await tx
+            .update(c)
+            .set({ replyDueAt: new Date(Date.now() + WHATSAPP_REPLY_WINDOW_MS) })
+            .where(and(eq(c.id, conversation.id), eq(c.ownerKind, 'agent')));
         if (counts) {
           listens ??= await someRoutineListens(tx, orgId);
           if (listens)

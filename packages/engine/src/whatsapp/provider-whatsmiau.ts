@@ -127,5 +127,32 @@ export function createWhatsmiauProvider(
     async remove(instanceName) {
       await call('DELETE', `/v1/instance/delete/${id(instanceName)}`);
     },
+    async sendText(instanceName, { jid, text, delayMs }) {
+      const res = await call<{ key?: { id?: unknown }; id?: unknown }>(
+        'POST',
+        `/v1/message/sendText/${id(instanceName)}`,
+        {
+          number: jid,
+          text,
+          ...(delayMs && delayMs > 0 ? { delay: Math.round(delayMs) } : {}),
+        },
+      );
+      const messageId = res.key?.id ?? res.id;
+      if (typeof messageId !== 'string' || !messageId)
+        throw new WhatsappProviderError(
+          'WhatsApp provider did not return a message id',
+        );
+      return { id: messageId };
+    },
+    async markRead(instanceName, { jid, ids }) {
+      if (!ids.length) return;
+      await call('POST', `/v1/chat/markMessageAsRead/${id(instanceName)}`, {
+        readMessages: ids.map((messageId) => ({
+          remoteJid: jid,
+          fromMe: false,
+          id: messageId,
+        })),
+      });
+    },
   };
 }

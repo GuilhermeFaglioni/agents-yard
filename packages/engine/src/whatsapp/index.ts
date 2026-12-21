@@ -1,4 +1,32 @@
 export { normalizeWhatsappWebhook, WHATSAPP_BODY_MAX } from './normalize';
+export {
+  cancelWhatsappOutbox,
+  cleanWhatsappText,
+  listWhatsappOutbox,
+  processWhatsappAgentReplies,
+  processWhatsappOutbox,
+  queueWhatsappMessage,
+  queueWhatsappRead,
+  updateWhatsappConversationSettings,
+  WHATSAPP_REPLY_WINDOW_MS,
+  WHATSAPP_TEXT_MAX,
+  WhatsappOutboxError,
+  whatsappConversationRow,
+  whatsappSendUsage,
+} from './outbox';
+export type { WhatsappOutboxDTO, WhatsappOutboxStatus } from './outbox';
+export {
+  DEFAULT_WHATSAPP_SEND_LIMITS,
+  isSensitiveWhatsappText,
+  whatsappSendPolicy,
+  whatsappTypingDelayMs,
+} from './policy';
+export type {
+  WhatsappAgentAccess,
+  WhatsappOwnerKind,
+  WhatsappSendDecision,
+  WhatsappSendLimits,
+} from './policy';
 export { createFakeWhatsappProvider } from './provider-fake';
 export {
   createWhatsmiauProvider,
@@ -9,6 +37,7 @@ export type {
   WhatsappInstanceDTO,
   WhatsappMessageDTO,
 } from './store';
+export { whatsappConversationDTO } from './store';
 export {
   applyWhatsappEvents,
   deleteWhatsappInstance,

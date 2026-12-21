@@ -67,6 +67,16 @@ export interface WhatsappProvider {
   status(instanceName: string): Promise<WhatsappConnectionState>;
   logout(instanceName: string): Promise<void>;
   remove(instanceName: string): Promise<void>;
+  /** GUI-54 (R4): envia texto; `delayMs` mostra "digitando" antes. Devolve o id do WhatsApp. */
+  sendText(
+    instanceName: string,
+    input: { jid: string; text: string; delayMs?: number },
+  ): Promise<{ id: string }>;
+  /** GUI-54 (R4): confirma a leitura das mensagens do contato no WhatsApp. */
+  markRead(
+    instanceName: string,
+    input: { jid: string; ids: string[] },
+  ): Promise<void>;
 }
 
 export class WhatsappProviderError extends Error {

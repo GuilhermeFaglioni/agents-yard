@@ -1,4 +1,8 @@
-import type { WhatsappConnectionState, WhatsappProvider } from './types';
+import {
+  type WhatsappConnectionState,
+  type WhatsappProvider,
+  WhatsappProviderError,
+} from './types';
 
 /** Provedor em memória para testes e para o modo demo. Nunca toca a rede. */
 export function createFakeWhatsappProvider() {
@@ -11,12 +15,44 @@ export function createFakeWhatsappProvider() {
     if (!instance) throw new Error(`Unknown fake instance ${name}`);
     return instance;
   };
+  const sent: {
+    instanceName: string;
+    jid: string;
+    text: string;
+    delayMs: number | undefined;
+    id: string;
+  }[] = [];
+  const reads: { instanceName: string; jid: string; ids: string[] }[] = [];
+  let failNextSend = false;
   const provider: WhatsappProvider & {
     instances: typeof instances;
+    sent: typeof sent;
+    reads: typeof reads;
     setState(name: string, state: WhatsappConnectionState): void;
+    failNextSend(): void;
   } = {
     name: 'fake',
     instances,
+    sent,
+    reads,
+    failNextSend() {
+      failNextSend = true;
+    },
+    async sendText(instanceName, { jid, text, delayMs }) {
+      if (require(instanceName).state !== 'connected')
+        throw new WhatsappProviderError('Fake instance is not connected', 409);
+      if (failNextSend) {
+        failNextSend = false;
+        throw new WhatsappProviderError('Fake send failed', 500);
+      }
+      const id = `FAKE${String(sent.length + 1).padStart(6, '0')}`;
+      sent.push({ instanceName, jid, text, delayMs, id });
+      return { id };
+    },
+    async markRead(instanceName, { jid, ids }) {
+      require(instanceName);
+      reads.push({ instanceName, jid, ids });
+    },
     setState(name, state) {
       require(name).state = state;
     },
