@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wireframe 12 — Caixa de atendimento (GUI-62)</title>
+<style>
+/* Tokens --ay-* com nomes curtos (ver packages/ui/src/styles/tokens.css). */
+:root{color-scheme:dark;--bg:#141312;--side:#181716;--s1:#1e1d1b;--s2:#262523;--s3:#2f2d2a;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.13);--fg:#e9ebec;--mut:#9ba2a6;--sub:#687075;--ac:#d38b6c;--acsoft:rgba(211,139,108,.13);--ok:#6cc08b;--warn:#e0b04f;--dan:#e5726b;--info:#6ba7d9}
+:root[data-theme=light]{color-scheme:light;--bg:#f7f6f3;--side:#efede8;--s1:#fff;--s2:#f1efea;--s3:#e6e3dc;--line:rgba(0,0,0,.07);--line2:rgba(0,0,0,.14);--fg:#1a1d1f;--mut:#596064;--sub:#737a7e;--ac:#b05a36;--acsoft:rgba(176,90,54,.1)}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{font:14px/1.5 Inter,system-ui,sans-serif;background:var(--bg);color:var(--fg);display:flex;flex-direction:column}
+button,select,input,textarea{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer}
+.wf{display:flex;gap:14px;align-items:center;padding:6px 14px;background:var(--s3);border-bottom:1px solid var(--line2);font-size:12px;overflow-x:auto;white-space:nowrap}
+.wf .wg{display:flex;align-items:center;gap:3px}.wf .wg>span{color:var(--sub);padding-right:4px}
+.wf button{padding:4px 10px;border-radius:8px;color:var(--mut)}.wf button.on{background:var(--s1);color:var(--fg)}
+.stage{flex:1;min-height:0;display:flex;justify-content:center;padding:16px;overflow:auto}
+.app{width:100%;max-width:1280px;height:720px;display:grid;grid-template-columns:220px 1fr;border:1px solid var(--line2);border-radius:14px;overflow:hidden;background:var(--bg)}
+.app.mobile{max-width:390px;grid-template-columns:1fr;height:780px}
+.side{background:var(--side);border-right:1px solid var(--line);padding:12px;display:grid;align-content:start;gap:2px;font-size:13px;color:var(--mut)}
+.side .it{padding:6px 10px;border-radius:8px}.side .it.on{background:var(--acsoft);color:var(--fg);font-weight:600}
+.mobile .side{display:none}
+.main{display:flex;flex-direction:column;min-width:0}
+.head{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.head h2{font-size:16px}.sla{margin-left:auto;font-size:13px;color:var(--mut);display:flex;gap:6px;align-items:center}
+select,input,textarea{background:var(--s1);border:1px solid var(--line2);border-radius:8px;padding:4px 8px;font-size:13px}
+.lay{flex:1;min-height:0;display:grid;grid-template-columns:340px 1fr}
+.mobile .lay{grid-template-columns:1fr}
+.list{border-right:1px solid var(--line);overflow:auto}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.m{border:1px solid var(--line);border-radius:10px;background:var(--s2);padding:6px 10px;display:grid}
+.m span{font-size:11px;color:var(--mut)}.m b{font-size:18px}.m small{font-size:11px;color:var(--sub)}
+.tabs{display:flex;gap:4px;padding:8px 12px;border-bottom:1px solid var(--line);overflow:auto}
+.tab{padding:3px 12px;border-radius:999px;color:var(--mut);font-size:13px;white-space:nowrap}.tab.on{background:var(--acsoft);color:var(--fg);font-weight:600}
+.cnt{display:inline-grid;place-items:center;min-width:18px;height:18px;border-radius:999px;background:var(--s3);font-size:11px;margin-left:4px}.cnt.d{background:var(--dan);color:#fff}
+.row{padding:12px 16px;border-bottom:1px solid var(--line);display:grid;gap:3px}
+.row.on{background:var(--acsoft)}.row.late{box-shadow:inset 3px 0 0 var(--dan)}
+.r1{display:flex;gap:8px}.r1 b{flex:1}.r1 time{font-size:11px;color:var(--sub)}
+.pv{font-size:13px;color:var(--mut)}.meta{display:flex;flex-wrap:wrap;gap:6px;font-size:11px;color:var(--mut)}
+.tag{border:1px solid var(--line);background:var(--s2);border-radius:999px;padding:0 8px;font-size:11px}
+.late-tag{background:rgba(229,114,107,.15);color:var(--dan);border-radius:999px;padding:0 8px}
+.th{display:flex;flex-direction:column;min-width:0}
+.mobile .th{display:none}.mobile.thread .th{display:flex}.mobile.thread .list{display:none}
+.thh{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line)}
+.body{flex:1;min-height:0;display:grid;grid-template-columns:1fr 300px}
+.mobile .body{grid-template-columns:1fr;grid-template-rows:auto 1fr}
+.msgs{padding:16px;display:flex;flex-direction:column;gap:8px;overflow:auto}
+.b{max-width:70%;padding:8px 12px;border-radius:14px;background:var(--s2);border:1px solid var(--line)}.b.me{align-self:flex-end;background:var(--acsoft)}
+.comp{border-top:1px solid var(--line);padding:10px 16px;display:flex;gap:8px}.comp input{flex:1}
+.aside{border-left:1px solid var(--line);padding:16px;display:grid;gap:14px;align-content:start;overflow:auto}
+.mobile .aside{border-left:0;border-bottom:1px solid var(--line)}
+.lbl{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--mut)}
+.st{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}.st button{border:1px solid var(--line);border-radius:8px;padding:4px;font-size:12px;color:var(--mut)}.st button.on{border-color:var(--ac);background:var(--acsoft);color:var(--fg);font-weight:600}
+.note{background:rgba(224,176,79,.1);border:1px solid rgba(224,176,79,.3);border-radius:10px;padding:6px 10px;font-size:13px}
+.sum{border:1px solid var(--line);border-left:3px solid var(--ok);border-radius:10px;padding:8px 12px;font-size:13px;background:var(--s2)}
+.hint{font-size:12px;color:var(--mut)}
+.notes-n{font-size:12px;color:var(--sub)}
+.legend{max-width:1280px;margin:0 auto;padding:0 16px 16px;color:var(--mut);font-size:13px}
+.legend li{margin-left:18px}
+</style>
+</head>
+<body>
+<div class="wf">
+  <div class="wg"><span>Tema</span><button class="on" onclick="theme('dark',this)">Escuro</button><button onclick="theme('light',this)">Claro</button></div>
+  <div class="wg"><span>Tela</span><button class="on" onclick="size('',this)">Desktop</button><button onclick="size('mobile',this)">Celular · lista</button><button onclick="size('mobile thread',this)">Celular · conversa</button></div>
+  <div class="wg"><span>Quem</span><button class="on" onclick="who(true,this)">Dono</button><button onclick="who(false,this)">Membro responsável</button></div>
+</div>
+<div class="stage">
+<div class="app" id="app">
+  <nav class="side"><div class="it">Meu dia</div><div class="it">Tarefas</div><div class="it">Custos</div><div class="it on">Atendimento</div><div class="it owner">WhatsApp</div></nav>
+  <div class="main">
+    <header class="head"><h2>▣ Caixa de atendimento</h2><label class="sla owner">⏱ Prazo de resposta <select><option>30 min</option></select></label></header>
+    <div class="lay">
+      <aside class="list">
+        <section class="metrics owner" aria-label="Métricas dos últimos 7 dias">
+          <div class="m"><span>Primeira resposta (média)</span><b>12 min</b></div>
+          <div class="m"><span>Primeira resposta (mediana)</span><b>8 min</b></div>
+          <div class="m"><span>Resolvidas</span><b>4</b></div>
+          <div class="m"><span>Resolvidas só pelo agente</span><b>75%</b><small>3 de 4</small></div>
+        </section>
+        <p class="hint member" style="display:none;padding:10px 16px;border-bottom:1px solid var(--line)">Você vê as conversas que o dono atribuiu a você.</p>
+        <div class="tabs" role="tablist"><button class="tab on">Abertas<span class="cnt owner">2</span></button><button class="tab">Esperando<span class="cnt owner">1</span></button><button class="tab">Resolvidas</button><button class="tab">Minhas</button><button class="tab">Atrasadas<span class="cnt d owner">1</span></button></div>
+        <div class="row on late"><div class="r1"><b>Ana Souza</b><time>14:40</time></div><div class="pv">Pode mandar o orçamento?</div><div class="meta"><span class="late-tag">⚠ Atrasada há 10 min</span><span class="tag">orçamento</span></div></div>
+        <div class="row"><div class="r1"><b>Bia</b><time>14:52</time></div><div class="pv">Bom dia! Vocês abrem sábado?</div><div class="meta"><span>⏱ Responder em 20 min</span><span>🤖 Yardie</span></div></div>
+      </aside>
+      <section class="th">
+        <div class="thh"><button class="mob-back" style="display:none">←</button><b>Ana Souza</b><span class="late-tag">⚠ Atrasada há 10 min</span><button style="margin-left:auto;color:var(--mut)">▥ Detalhes</button></div>
+        <div class="body">
+          <div style="display:flex;flex-direction:column;min-height:0">
+            <div class="msgs"><div class="b">Oi! Pode mandar o orçamento do kit?</div><div class="b">É para entregar até sexta.</div></div>
+            <div class="comp"><input placeholder="Mensagem"><button>➤</button></div>
+          </div>
+          <aside class="aside" aria-label="Detalhes do atendimento">
+            <div><div class="lbl">Estado do atendimento</div><div class="st"><button class="on">Aberta</button><button>Esperando cliente</button><button>Resolvida</button></div></div>
+            <label style="display:grid;gap:4px"><span class="lbl">Responsável</span><select class="owner"><option>Ninguém</option><optgroup label="Pessoas"><option>Guilherme (Você)</option><option>Ana Lima</option></optgroup><optgroup label="Agentes"><option>Yardie</option></optgroup></select><span class="member" style="display:none">Você</span></label>
+            <div style="display:grid;gap:4px"><span class="lbl">Etiquetas</span><div><span class="tag">orçamento ✕</span></div><input placeholder="Enter para adicionar"></div>
+            <div class="sum"><b>Resumo do atendimento</b><br>(aparece quando resolvida) Contato pediu: …<br>Última resposta: …<br>4 mensagens · primeira resposta em 6 min · resolvida só pelo agente.</div>
+            <div style="display:grid;gap:6px"><b>🗒 Notas internas</b><span class="hint">Só o time vê. Nunca vai para o contato.</span><div class="note"><b>Guilherme</b> <span class="notes-n">14:45</span><br>Cliente antigo, dar prioridade</div><textarea rows="3" placeholder="Escreva uma nota para o time…"></textarea><button style="justify-self:end;border:1px solid var(--line2);border-radius:8px;padding:3px 10px">Anotar</button></div>
+          </aside>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+</div>
+<ul class="legend">
+  <li>Fila ordenada por prazo (atrasadas primeiro, com borda vermelha) e depois pela última mensagem. Atualiza a cada 15 s.</li>
+  <li>Métricas, contagens nos filtros, prazo da org e escolha do responsável são só do dono. O membro vê só as conversas atribuídas a ele e um aviso no topo da lista.</li>
+  <li>Até 1100 px o painel de detalhes vira um bloco acima da conversa, aberto pelo botão "Detalhes". Até 767 px lista e conversa se alternam (seta de voltar).</li>
+  <li>Estados: carregando (esqueleto), erro (faixa vermelha), vazio por filtro ("Nada por aqui" + frase do filtro).</li>
+</ul>
+<script>
+function on(btn){[...btn.parentNode.querySelectorAll('button')].forEach(b=>b.classList.toggle('on',b===btn))}
+function theme(t,b){document.documentElement.dataset.theme=t;on(b)}
+function size(c,b){const a=document.getElementById('app');a.className='app '+c;document.querySelectorAll('.mob-back').forEach(x=>x.style.display=c?'inline':'none');on(b)}
+function who(owner,b){document.querySelectorAll('.owner').forEach(x=>x.style.display=owner?'':'none');document.querySelectorAll('.member').forEach(x=>x.style.display=owner?'none':'');on(b)}
+</script>
+</body>
+</html>

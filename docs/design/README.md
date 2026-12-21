@@ -355,3 +355,16 @@ Ordem sugerida: **F1 → F2 → F3 → F4 → F5** (F1 destrava as demais).
 - **Ordem de foco:** barra do desktop (Parar) → conteúdo → painel Tela (Assumir/Devolver → Parar); modais prendem o foco, Esc fecha e devolve o foco ao gatilho; foco visível de 2px; alvos ≥ 32px.
 - **Mobile:** moldura `.stage.phone` (≤ 767px); modais viram bottom sheet; a barra quebra linha mas mantém Parar visível; painel Tela abaixo da conversa.
 - **Wireframe:** barra no topo (Tela · estado da aba · tela ao vivo · viewport · perfil dono-ou-iniciador/outro membro · diálogos · tema); atalho por hash (`#scr=live&lv=help&vp=mobile&own=false&open=appr`).
+
+## Caixa de atendimento (GUI-62, `12-caixa-de-atendimento.html`)
+
+- **Rota `/atendimento`**, item "Atendimento" na barra lateral para todos (o WhatsApp segue só do dono). Spec:
+  `docs/specs/whatsapp/05-caixa-de-atendimento.md`.
+- **Lista:** métricas de 7 dias no topo (dono), filtros em pílulas com contagem (Abertas, Esperando, Resolvidas,
+  Minhas, Atrasadas), linhas com prazo ("Responder em 20 min" ou selo vermelho "Atrasada há 10 min" + borda
+  esquerda vermelha), responsável (ícone de pessoa ou de agente) e até 3 etiquetas.
+- **Conversa:** mesmas bolhas e caixa de envio do WhatsApp; à direita (300 px) o painel com estado em 3 botões,
+  responsável (select com Pessoas e Agentes, só o dono), primeira resposta, etiquetas, resumo ao resolver e notas
+  internas (fundo amarelo claro, "Só o time vê. Nunca vai para o contato.").
+- **Responsivo:** até 1100 px o painel vira bloco acima da conversa, aberto por "Detalhes"; até 767 px lista e
+  conversa se alternam.
