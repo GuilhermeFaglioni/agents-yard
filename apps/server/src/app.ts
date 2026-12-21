@@ -1130,6 +1130,9 @@ export function createApp({
       const bodylessMcpConnect =
         c.req.method === 'POST' &&
         /\/mcp-servers\/[^/]+\/connect$/.test(c.req.path);
+      const bodylessMcpDelete =
+        c.req.method === 'DELETE' &&
+        /^\/api\/orgs\/[^/]+\/mcp-servers\/[^/]+$/.test(c.req.path);
       const bodylessSkillDelete =
         c.req.method === 'DELETE' &&
         /^\/api\/orgs\/[^/]+\/skills\/[^/]+(?:\/files\/[^/]+)?$/.test(
@@ -1155,6 +1158,7 @@ export function createApp({
         !bodylessChannelDelete &&
         !bodylessRecordDelete &&
         !bodylessMcpConnect &&
+        !bodylessMcpDelete &&
         !bodylessSkillDelete &&
         !multipartSkillImport
       )
@@ -4900,7 +4904,11 @@ export function createApp({
         mcpServerId: id,
       });
       return c.json({ authorizationUrl: client.url });
-    } catch {
+    } catch (error) {
+      console.error('mcp oauth start failed', {
+        mcpServerId: id,
+        error: error instanceof Error ? error.message : String(error),
+      });
       throw new HttpError(
         400,
         'oauth_unavailable',
@@ -5108,7 +5116,11 @@ export function createApp({
         mcpServerId: server.id,
       });
       return oauthPage(c, 'connected', 200);
-    } catch {
+    } catch (error) {
+      console.error('mcp oauth callback failed', {
+        mcpServerId: server.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
       await db
         .update(schema.mcpServers)
         .set({ oauthStatus: 'expired', updatedAt: new Date() })
@@ -5456,6 +5468,16 @@ export function createApp({
       }),
     });
   });
+  /** Nome que o runner usa como chave do MCP (letras, números, ponto e hífen): espaços e acentos viram hífen. */
+  const mcpRuntimeName = (value: string): string => {
+    const slug = value
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^A-Za-z0-9.-]+/g, '-')
+      .replace(/^[-.]+|[-.]+$/g, '')
+      .slice(0, 100);
+    return slug && slug.toLowerCase() !== 'yard' ? slug : 'mcp';
+  };
   app.post('/api/orgs/:orgId/connectors/catalog/:key/install', async (c) => {
     const orgId = c.req.param('orgId'),
       key = c.req.param('key');
@@ -5610,7 +5632,10 @@ export function createApp({
         'Connector preset is already installed',
       );
     const id = newId(),
-      name = input.name ?? preset.name['pt-BR'];
+      name =
+        preset.kind === 'mcp'
+          ? mcpRuntimeName(input.name ?? preset.name['pt-BR'])
+          : (input.name ?? preset.name['pt-BR']);
     if (preset.kind === 'mcp') {
       const auth =
         input.authMode === 'token'

@@ -9428,6 +9428,19 @@ describe('exclusão de agente e canal sem corpo JSON', () => {
     expect(asMember.status).toBe(403);
   });
 
+  it('DELETE de MCP sem content-type chega à rota (404 para id inexistente, não 415)', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id);
+    const response = await app.request(
+      `/api/orgs/${orgId}/mcp-servers/00000000-0000-0000-0000-000000000000`,
+      {
+        method: 'DELETE',
+        headers: { cookie: owner.cookie, origin: 'http://localhost:3000' },
+      },
+    );
+    expect(response.status).toBe(404);
+  });
   it('DELETE de agente sem content-type chega à rota (404 para id inexistente, não 415)', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);

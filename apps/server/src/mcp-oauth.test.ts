@@ -145,6 +145,72 @@ describe('MCP OAuth', () => {
       fake.stop(true);
     }
   });
+  it('discovers an issuer that publishes only openid-configuration (OIDC, like Google)', async () => {
+    let fakePort = 0;
+    const fake = Bun.serve({
+      port: 0,
+      fetch: (request) => {
+        const url = new URL(request.url);
+        if (url.pathname.includes('/.well-known/oauth-protected-resource'))
+          return Response.json({
+            authorization_servers: [`http://127.0.0.1:${fakePort}/oidc`],
+          });
+        if (url.pathname === '/oidc/.well-known/openid-configuration')
+          return Response.json({
+            issuer: `http://127.0.0.1:${fakePort}/oidc`,
+            authorization_endpoint: `http://127.0.0.1:${fakePort}/authorize`,
+            token_endpoint: `http://127.0.0.1:${fakePort}/token`,
+            token_endpoint_auth_methods_supported: [
+              'client_secret_post',
+              'client_secret_basic',
+            ],
+          });
+        return new Response('not found', { status: 404 });
+      },
+    });
+    if (!fake.port) throw new Error('Fake OAuth server did not bind a port');
+    fakePort = fake.port;
+    try {
+      const metadata = await discoverOAuth(`http://127.0.0.1:${fake.port}/mcp`);
+      expect(metadata.issuer).toBe(`http://127.0.0.1:${fakePort}/oidc`);
+      expect(metadata.authorizationEndpoint).toBe(
+        `http://127.0.0.1:${fakePort}/authorize`,
+      );
+      expect(metadata.tokenEndpoint).toBe(`http://127.0.0.1:${fakePort}/token`);
+      expect(metadata.registrationEndpoint).toBeUndefined();
+      expect(metadata.tokenEndpointAuthMethod).toBe('client_secret_post');
+    } finally {
+      fake.stop(true);
+    }
+  });
+  it('accepts an issuer that differs only by trailing slash (Google lists it with one)', async () => {
+    let fakePort = 0;
+    const fake = Bun.serve({
+      port: 0,
+      fetch: (request) => {
+        const url = new URL(request.url);
+        if (url.pathname.includes('/.well-known/oauth-protected-resource'))
+          return Response.json({
+            authorization_servers: [`http://127.0.0.1:${fakePort}/oidc/`],
+          });
+        if (url.pathname === '/oidc/.well-known/openid-configuration')
+          return Response.json({
+            issuer: `http://127.0.0.1:${fakePort}/oidc`,
+            authorization_endpoint: `http://127.0.0.1:${fakePort}/authorize`,
+            token_endpoint: `http://127.0.0.1:${fakePort}/token`,
+          });
+        return new Response('not found', { status: 404 });
+      },
+    });
+    if (!fake.port) throw new Error('Fake OAuth server did not bind a port');
+    fakePort = fake.port;
+    try {
+      const metadata = await discoverOAuth(`http://127.0.0.1:${fake.port}/mcp`);
+      expect(metadata.tokenEndpoint).toBe(`http://127.0.0.1:${fakePort}/token`);
+    } finally {
+      fake.stop(true);
+    }
+  });
   it('rejects non HTTP OAuth endpoints', async () => {
     await expect(discoverOAuth('javascript:alert(1)')).rejects.toThrow();
   });

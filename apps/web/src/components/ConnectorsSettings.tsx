@@ -978,8 +978,18 @@ function Banner({
     );
   if (state.kind === 'pending')
     return (
-      <div className="ay-strip info" role="status">
-        {t('connBannerPending')}
+      <div className="ay-strip info ay-strip-row" role="status">
+        <span>{t('connBannerPending')}</span>
+        {canEdit && (
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={connecting}
+            onClick={onConnect}
+          >
+            {t('mcpConnect')}
+          </Button>
+        )}
       </div>
     );
   return (

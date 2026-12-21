@@ -2,7 +2,11 @@ import { expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { and, desc, eq } from 'drizzle-orm';
 import { createEngineFixture } from '../test-utils';
-import { createToolGateway, type TurnCtx } from './gateway';
+import {
+  CONVERSATION_MAX_HOPS,
+  createToolGateway,
+  type TurnCtx,
+} from './gateway';
 import { evaluate } from './policy';
 import { listAgentGoals, addAgentGoal } from '../agent-goals';
 
@@ -523,6 +527,7 @@ it('A5: stay_silent aparece no gateway e grava um passo por turno', async () => 
       'update_goal',
       'add_rule',
       'send_message',
+      'start_conversation',
     ]);
     expect(tools[1]?.inputSchema).toEqual({
       type: 'object',
@@ -1707,6 +1712,7 @@ it('A1: delegate cria uma execução filha explícita e não roteia por menção
       'update_goal',
       'add_rule',
       'send_message',
+      'start_conversation',
     ]);
     const result = await gateway.call(ctx, {
       name: 'delegate',
@@ -1750,7 +1756,7 @@ it('A1: delegate cria uma execução filha explícita e não roteia por menção
   }
 });
 
-it('A2: delegate rejeita self, não membro, apagado, repetido e hop acima do limite', async () => {
+it('A2: delegate rejeita self, não membro, apagado e hop acima do teto; agente já participante pode ser delegado de novo', async () => {
   const f = await createEngineFixture();
   try {
     const ctx = await runningContext(f);
@@ -1789,12 +1795,22 @@ it('A2: delegate rejeita self, não membro, apagado, repetido e hop acima do lim
       .from(schema.agentRuns)
       .where(eq(schema.agentRuns.id, ctx.runId));
     if (!parent) throw new Error('Parent run missing');
+    const earlierTriggerId = newId();
+    await f.db.insert(schema.messages).values({
+      id: earlierTriggerId,
+      orgId: f.orgId,
+      channelId: f.channelId,
+      authorKind: 'member',
+      authorMemberId: f.memberId,
+      body: 'Mensagem anterior da conversa',
+      hop: 0,
+    });
     await f.db.insert(schema.agentRuns).values({
       id: newId(),
       orgId: f.orgId,
       agentId: participatedTarget.id,
       channelId: f.channelId,
-      triggerMessageId: parent.triggerMessageId,
+      triggerMessageId: earlierTriggerId,
       status: 'done',
       hop: 1,
       transcript: { version: 1, turns: [] },
@@ -1805,7 +1821,7 @@ it('A2: delegate rejeita self, não membro, apagado, repetido e hop acima do lim
       events: { publish() {} },
     });
     const rejected = await Promise.all(
-      ['yardie', 'agente_de_fora', 'apagado', 'participou'].map((agent) =>
+      ['yardie', 'agente_de_fora', 'apagado'].map((agent) =>
         gateway.call(ctx, {
           name: 'delegate',
           input: { agent, task: 'Faça a revisão.' },
@@ -1813,9 +1829,20 @@ it('A2: delegate rejeita self, não membro, apagado, repetido e hop acima do lim
       ),
     );
     expect(rejected.every((result) => result.isError)).toBe(true);
+    const repeated = await gateway.call(ctx, {
+      name: 'delegate',
+      input: { agent: 'participou', task: 'Faça a revisão.' },
+    });
+    expect(repeated).toMatchObject({ isError: false });
+    const sameMessageAgain = await gateway.call(ctx, {
+      name: 'delegate',
+      input: { agent: 'participou', task: 'Faça a revisão.' },
+    });
+    expect(sameMessageAgain).toMatchObject({ isError: true });
+    expect(sameMessageAgain.content).toContain('já foi acionado por esta mensagem');
     await f.db
       .update(schema.agentRuns)
-      .set({ hop: 4 })
+      .set({ hop: CONVERSATION_MAX_HOPS })
       .where(eq(schema.agentRuns.id, ctx.runId));
     const overLimit = await gateway.call(ctx, {
       name: 'delegate',
@@ -1827,14 +1854,14 @@ it('A2: delegate rejeita self, não membro, apagado, repetido e hop acima do lim
         .select()
         .from(schema.agentRuns)
         .where(eq(schema.agentRuns.parentRunId, ctx.runId)),
-    ).toHaveLength(0);
-    expect(f.queue.jobs).toHaveLength(0);
+    ).toHaveLength(1);
+    expect(f.queue.jobs).toHaveLength(1);
   } finally {
     await f.close();
   }
 });
 
-it('A2: anti-loop considera runs anteriores ligados pelo root_message_id', async () => {
+it('A2: conversa entre agentes permite repetir agente na mesma cadeia (teto por hop, não por participação)', async () => {
   const f = await createEngineFixture();
   try {
     const ctx = await runningContext(f);
@@ -1890,16 +1917,13 @@ it('A2: anti-loop considera runs anteriores ligados pelo root_message_id', async
       input: { agent: 'revisor', task: 'Revise o mesmo assunto.' },
     });
 
-    expect(result).toMatchObject({
-      isError: true,
-      content: '@revisor já participou desta conversa.',
-    });
+    expect(result).toMatchObject({ isError: false });
     expect(
       await f.db
         .select()
         .from(schema.agentRuns)
         .where(eq(schema.agentRuns.parentRunId, ctx.runId)),
-    ).toHaveLength(0);
+    ).toHaveLength(1);
   } finally {
     await f.close();
   }
@@ -3301,7 +3325,7 @@ it('A6: send_message respeita limite por turno, anti-loop e exclusão de verify'
   }
 });
 
-it('A6: repasse acima do hop 4 publica a mensagem sem acordar agente', async () => {
+it('A6: repasse acima do teto de conversa publica a mensagem sem acordar agente', async () => {
   const f = await createEngineFixture();
   try {
     const originId = newId();
@@ -3335,7 +3359,7 @@ it('A6: repasse acima do hop 4 publica a mensagem sem acordar agente', async () 
       triggerMessageId: triggerId,
       status: 'running',
       turnSeq: 1,
-      hop: 4,
+      hop: CONVERSATION_MAX_HOPS,
       reason: 'message',
       transcript: { version: 1, turns: [] },
     });
@@ -3365,7 +3389,7 @@ it('A6: repasse acima do hop 4 publica a mensagem sem acordar agente', async () 
     expect(messages[1]).toMatchObject({
       channelId: f.channelId,
       rootMessageId: triggerId,
-      hop: 5,
+      hop: CONVERSATION_MAX_HOPS + 1,
     });
     expect(await f.db.select().from(schema.agentRuns)).toHaveLength(1);
     expect(f.queue.jobs).toHaveLength(0);
@@ -3519,7 +3543,7 @@ it('A9: event depth survives a task mention and the chat reply', async () => {
   }
 });
 
-it('A6: anti-loop não reativa agente já executado e bloqueia o canal atual', async () => {
+it('A6: agente já executado pode ser reacionado dentro do teto; o canal da execução atual continua bloqueado', async () => {
   const f = await createEngineFixture();
   try {
     const originId = newId();
@@ -3627,10 +3651,8 @@ it('A6: anti-loop não reativa agente já executado e bloqueia o canal atual', a
         },
       },
     );
-    expect(second).toEqual({
-      content: 'Enviado para #origem.',
-      isError: false,
-    });
+    expect(second).toMatchObject({ isError: false });
+    expect(second.content).toContain('acionou @yardie');
     const [secondMessage] = await f.db
       .select()
       .from(schema.messages)
@@ -3641,7 +3663,7 @@ it('A6: anti-loop não reativa agente já executado e bloqueia o canal atual', a
       hop: 3,
       body: 'Yardie, retorno. @yardie',
     });
-    expect(await f.db.select().from(schema.agentRuns)).toHaveLength(2);
+    expect(await f.db.select().from(schema.agentRuns)).toHaveLength(3);
 
     const sameChannel = await gateway.call(
       {

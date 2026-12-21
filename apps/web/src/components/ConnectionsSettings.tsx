@@ -53,14 +53,16 @@ export function useRefresh(orgId: string) {
   };
 }
 
-/** Só abre autorização http(s) devolvida pelo servidor, em outra aba e sem vínculo com esta. */
-export function openAuthorization(url: string): boolean {
+/** Só leva a aba (já aberta no clique) a uma autorização http(s) devolvida pelo servidor, sem vínculo com esta. */
+export function openAuthorization(url: string, target: Window | null): boolean {
   try {
     if (!['http:', 'https:'].includes(new URL(url).protocol)) return false;
   } catch {
     return false;
   }
-  window.open(url, '_blank', 'noopener,noreferrer');
+  if (!target) return false;
+  target.opener = null;
+  target.location.href = url;
   return true;
 }
 
@@ -547,12 +549,16 @@ export function useConnect(api: ChatApi, orgId: string) {
     if (inflight.current.has(id)) return;
     inflight.current.add(id);
     setBusyId(id);
+    // Abre a aba agora, dentro do clique; a URL entra depois que a API responde.
+    const target = window.open('about:blank', '_blank');
     try {
       const { authorizationUrl } = await api.connectMcpServer(orgId, id);
-      if (!openAuthorization(authorizationUrl)) throw new Error('bad url');
+      if (!openAuthorization(authorizationUrl, target))
+        throw new Error('bad url');
       toast.push({ tone: 'neutral', text: t('mcpConnectOpened') });
       refresh();
     } catch {
+      target?.close();
       toast.push({ tone: 'bad', text: t('mcpConnectFailed') });
     } finally {
       inflight.current.delete(id);

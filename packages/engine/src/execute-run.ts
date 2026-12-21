@@ -17,6 +17,10 @@ import {
 import { getUnreadCount } from './channels';
 import { discoverOAuth, refreshOAuthToken } from './mcp-oauth';
 import { approvalDeliveryLine } from './gateway/gateway';
+import {
+  completeConversationTurn,
+  conversationPromptLines,
+} from './conversations';
 import { nextRunHeartbeat } from './run-transition';
 import { buildScreenTurn, formatClock } from './screen';
 import { decryptSecret, encryptSecret } from './secrets';
@@ -729,7 +733,7 @@ async function buildContext(
         ? run.turnSeq > 1
           ? run.brainSessionId
           : null
-        : run.reason === 'task'
+        : run.reason === 'task' || run.reason === 'conversation'
           ? run.brainSessionId
           : (run.brainSessionId ??
             doneBefore[0]?.agent_runs.brainSessionId ??
@@ -1370,7 +1374,11 @@ async function buildContext(
   const generalRule =
     'Responda só à mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir algo a outro agente use `delegate`; @menção no seu texto não chama ninguém. Se a pessoa pedir para você acionar outro agente ("pede pro X", "pergunta ao X"), use `delegate` em vez de responder você mesmo. Para falar em outro canal ou com alguém diretamente, use `send_message`.';
   const chiefRule =
-    'Se for conversa entre pessoas, chame `stay_silent` e não escreva nada. Se outro agente do elenco é mais adequado, use `delegate`. Senão, faça você mesmo.';
+    'Se for conversa entre pessoas, chame `stay_silent` e não escreva nada. Se outro agente do elenco é mais adequado, use `delegate`. Se pedirem que agentes conversem ou debatam entre si, use `start_conversation` com os participantes e o tema. Senão, faça você mesmo.';
+  const conversationLines =
+    run.reason === 'conversation'
+      ? await conversationPromptLines(db, run.id)
+      : [];
   const promptLines =
     run.reason === 'verify'
       ? [...taskPromptLines, ...taskHistoryLines]
@@ -1383,7 +1391,8 @@ async function buildContext(
           ...(taskPromptLines.length ? taskPromptLines : [currentPrompt]),
           ...taskHistoryLines,
           roster,
-          ...(run.taskId ? [] : [generalRule]),
+          ...(run.taskId || conversationLines.length ? [] : [generalRule]),
+          ...conversationLines,
           ...(run.reason === 'chief' ? [chiefRule] : []),
           ...(childResults.length
             ? [
@@ -1965,6 +1974,14 @@ async function commitTurn({
         rootMessageId,
       });
     }
+    const conversationTurn =
+      run.reason === 'conversation' && status === 'done'
+        ? await completeConversationTurn(tx, queue, {
+            runId,
+            messageId,
+            replyBody: messageId ? truncateReply(finalText.trim()) : '',
+          })
+        : null;
     const firstStepSeq = await nextStepSeq(tx, runId);
     const terminalSteps = [
       ...(emptyReply
@@ -2052,6 +2069,7 @@ async function commitTurn({
         : null;
     return {
       messageId,
+      conversationTurn,
       createdVerifyRunId,
       rejectedTaskResume,
       status,
@@ -3422,6 +3440,13 @@ export function createRunHandlers({
             channelId: run.channelId,
             messageId: result.messageId,
             ...(run.taskId ? { taskId: run.taskId } : {}),
+          });
+        if (result.conversationTurn?.nextRunId)
+          await publish({
+            type: 'run.updated',
+            orgId: run.orgId,
+            channelId: run.channelId,
+            runId: result.conversationTurn.nextRunId,
           });
         if (
           result.messageId &&

@@ -14,6 +14,10 @@ import {
   type Validity,
 } from '../screen';
 import type { JobQueue, Tx } from '../queue';
+import {
+  CONVERSATION_MAX_PARTICIPANTS,
+  startConversation,
+} from '../conversations';
 import { nextRunHeartbeat } from '../run-transition';
 import { isRecordsTool, type RecordsToolName, runRecordsTool } from '../records';
 import { isGoalTool, runAgentGoalTool } from '../agent-goals';
@@ -1084,7 +1088,8 @@ export type ToolDef = {
     | 'update_goal'
     | 'recall'
     | 'request_human_help'
-    | 'desktop_request_session';
+    | 'desktop_request_session'
+    | 'start_conversation';
   description: string;
   inputSchema: Record<string, unknown>;
 };
@@ -1226,6 +1231,8 @@ type ScreenApprovalTool = (typeof SCREEN_APPROVAL_TOOLS)[number];
 const DESKTOP_APPROVAL_TOOLS = ['desktop_session', 'desktop_dangerous'];
 const SCREEN_APPROVAL_TTL = 10 * 60_000;
 const HELP_TTL = 30 * 60_000;
+/** Teto de saltos de uma conversa entre agentes: cada agente pode responder mais de uma vez até este limite. */
+export const CONVERSATION_MAX_HOPS = 10;
 const CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/gu;
 const SYSTEM_REASONS: Record<string, string> = {
   permissions_revoked: 'as permissões do macOS foram revogadas',
@@ -2324,6 +2331,33 @@ export function createToolGateway(deps: {
               maxItems: 20,
               items: { type: 'string', pattern: '^[a-z0-9_]{2,32}$' },
             },
+          },
+        },
+      });
+    if (
+      run &&
+      ctx.channelId &&
+      !run.taskId &&
+      ['mention', 'chief', 'handoff', 'dm', 'message'].includes(run.reason)
+    )
+      tools.push({
+        name: 'start_conversation',
+        description:
+          'Inicie uma conversa entre agentes do canal sobre um tema; o sistema passa a vez entre os participantes até o teto de rodadas.',
+        inputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['participants', 'topic'],
+          properties: {
+            participants: {
+              type: 'array',
+              minItems: 1,
+              maxItems: CONVERSATION_MAX_PARTICIPANTS,
+              items: { type: 'string', pattern: '^[a-z0-9_]{2,32}$' },
+            },
+            topic: { type: 'string', minLength: 1, maxLength: 500 },
+            objective: { type: 'string', maxLength: 1000 },
+            max_rounds: { type: 'integer', minimum: 2, maximum: 20 },
           },
         },
       });
@@ -3565,32 +3599,11 @@ export function createToolGateway(deps: {
           sql`select id from messages where id = ${rootMessageId} for update`,
         );
       }
-      const chainRuns = rootMessageId
-        ? await tx
-            .select({ agentId: schema.agentRuns.agentId })
-            .from(schema.agentRuns)
-            .innerJoin(
-              schema.messages,
-              eq(schema.messages.id, schema.agentRuns.triggerMessageId),
-            )
-            .where(
-              and(
-                eq(schema.agentRuns.orgId, ctx.orgId),
-                or(
-                  eq(schema.messages.id, rootMessageId),
-                  eq(schema.messages.rootMessageId, rootMessageId),
-                ),
-              ),
-            )
-        : [];
-      const chainAgentIds = new Set([
-        run.agentId,
-        ...chainRuns.map(({ agentId }) => agentId),
-      ]);
-      const limitExceeded = run.reason !== 'task' && hop > 4;
+      const limitExceeded =
+        run.reason !== 'task' && hop > CONVERSATION_MAX_HOPS;
       const activatedAgents = limitExceeded
         ? []
-        : requestedAgents.filter(({ id }) => !chainAgentIds.has(id));
+        : requestedAgents.filter(({ id }) => id !== run.agentId);
       const messageId = newId();
       await tx.insert(schema.messages).values({
         id: messageId,
@@ -4263,6 +4276,101 @@ export function createToolGateway(deps: {
             isError: true,
           };
     }
+    if (name === 'start_conversation') {
+      const channelId = ctx.channelId;
+      if (!channelId)
+        return {
+          content: 'start_conversation exige uma execução ligada a um canal.',
+          isError: true,
+        };
+      const data = asRecord(req.input);
+      const participants = data.participants;
+      const topic = typeof data.topic === 'string' ? data.topic.trim() : '';
+      const objective = data.objective;
+      const maxRounds = data.max_rounds;
+      if (
+        !Array.isArray(participants) ||
+        participants.length < 1 ||
+        participants.length > CONVERSATION_MAX_PARTICIPANTS ||
+        !participants.every(
+          (handle) =>
+            typeof handle === 'string' && /^[a-z0-9_]{2,32}$/.test(handle),
+        ) ||
+        Array.from(topic).length < 1 ||
+        Array.from(topic).length > 500 ||
+        (objective !== undefined &&
+          (typeof objective !== 'string' ||
+            Array.from(objective).length > 1000)) ||
+        (maxRounds !== undefined &&
+          (typeof maxRounds !== 'number' ||
+            !Number.isInteger(maxRounds) ||
+            maxRounds < 2 ||
+            maxRounds > 20))
+      )
+        return {
+          content: `Entrada inválida para start_conversation: participants com 1 a ${CONVERSATION_MAX_PARTICIPANTS} handles sem @, topic com 1 a 500 caracteres, objective até 1000 e max_rounds inteiro de 2 a 20.`,
+          isError: true,
+        };
+      const outcome = await db.transaction(async (tx) => {
+        await lockRun(tx, ctx.runId);
+        const [run] = await tx
+          .select()
+          .from(schema.agentRuns)
+          .where(
+            and(
+              eq(schema.agentRuns.id, ctx.runId),
+              eq(schema.agentRuns.orgId, ctx.orgId),
+              eq(schema.agentRuns.agentId, ctx.agentId),
+              eq(schema.agentRuns.channelId, channelId),
+              eq(schema.agentRuns.status, 'running'),
+            ),
+          );
+        if (!run || run.turnSeq !== ctx.turnSeq)
+          return { error: 'A execução não está ativa para iniciar conversa.' };
+        if (
+          run.taskId ||
+          !['mention', 'chief', 'handoff', 'dm', 'message'].includes(run.reason)
+        )
+          return {
+            error:
+              'start_conversation não está disponível nesta execução (tarefa ou turno de conversa).',
+          };
+        const started = await startConversation(tx, queue, {
+          orgId: ctx.orgId,
+          channelId,
+          callerAgentId: ctx.agentId,
+          callerRunId: ctx.runId,
+          participants: participants as string[],
+          topic,
+          objective: typeof objective === 'string' ? objective : null,
+          ...(typeof maxRounds === 'number' ? { maxRounds } : {}),
+        });
+        // A abertura já está no canal: o turno do chamador termina em silêncio, sem empty_reply.
+        if (!('error' in started))
+          await insertStep(tx, ctx.orgId, ctx.runId, 'silent', {
+            turnSeq: ctx.turnSeq,
+            conversationId: started.conversationId,
+          });
+        return started;
+      });
+      if ('error' in outcome) return { content: outcome.error, isError: true };
+      await events.publish({
+        type: 'message.created',
+        orgId: ctx.orgId,
+        channelId,
+        messageId: outcome.openingMessageId,
+      });
+      await events.publish({
+        type: 'run.updated',
+        orgId: ctx.orgId,
+        channelId,
+        runId: outcome.firstRunId,
+      });
+      return {
+        content: `Conversa iniciada com ${outcome.handles.map((handle) => `@${handle}`).join(', ')}; @${outcome.firstHandle} fala primeiro. O sistema passa a vez sozinho: termine seu turno agora sem escrever nada.`,
+        isError: false,
+      };
+    }
     if (name === 'delegate') {
       if (!ctx.channelId)
         return {
@@ -4346,9 +4454,9 @@ export function createToolGateway(deps: {
           };
         if (target.agent.id === parent.agentId)
           return { error: 'Você não pode delegar uma tarefa para si mesmo.' };
-        if (parent.hop + 1 > 4)
+        if (parent.hop + 1 > CONVERSATION_MAX_HOPS)
           return {
-            error: 'Limite de repasses atingido nesta conversa (4).',
+            error: `Limite de repasses atingido nesta conversa (${CONVERSATION_MAX_HOPS}).`,
           };
         const [trigger] = await tx
           .select({
@@ -4365,28 +4473,20 @@ export function createToolGateway(deps: {
         await tx.execute(
           sql`select id from messages where id = ${rootMessageId} for update`,
         );
-        const chainRuns = await tx
-          .select({ agentId: schema.agentRuns.agentId })
+        // Um agente roda no máximo uma vez por mensagem de disparo (índice único); repetir o delegate da mesma mensagem é recusado aqui.
+        const [sameTrigger] = await tx
+          .select({ id: schema.agentRuns.id })
           .from(schema.agentRuns)
-          .innerJoin(
-            schema.messages,
-            eq(schema.messages.id, schema.agentRuns.triggerMessageId),
-          )
           .where(
             and(
-              eq(schema.agentRuns.orgId, ctx.orgId),
-              ctx.channelId
-                ? eq(schema.agentRuns.channelId, ctx.channelId)
-                : isNull(schema.agentRuns.channelId),
-              or(
-                eq(schema.messages.id, rootMessageId),
-                eq(schema.messages.rootMessageId, rootMessageId),
-              ),
+              eq(schema.agentRuns.triggerMessageId, parent.triggerMessageId),
+              eq(schema.agentRuns.agentId, target.agent.id),
             ),
-          );
-        if (chainRuns.some(({ agentId }) => agentId === target.agent.id))
+          )
+          .limit(1);
+        if (sameTrigger)
           return {
-            error: `@${handle} já participou desta conversa.`,
+            error: `@${handle} já foi acionado por esta mensagem.`,
           };
         const childRunId = newId();
         await tx.insert(schema.agentRuns).values({

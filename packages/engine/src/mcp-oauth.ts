@@ -91,6 +91,19 @@ const json = async (url: string, init?: RequestInit) => {
   }
   return response.json() as Promise<Record<string, unknown>>;
 };
+// Issuer com ou sem barra final é o mesmo servidor (o Google publica sem a barra).
+const sameIssuer = (a: unknown, b: string): boolean =>
+  typeof a === 'string' && a.replace(/\/$/, '') === b.replace(/\/$/, '');
+async function firstMatchingMetadata(
+  candidates: string[],
+  issuer: string,
+): Promise<Record<string, unknown> | null> {
+  for (const candidate of candidates) {
+    const metadata = await json(candidate).catch(() => null);
+    if (metadata && sameIssuer(metadata.issuer, issuer)) return metadata;
+  }
+  return null;
+}
 export async function discoverOAuth(
   resourceUrl: string,
 ): Promise<OAuthMetadata> {
@@ -109,10 +122,16 @@ export async function discoverOAuth(
     } catch {
       continue;
     }
-    const wellKnown = `${issuer.origin}/.well-known/oauth-authorization-server${issuer.pathname === '/' ? '' : issuer.pathname}`;
-    const metadata = await json(wellKnown).catch(() => null);
+    const issuerPath = issuer.pathname === '/' ? '' : issuer.pathname;
+    // RFC 8414 primeiro; OIDC (ex.: Google) publica só openid-configuration.
+    const metadata = await firstMatchingMetadata(
+      [
+        `${issuer.origin}/.well-known/oauth-authorization-server${issuerPath}`,
+        `${issuer.origin}${issuerPath.replace(/\/$/, '')}/.well-known/openid-configuration`,
+      ],
+      issuerValue,
+    );
     if (!metadata) continue;
-    if (metadata.issuer !== issuerValue) continue;
     if (
       typeof metadata.authorization_endpoint === 'string' &&
       typeof metadata.token_endpoint === 'string'
@@ -123,7 +142,7 @@ export async function discoverOAuth(
         validateOAuthUrl(metadata.registration_endpoint);
       if (
         typeof metadata.issuer !== 'string' ||
-        metadata.issuer !== issuerValue
+        !sameIssuer(metadata.issuer, issuerValue)
       )
         continue;
       return {

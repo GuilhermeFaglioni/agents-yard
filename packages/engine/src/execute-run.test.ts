@@ -2228,7 +2228,7 @@ it('A8: prompt de chefe respeita a ordem fixa de contexto, mensagem e regras', a
         '---',
         'Responda agora a Member: mensagem atual',
         'Responda só à mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir algo a outro agente use `delegate`; @menção no seu texto não chama ninguém. Se a pessoa pedir para você acionar outro agente ("pede pro X", "pergunta ao X"), use `delegate` em vez de responder você mesmo. Para falar em outro canal ou com alguém diretamente, use `send_message`.',
-        'Se for conversa entre pessoas, chame `stay_silent` e não escreva nada. Se outro agente do elenco é mais adequado, use `delegate`. Senão, faça você mesmo.',
+        'Se for conversa entre pessoas, chame `stay_silent` e não escreva nada. Se outro agente do elenco é mais adequado, use `delegate`. Se pedirem que agentes conversem ou debatam entre si, use `start_conversation` com os participantes e o tema. Senão, faça você mesmo.',
       ].join('\n'),
     );
   } finally {

@@ -102,6 +102,24 @@ it('A5: o catálogo devolve categoria, origem e o que falta configurar', async (
   expect(find('hevy-mcp')?.setupNote).toBeTruthy();
 });
 
+it('instalação de MCP grava nome aceito pelo runner (sem espaço), mantendo o nome legível do catálogo', async () => {
+  previousKey = process.env.SECRETS_KEY;
+  process.env.SECRETS_KEY = Buffer.alloc(32, 4).toString('base64');
+  const { db, call } = await fixture();
+  const res = await call(
+    'POST',
+    '/connectors/catalog/google-calendar-mcp/install',
+    { oauthClient: { clientId: 'cliente-x', clientSecret: 'segredo-x' } },
+  );
+  expect(res.status).toBe(201);
+  const dto = (await res.json()) as { id: string };
+  const [row] = await db
+    .select()
+    .from(schema.mcpServers)
+    .where(eq(schema.mcpServers.id, dto.id));
+  expect(row?.name).toBe('Google-Agenda');
+  expect(row?.name).toMatch(/^[A-Za-z0-9][A-Za-z0-9.-]{0,99}$/);
+});
 it('A6: preset oauth-app exige client ID próprio e preset comum recusa oauthClient', async () => {
   previousKey = process.env.SECRETS_KEY;
   process.env.SECRETS_KEY = Buffer.alloc(32, 4).toString('base64');

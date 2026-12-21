@@ -817,7 +817,7 @@ export const agentRuns = pgTable(
     ),
     check(
       'agent_runs_reason_check',
-      sql`${table.reason} in ('mention', 'chief', 'handoff', 'task', 'verify', 'dm', 'message') or left(${table.reason}, 6) = 'child_'`,
+      sql`${table.reason} in ('mention', 'chief', 'handoff', 'task', 'verify', 'dm', 'message', 'conversation') or left(${table.reason}, 6) = 'child_'`,
     ),
   ],
 );
@@ -1639,4 +1639,118 @@ export const pushDispatches = pgTable(
     createdAt: createdAt(),
   },
   (table) => [index('push_dispatches_created_at_index').on(table.createdAt)],
+);
+
+/** Conversa entre agentes (passo 12 · 20): tema, participantes na ordem de fala, vez e teto de rodadas. */
+export const conversations = pgTable(
+  'conversations',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    channelId: text('channel_id')
+      .notNull()
+      .references(() => channels.id, { onDelete: 'cascade' }),
+    startedByAgentId: text('started_by_agent_id').references(() => agents.id, {
+      onDelete: 'set null',
+    }),
+    startedByRunId: text('started_by_run_id'),
+    topic: text('topic').notNull(),
+    objective: text('objective'),
+    participantAgentIds: jsonb('participant_agent_ids')
+      .$type<string[]>()
+      .notNull(),
+    status: text('status').notNull().default('active'),
+    round: integer('round').notNull().default(0),
+    maxRounds: integer('max_rounds').notNull().default(10),
+    nextAgentId: text('next_agent_id'),
+    endedReason: text('ended_reason'),
+    summary: jsonb('summary')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index('conversations_channel_status_idx').on(
+      table.channelId,
+      table.status,
+    ),
+    check(
+      'conversations_status_check',
+      sql`${table.status} in ('active', 'done', 'stopped')`,
+    ),
+    check(
+      'conversations_rounds_check',
+      sql`${table.maxRounds} between 2 and 20 and ${table.round} >= 0`,
+    ),
+  ],
+);
+/** Nó do grafo da conversa: um turno (fala) de um participante. */
+export const conversationTurns = pgTable(
+  'conversation_turns',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    runId: text('run_id')
+      .notNull()
+      .references(() => agentRuns.id, { onDelete: 'cascade' }),
+    messageId: text('message_id').references(() => messages.id, {
+      onDelete: 'set null',
+    }),
+    decision: jsonb('decision')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex('conversation_turns_seq_unique').on(
+      table.conversationId,
+      table.seq,
+    ),
+    uniqueIndex('conversation_turns_run_unique').on(table.runId),
+  ],
+);
+/** Aresta do grafo da conversa: responde a, passa a vez para, gera tarefa, cita. */
+export const conversationEdges = pgTable(
+  'conversation_edges',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    fromTurnId: text('from_turn_id')
+      .notNull()
+      .references(() => conversationTurns.id, { onDelete: 'cascade' }),
+    toTurnId: text('to_turn_id').references(() => conversationTurns.id, {
+      onDelete: 'cascade',
+    }),
+    toAgentId: text('to_agent_id'),
+    kind: text('kind').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index('conversation_edges_conversation_idx').on(table.conversationId),
+    check(
+      'conversation_edges_kind_check',
+      sql`${table.kind} in ('responds_to', 'passes_turn_to', 'spawns_task', 'cites')`,
+    ),
+  ],
 );
