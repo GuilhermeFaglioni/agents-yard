@@ -838,3 +838,21 @@ Próxima: fase "Próximo" (GUI-53, 61, 62) e o resto do backlog que dependia dos
   (3) turno com `stay_silent` descarta uma inferência já calculada; (4) ramo não enviado, sem PR.
 - Próxima fatia sugerida: validar com o dono o cartão da conversa (criar o wireframe e ajustar a UI), configurar uma
   chave de inferência e testar uma conversa real de ponta a ponta; depois, GUI-53, 61 e 62 ("Próximo").
+
+## Workflow por conversa no chat (GUI-61, 21/12/2026)
+- Ramo `claude/project-thread-96aaak`, a partir da `claude/conversas-entre-agentes` (as mudanças do dono de 21/12 estão
+  nela, não na `eager-tesla`); PR em rascunho com base na `claude/conversas-entre-agentes`.
+- Spec `docs/specs/workflows/06-workflow-por-conversa.md` (R1–R8, A1–A13).
+- Migração 0065 (`workflow_drafts`). 0061–0064 ficam para a GUI-53 e 0069–0072 para a GUI-62, que correm em paralelo.
+  Journal com `when` crescente por número (0065 = 1797801200000), para os blocos entrarem em qualquer ordem.
+- Protocol: `diffWorkflowDefinitions`, `WORKFLOW_NODE_CATALOG`, `workflowLeadExample` (`workflow-diff.ts`).
+- Engine: `workflow-drafts.ts` (criar, listar, ler com diferença e `stale`, publicar por pessoa, descartar, contexto) e
+  `workflow-draft-tools.ts` (`workflow_context`, `workflow_draft`, `workflow_propose_change`), anunciadas no gateway só
+  para `role = 'workspace_bot'` e nunca em `verify`. Publicar mudança com base desatualizada dá `Conflict`.
+- Servidor: `GET /workflow-drafts`, `GET /workflow-drafts/:id`, `POST .../publish` e `.../discard` (owner), sem corpo
+  permitido na guarda de content-type.
+- Web: seção "Rascunhos do bot" na lista de Workflows, página `/workflows/drafts/:id` (canvas só leitura no desktop,
+  lista no celular, diferença, Publicar/Descartar), link relativo do markdown abre na mesma aba.
+- Fora: ensaio antes de publicar (GUI-53), gatilho "mensagem recebida no WhatsApp" (o exemplo do lead usa gatilho
+  manual com `input.contact`/`input.text`), editar o rascunho na tela.
+- Lint: os 18 erros que restam são de arquivos da `conversas-entre-agentes` (organizeImports e um a11y), não desta fatia.
