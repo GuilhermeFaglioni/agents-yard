@@ -311,7 +311,10 @@ async function conversationFor(
   const [contact] = message.isGroup
     ? []
     : await tx
-        .select({ name: schema.whatsappContacts.name })
+        .select({
+          name: schema.whatsappContacts.name,
+          pushName: schema.whatsappContacts.pushName,
+        })
         .from(schema.whatsappContacts)
         .where(
           and(
@@ -321,7 +324,9 @@ async function conversationFor(
         );
   const title = message.isGroup
     ? null
-    : (contact?.name ?? (message.fromMe ? null : message.senderName));
+    : (contact?.name ??
+      contact?.pushName ??
+      (message.fromMe ? null : message.senderName));
   const [row] = await tx
     .insert(schema.whatsappConversations)
     .values({
@@ -384,10 +389,17 @@ export async function applyWhatsappEvents(
   events: WhatsappEvent[],
 ) {
   const conversationIds = new Set<string>();
+  /** Grupos sem nome: o chamador busca o assunto no provedor, fora da transação. */
+  const untitledGroups = new Set<string>();
   const attention: { conversationId: string; messageId: string }[] = [];
   let connectionChanged = false;
   if (!events.length)
-    return { conversationIds: [], connectionChanged, attention };
+    return {
+      conversationIds: [],
+      connectionChanged,
+      attention,
+      untitledGroups: [] as string[],
+    };
   await db.transaction(async (tx) => {
     let listens: boolean | undefined;
     for (const event of events) {
@@ -395,6 +407,8 @@ export async function applyWhatsappEvents(
         const { message, history } = event;
         const conversation = await conversationFor(tx, orgId, message);
         conversationIds.add(conversation.id);
+        if (conversation.isGroup && !conversation.title)
+          untitledGroups.add(conversation.jid);
         if (!message.isGroup && !message.fromMe && message.senderName)
           await tx
             .insert(schema.whatsappContacts)
@@ -519,15 +533,25 @@ export async function applyWhatsappEvents(
             .returning({ id: m.id });
         if (updated.length) conversationIds.add(scope.conversationId);
       } else if (event.type === 'contact') {
+        // Nome da agenda sobrescreve o título; nome público (push) só preenche título vazio.
+        const saved = event.source !== 'push';
         await tx
           .insert(schema.whatsappContacts)
-          .values({ id: newId(), orgId, jid: event.jid, name: event.name })
+          .values({
+            id: newId(),
+            orgId,
+            jid: event.jid,
+            ...(saved ? { name: event.name } : { pushName: event.name }),
+          })
           .onConflictDoUpdate({
             target: [
               schema.whatsappContacts.orgId,
               schema.whatsappContacts.jid,
             ],
-            set: { name: event.name, updatedAt: new Date() },
+            set: {
+              ...(saved ? { name: event.name } : { pushName: event.name }),
+              updatedAt: new Date(),
+            },
           });
         const changed = await tx
           .update(schema.whatsappConversations)
@@ -537,6 +561,9 @@ export async function applyWhatsappEvents(
               eq(schema.whatsappConversations.orgId, orgId),
               eq(schema.whatsappConversations.jid, event.jid),
               eq(schema.whatsappConversations.isGroup, false),
+              saved
+                ? undefined
+                : sql`${schema.whatsappConversations.title} is null`,
             ),
           )
           .returning({ id: schema.whatsappConversations.id });
@@ -568,7 +595,39 @@ export async function applyWhatsappEvents(
     conversationIds: [...conversationIds],
     connectionChanged,
     attention,
+    untitledGroups: [...untitledGroups],
   };
+}
+
+/**
+ * Nome dos grupos vindo do provedor. Só preenche conversa de grupo sem título; devolve as conversas
+ * alteradas para o aviso em tempo real.
+ */
+export async function setWhatsappGroupTitles(
+  db: Db,
+  orgId: string,
+  groups: { jid: string; subject: string }[],
+) {
+  const c = schema.whatsappConversations;
+  const changed: string[] = [];
+  for (const group of groups) {
+    const subject = group.subject.trim().slice(0, 200);
+    if (!subject) continue;
+    const rows = await db
+      .update(c)
+      .set({ title: subject })
+      .where(
+        and(
+          eq(c.orgId, orgId),
+          eq(c.jid, group.jid),
+          eq(c.isGroup, true),
+          sql`(${c.title} is null or ${c.title} = ${c.jid})`,
+        ),
+      )
+      .returning({ id: c.id });
+    for (const row of rows) changed.push(row.id);
+  }
+  return changed;
 }
 
 export async function listWhatsappConversations(

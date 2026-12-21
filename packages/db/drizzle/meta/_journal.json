@@ -421,6 +421,13 @@
       "when": 1797800600000,
       "tag": "0059_conversation_opening",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1797800700000,
+      "tag": "0060_whatsapp_drop_empty",
+      "breakpoints": true
     }
   ]
 }

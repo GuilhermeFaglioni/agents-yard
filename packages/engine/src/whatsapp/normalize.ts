@@ -23,10 +23,17 @@ const ignoredJid = (jid: string) =>
   jid.endsWith('@newsletter') ||
   jid.endsWith('@broadcast');
 
-/** Prefere o JID de telefone quando a mensagem traz também o `@lid`. */
+const isGroupJid = (jid: string) => jid.endsWith('@g.us');
+
+/**
+ * Prefere o JID de telefone quando a mensagem traz também o `@lid`. Grupo (`@g.us`) sempre vence,
+ * em qualquer dos dois campos: o alternativo de um grupo nunca vira a conversa.
+ */
 function pickJid(primary: unknown, alternate: unknown) {
   const a = str(primary);
   const b = str(alternate);
+  if (isGroupJid(a)) return a;
+  if (isGroupJid(b)) return b;
   if (!isPhoneJid(a) && isPhoneJid(b)) return b;
   return a || b;
 }
@@ -63,13 +70,59 @@ function toDate(seconds: unknown, fallback: unknown): Date | null {
 
 const clip = (text: string) => text.slice(0, WHATSAPP_BODY_MAX);
 
+/** Envelopes que só carregam outra mensagem em `.message`. */
+const WRAPPER_KEYS = [
+  'deviceSentMessage',
+  'ephemeralMessage',
+  'viewOnceMessage',
+  'viewOnceMessageV2',
+  'viewOnceMessageV2Extension',
+  'documentWithCaptionMessage',
+  'editedMessage',
+];
+/** Chaves de protocolo ou sincronização: sozinhas, não são conteúdo para o usuário. */
+const INTERNAL_KEYS = new Set([
+  'protocolMessage',
+  'senderKeyDistributionMessage',
+  'messageContextInfo',
+  'contextInfo',
+  'messageSecret',
+  'deviceListMetadata',
+  'deviceListMetadataVersion',
+  'fastRatchetKeySenderKeyDistributionMessage',
+  'encReactionMessage',
+]);
+
+/** Desembrulha `deviceSentMessage`, `ephemeralMessage`, `viewOnce*` e `editedMessage`. */
+function unwrap(raw: Obj): Obj {
+  let current = raw;
+  for (let depth = 0; depth < 5; depth++) {
+    const wrapper = WRAPPER_KEYS.find((key) => isObj(current[key]));
+    if (!wrapper) return current;
+    const inner = (current[wrapper] as Obj).message;
+    if (!isObj(inner)) return current;
+    current = inner;
+  }
+  return current;
+}
+
+/** Mensagem sem nada que o usuário veja: `{}` ou só chaves de protocolo. */
+function isEmptyContent(raw: unknown) {
+  if (!isObj(raw)) return true;
+  const content = unwrap(raw);
+  return Object.keys(content).every(
+    (key) => INTERNAL_KEYS.has(key) || WRAPPER_KEYS.includes(key),
+  );
+}
+
 /** Tipo e texto de uma mensagem crua (`WookMessageRaw`). */
-export function readContent(raw: unknown): {
+export function readContent(rawMessage: unknown): {
   kind: WhatsappMessageKind;
   body: string;
   media?: WhatsappMediaMeta;
 } {
-  if (!isObj(raw)) return { kind: 'other', body: '' };
+  if (!isObj(rawMessage)) return { kind: 'other', body: '' };
+  const raw = unwrap(rawMessage);
   const content = readKindAndBody(raw);
   const key = MEDIA_KEYS[content.kind];
   if (key && isObj(raw[key]))
@@ -163,13 +216,26 @@ function readMessage(
   if (!sentAt) return null;
   const isGroup = jid.endsWith('@g.us');
   const fromMe = key.fromMe === true;
+  // Sincronização e protocolo (`message: {}`, `messageType: "unknown"`) não são conversa.
+  if (isEmptyContent(data.message)) return null;
   const { kind, body, media } = readContent(data.message);
+  if (kind === 'other' && !body && str(data.messageType) === 'unknown')
+    return null;
   return {
     jid,
     id,
     fromMe,
     isGroup,
-    senderJid: fromMe ? null : isGroup ? strOrNull(key.participant) : jid,
+    senderJid: fromMe
+      ? null
+      : isGroup
+        ? strOrNull(
+            pickJid(
+              key.participant,
+              key.participantAlt ?? key.participantPn ?? key.participantLid,
+            ),
+          )
+        : jid,
     senderName: fromMe ? null : strOrNull(data.pushName),
     kind,
     body,
@@ -216,7 +282,11 @@ export function normalizeWhatsappWebhook(payload: unknown): WhatsappEvent[] {
           type: 'edit',
           jid,
           id,
-          body: readContent(data.editedMessage).body,
+          body: readContent(
+            isObj(data.editedMessage) && isObj(data.editedMessage.message)
+              ? data.editedMessage.message
+              : data.editedMessage,
+          ).body,
           editedAt,
         },
       ];
@@ -231,10 +301,31 @@ export function normalizeWhatsappWebhook(payload: unknown): WhatsappEvent[] {
       const list = Array.isArray(data) ? data : isObj(data) ? [data] : [];
       return list.flatMap((item): WhatsappEvent[] => {
         if (!isObj(item)) return [];
-        const jid = pickJid(item.remoteJid, item.remoteLid);
-        const name = str(item.pushName).trim().slice(0, 200);
-        return jid && name && !ignoredJid(jid)
-          ? [{ type: 'contact', jid, name }]
+        const jid = pickJid(
+          str(item.remoteJid) || str(item.jid) || str(item.id),
+          item.remoteLid ?? item.lid,
+        );
+        // Nome salvo na agenda vence o nome público (pushName/notify).
+        const saved = [item.fullName, item.name, item.verifiedName]
+          .map((value) => str(value).trim())
+          .find(Boolean);
+        const first = [str(item.firstName).trim(), str(item.lastName).trim()]
+          .filter(Boolean)
+          .join(' ');
+        const savedName = saved || first;
+        const pushName = [item.pushName, item.notify]
+          .map((value) => str(value).trim())
+          .find(Boolean);
+        const name = (savedName || pushName || '').slice(0, 200);
+        return jid && name && !ignoredJid(jid) && !isGroupJid(jid)
+          ? [
+              {
+                type: 'contact',
+                jid,
+                name,
+                source: savedName ? 'saved' : 'push',
+              },
+            ]
           : [];
       });
     }

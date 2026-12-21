@@ -131,3 +131,19 @@ separadas, com voltar. Abrir uma conversa zera o contador. Textos em PT-BR e EN-
   publica `whatsapp.updated`.
 - **A9** (R11): a tela mostra o pareamento, a lista e o histórico com status, e no celular separa
   lista e conversa.
+
+## Correções (2026-12-21)
+
+- Mensagem sem conteúdo (`message: {}`, `messageType: "unknown"`, só `protocolMessage`,
+  `senderKeyDistributionMessage` ou `messageContextInfo`) é descartada pelo normalizador e não cria
+  conversa; `deviceSentMessage`, `ephemeralMessage`, `viewOnce*` e `editedMessage` são desembrulhados.
+  A migração `0060_whatsapp_drop_empty` apaga as mensagens `other` vazias já gravadas e as conversas
+  que ficaram sem mensagem, sem fila de envio, sem dono e sem acesso de agente.
+- `@g.us` sempre vence em `pickJid` (remoteJid ou remoteLid); o remetente de grupo prefere o JID de
+  telefone (`participant`, `participantAlt`, `participantLid`).
+- Nome de grupo: `fetchGroups` (`GET /v1/group/fetchAllGroups/{instance}`) ao conectar e `groupInfo`
+  (`GET /v1/group/findGroupInfos/{instance}?groupJid=`) quando nasce um grupo sem título; falha só vai
+  para o log. O whatsmiau não tem endpoint de lista de contatos.
+- `contacts.upsert` aceita `name`/`fullName`/`verifiedName`/`firstName`/`pushName`/`notify` e
+  `id`/`jid`/`remoteJid`; nome salvo sobrescreve o título, nome público só preenche título vazio.
+  `pushName` de mensagem minha (dono) nunca vira título.

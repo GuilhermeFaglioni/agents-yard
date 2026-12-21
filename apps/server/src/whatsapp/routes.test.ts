@@ -243,6 +243,54 @@ describe('webhook', () => {
   });
 });
 
+describe('nomes de grupo e mensagens vazias', () => {
+  it('grupo novo ganha o assunto do provedor; mensagem de sincronização não cria conversa', async () => {
+    const f = await fixture();
+    await f.call(f.owner, 'POST', '/whatsapp/connect');
+    const url = [...f.provider.instances.values()][0]!.webhookUrl;
+    const group = '5511930850543-1605750102@g.us';
+    f.provider.groups.set(group, 'Jogos CPM');
+    await f.hook(url, {
+      event: 'messages.upsert',
+      date_time: '2026-12-21T15:45:30Z',
+      data: {
+        key: {
+          remoteJid: group,
+          id: 'G1',
+          participant: '556181597610@s.whatsapp.net',
+        },
+        pushName: 'Bia',
+        message: { conversation: 'oi galera' },
+        messageType: 'conversation',
+        messageTimestamp: 1797867930,
+      },
+    });
+    await f.hook(url, {
+      event: 'messages.upsert',
+      date_time: '2026-12-21T15:45:31Z',
+      data: {
+        key: {
+          remoteJid: '5531900001111@s.whatsapp.net',
+          fromMe: true,
+          id: 'S1',
+        },
+        message: {},
+        messageType: 'unknown',
+        messageTimestamp: 1797867931,
+      },
+    });
+    const read = async () =>
+      (
+        (await (
+          await f.call(f.owner, 'GET', '/whatsapp/conversations')
+        ).json()) as { conversations: { jid: string; title: string | null }[] }
+      ).conversations;
+    for (let i = 0; i < 50 && !(await read())[0]?.title; i++)
+      await new Promise((r) => setTimeout(r, 20));
+    expect(await read()).toMatchObject([{ jid: group, title: 'Jogos CPM' }]);
+  });
+});
+
 // WhatsApp · fatia 2 (GUI-54): envio pela tela, agendamento, dono e ciclo do servidor.
 describe('envio e dono da conversa', () => {
   async function connected() {

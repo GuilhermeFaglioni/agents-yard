@@ -227,6 +227,7 @@ describe('normalizeWhatsappWebhook', () => {
         type: 'contact',
         jid: '5531999990000@s.whatsapp.net',
         name: 'Ana Souza',
+        source: 'push',
       },
     ]);
     expect(
@@ -280,5 +281,200 @@ describe('normalizeWhatsappWebhook', () => {
       upsert({ ...textMessage, message: { conversation: 'a'.repeat(9000) } }),
     );
     expect(event?.type === 'message' && event.message.body.length).toBe(8000);
+  });
+
+  describe('mensagens vazias, grupos e contatos', () => {
+    const own = '5531900001111@s.whatsapp.net';
+    const syncMessage = (message: unknown, messageType = 'unknown') =>
+      upsert({
+        key: {
+          remoteJid: own,
+          remoteLid: '100000000000001@lid',
+          fromMe: true,
+          id: 'SYNC1',
+          participant: own,
+          addressingMode: 'lid',
+        },
+        status: 'sent',
+        message,
+        messageType,
+        messageTimestamp: 1797867891,
+      });
+
+    it('descarta mensagem vazia ou só de protocolo', () => {
+      for (const message of [
+        {},
+        { protocolMessage: { type: 'REVOKE' } },
+        { senderKeyDistributionMessage: { groupId: 'x' } },
+        { messageContextInfo: { deviceListMetadata: {} } },
+        {
+          senderKeyDistributionMessage: {},
+          messageContextInfo: {},
+        },
+        { deviceSentMessage: { destinationJid: 'x', message: {} } },
+        null,
+      ])
+        expect(normalizeWhatsappWebhook(syncMessage(message))).toEqual([]);
+    });
+
+    it('messageType unknown sem conteúdo legível é descartado, mas tipo real fica como other', () => {
+      expect(
+        normalizeWhatsappWebhook(syncMessage({ pollUpdateMessage: {} })),
+      ).toEqual([]);
+      const [kept] = normalizeWhatsappWebhook(
+        syncMessage({ pollUpdateMessage: { vote: {} } }, 'pollUpdateMessage'),
+      );
+      expect(kept).toMatchObject({
+        type: 'message',
+        message: { kind: 'other', body: '' },
+      });
+    });
+
+    it('desembrulha deviceSent, ephemeral, viewOnce e editedMessage', () => {
+      for (const message of [
+        { deviceSentMessage: { message: { conversation: 'oi' } } },
+        { ephemeralMessage: { message: { conversation: 'oi' } } },
+        { viewOnceMessageV2: { message: { conversation: 'oi' } } },
+        {
+          ephemeralMessage: {
+            message: {
+              deviceSentMessage: { message: { conversation: 'oi' } },
+            },
+          },
+        },
+        { editedMessage: { message: { conversation: 'oi' } } },
+      ]) {
+        const [event] = normalizeWhatsappWebhook(
+          syncMessage(message, 'conversation'),
+        );
+        expect(event).toMatchObject({
+          type: 'message',
+          message: { kind: 'text', body: 'oi' },
+        });
+      }
+      const [image] = normalizeWhatsappWebhook(
+        syncMessage(
+          { viewOnceMessage: { message: { imageMessage: { caption: 'c' } } } },
+          'imageMessage',
+        ),
+      );
+      expect(image).toMatchObject({
+        message: { kind: 'image', body: 'c' },
+      });
+    });
+
+    const group = '5511930850543-1605750102@g.us';
+    const groupKey = (key: Record<string, unknown>) =>
+      upsert({
+        key: { id: 'G1', fromMe: false, ...key },
+        pushName: 'Bia',
+        message: { conversation: 'fala galera' },
+        messageType: 'conversation',
+        messageTimestamp: 1797867930,
+      });
+
+    it('grupo com remoteJid @g.us e remoteLid de telefone continua grupo', () => {
+      const [event] = normalizeWhatsappWebhook(
+        groupKey({
+          remoteJid: group,
+          remoteLid: '5531988887777@s.whatsapp.net',
+          participant: '556181597610@s.whatsapp.net',
+          participantLid: '81540155478157@lid',
+          addressingMode: 'lid',
+        }),
+      );
+      expect(event).toMatchObject({
+        message: {
+          jid: group,
+          isGroup: true,
+          senderJid: '556181597610@s.whatsapp.net',
+        },
+      });
+    });
+
+    it('grupo com remoteJid @lid e remoteLid @g.us vira o grupo', () => {
+      const [event] = normalizeWhatsappWebhook(
+        groupKey({
+          remoteJid: '999@lid',
+          remoteLid: group,
+          participant: '81540155478157@lid',
+          participantAlt: '556181597610@s.whatsapp.net',
+        }),
+      );
+      expect(event).toMatchObject({
+        message: {
+          jid: group,
+          isGroup: true,
+          senderJid: '556181597610@s.whatsapp.net',
+        },
+      });
+    });
+
+    it('status, edição e exclusão de grupo mantêm o JID do grupo', () => {
+      const alt = '5531988887777@s.whatsapp.net';
+      expect(
+        normalizeWhatsappWebhook({
+          event: 'messages.update',
+          data: {
+            keyId: 'G1',
+            remoteJid: group,
+            remoteLid: alt,
+            status: 'READ',
+          },
+        }),
+      ).toEqual([{ type: 'status', jid: group, id: 'G1', status: 'read' }]);
+      expect(
+        normalizeWhatsappWebhook({
+          event: 'messages.delete',
+          data: { id: 'G1', remoteJid: '1@lid', remoteLid: group },
+        }),
+      ).toEqual([{ type: 'delete', jid: group, id: 'G1' }]);
+      const [edit] = normalizeWhatsappWebhook({
+        event: 'messages.edited',
+        data: {
+          key: { id: 'G1', remoteJid: group, remoteLid: alt },
+          editedMessage: { message: { conversation: 'novo' } },
+          messageTimestamp: 1797867930,
+        },
+      });
+      expect(edit).toMatchObject({ type: 'edit', jid: group, body: 'novo' });
+    });
+
+    it('mensagem minha não leva o pushName do dono', () => {
+      const [event] = normalizeWhatsappWebhook(
+        upsert({
+          ...textMessage,
+          key: { ...textMessage.key, fromMe: true, id: 'ME1' },
+          pushName: 'Dono',
+        }),
+      );
+      expect(event).toMatchObject({
+        message: { fromMe: true, senderName: null, senderJid: null },
+      });
+    });
+
+    it('contacts.upsert aceita variantes e prefere o nome salvo', () => {
+      const jid = '556181597610@s.whatsapp.net';
+      const run = (item: Record<string, unknown>) =>
+        normalizeWhatsappWebhook({ event: 'contacts.upsert', data: [item] });
+      expect(
+        run({ id: jid, name: 'Bia Salva', notify: 'Bia Pública' }),
+      ).toEqual([{ type: 'contact', jid, name: 'Bia Salva', source: 'saved' }]);
+      expect(
+        run({ remoteJid: jid, fullName: 'Beatriz Silva', pushName: 'B' }),
+      ).toEqual([
+        { type: 'contact', jid, name: 'Beatriz Silva', source: 'saved' },
+      ]);
+      expect(run({ remoteJid: jid, firstName: 'Bia', lastName: 'S' })).toEqual([
+        { type: 'contact', jid, name: 'Bia S', source: 'saved' },
+      ]);
+      expect(run({ id: jid, notify: 'Bia Pública' })).toEqual([
+        { type: 'contact', jid, name: 'Bia Pública', source: 'push' },
+      ]);
+      expect(
+        run({ remoteJid: '81540155478157@lid', remoteLid: jid, pushName: 'B' }),
+      ).toEqual([{ type: 'contact', jid, name: 'B', source: 'push' }]);
+      expect(run({ remoteJid: group, name: 'Grupo' })).toEqual([]);
+    });
   });
 });

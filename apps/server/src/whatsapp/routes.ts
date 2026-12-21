@@ -21,6 +21,7 @@ import {
   normalizeWhatsappWebhook,
   queueWhatsappMessage,
   searchWhatsappMessages,
+  setWhatsappGroupTitles,
   setWhatsappInstanceStatus,
   updateWhatsappConversationSettings,
   WHATSAPP_MEDIA_MAX_BYTES,
@@ -178,6 +179,31 @@ export function registerWhatsappRoutes(
     }
   };
 
+  /** Nome dos grupos vem do provedor, fora de transação; falha só vai para o log. */
+  const syncGroupTitles = async (
+    orgId: string,
+    instanceName: string,
+    only?: string[],
+  ) => {
+    if (!deps) return;
+    const { provider } = deps;
+    try {
+      const groups = only
+        ? (
+            await Promise.all(
+              only
+                .slice(0, 5)
+                .map((jid) => provider.groupInfo(instanceName, jid)),
+            )
+          ).flatMap((group) => (group ? [group] : []))
+        : await provider.fetchGroups(instanceName);
+      const changed = await setWhatsappGroupTitles(db, orgId, groups);
+      if (changed.length) await announce(orgId, changed, false);
+    } catch (error) {
+      console.error('whatsapp group titles sync failed', error);
+    }
+  };
+
   // R6: webhook público. Token na URL porque o whatsmiau recusa cabeçalho próprio em http.
   const hits = new Map<string, { windowStart: number; count: number }>();
   app.post(
@@ -244,16 +270,25 @@ export function registerWhatsappRoutes(
           400,
         );
       }
-      const result = await applyWhatsappEvents(
-        db,
-        instance.orgId,
-        normalizeWhatsappWebhook(payload),
-      );
+      const events = normalizeWhatsappWebhook(payload);
+      const result = await applyWhatsappEvents(db, instance.orgId, events);
       await announce(
         instance.orgId,
         result.conversationIds,
         result.connectionChanged,
       );
+      if (
+        events.some(
+          (event) => event.type === 'connection' && event.state === 'connected',
+        )
+      )
+        void syncGroupTitles(instance.orgId, instance.instanceName);
+      else if (result.untitledGroups.length)
+        void syncGroupTitles(
+          instance.orgId,
+          instance.instanceName,
+          result.untitledGroups,
+        );
       // GUI-55 (R5): mensagens que precisam do dono viram push (só ids).
       for (const item of result.attention.slice(0, MAX_CONVERSATION_EVENTS))
         await kit
@@ -283,6 +318,8 @@ export function registerWhatsappRoutes(
       if (live && live !== 'connecting') {
         await setWhatsappInstanceStatus(db, orgId, live);
         instance = (await getWhatsappInstance(db, orgId)) ?? instance;
+        if (live === 'connected')
+          void syncGroupTitles(orgId, instance.instanceName);
       }
     }
     return c.json({
@@ -334,6 +371,7 @@ export function registerWhatsappRoutes(
       result.connected ? 'connected' : 'connecting',
     );
     await announce(orgId, [], true);
+    if (result.connected) void syncGroupTitles(orgId, name);
     return c.json(result);
   });
 

@@ -39,12 +39,15 @@ export function createFakeWhatsappProvider() {
     caption: string | undefined;
     id: string;
   }[] = [];
+  /** Grupos que o "WhatsApp" conhece: jid -> nome. */
+  const groups = new Map<string, string>();
   let failNextSend = false;
   const provider: WhatsappProvider & {
     instances: typeof instances;
     sent: typeof sent;
     reads: typeof reads;
     media: typeof media;
+    groups: typeof groups;
     sentMedia: typeof sentMedia;
     setState(name: string, state: WhatsappConnectionState): void;
     failNextSend(): void;
@@ -97,6 +100,16 @@ export function createFakeWhatsappProvider() {
         id,
       });
       return { id };
+    },
+    groups,
+    async fetchGroups(instanceName) {
+      require(instanceName);
+      return [...groups].map(([jid, subject]) => ({ jid, subject }));
+    },
+    async groupInfo(instanceName, jid) {
+      require(instanceName);
+      const subject = groups.get(jid);
+      return subject ? { jid, subject } : null;
     },
     async markRead(instanceName, { jid, ids }) {
       require(instanceName);

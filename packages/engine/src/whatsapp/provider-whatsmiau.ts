@@ -1,6 +1,7 @@
 import {
   type WhatsappConnectionState,
   type WhatsappConnectResult,
+  type WhatsappGroupInfo,
   type WhatsappProvider,
   WhatsappProviderError,
 } from './types';
@@ -23,6 +24,22 @@ export type WhatsmiauOptions = {
   /** Tempo máximo de cada chamada, em ms. */
   timeoutMs?: number;
 };
+
+/** Resposta tolerante de grupo: `{id|jid, subject|name}`; sem nome, não serve. */
+function readGroup(item: unknown, fallbackJid = ''): WhatsappGroupInfo | null {
+  if (typeof item !== 'object' || item === null) return null;
+  const node = item as Record<string, unknown>;
+  const pick = (...keys: string[]) => {
+    for (const key of keys) {
+      const value = node[key];
+      if (typeof value === 'string' && value.trim()) return value.trim();
+    }
+    return '';
+  };
+  const jid = pick('id', 'jid', 'remoteJid') || fallbackJid;
+  const subject = pick('subject', 'name', 'title').slice(0, 200);
+  return jid.endsWith('@g.us') && subject ? { jid, subject } : null;
+}
 
 /**
  * R1: adaptador HTTP do whatsmiau (Elastic License 2.0). Só fala com a imagem oficial pela
@@ -194,6 +211,32 @@ export function createWhatsmiauProvider(
           'WhatsApp provider did not return a message id',
         );
       return { id: messageId };
+    },
+    async fetchGroups(instanceName) {
+      const res = await call<unknown>(
+        'GET',
+        `/v1/group/fetchAllGroups/${id(instanceName)}`,
+      );
+      const list = Array.isArray(res) ? res : [];
+      return list.flatMap((item) => {
+        const info = readGroup(item);
+        return info ? [info] : [];
+      });
+    },
+    async groupInfo(instanceName, jid) {
+      try {
+        return readGroup(
+          await call<unknown>(
+            'GET',
+            `/v1/group/findGroupInfos/${id(instanceName)}?groupJid=${encodeURIComponent(jid)}`,
+          ),
+          jid,
+        );
+      } catch (error) {
+        if (error instanceof WhatsappProviderError && error.status === 404)
+          return null;
+        throw error;
+      }
     },
     async markRead(instanceName, { jid, ids }) {
       if (!ids.length) return;

@@ -12,6 +12,7 @@ import {
   listWhatsappConversations,
   listWhatsappMessages,
   markWhatsappConversationRead,
+  setWhatsappGroupTitles,
 } from './store';
 import type { WhatsappEvent, WhatsappIncomingMessage } from './types';
 
@@ -307,5 +308,60 @@ describe('rotinas', () => {
     const runs = await f.db.select().from(schema.routineRuns);
     expect(runs.filter((r) => r.routineId === listening.id)).toHaveLength(1);
     expect(runs.filter((r) => r.routineId === anything.id)).toHaveLength(0);
+  });
+
+  it('contato salvo vence o pushName; pushName só preenche título vazio', async () => {
+    const f = await setup();
+    await applyWhatsappEvents(f.db, f.orgId, [
+      live(msg('N1', { senderName: null })),
+      { type: 'contact', jid: ana, name: 'Ana Pública', source: 'push' },
+    ]);
+    const title = async () =>
+      (await listWhatsappConversations(f.db, f.orgId))[0]?.title;
+    expect(await title()).toBe('Ana Pública');
+    await applyWhatsappEvents(f.db, f.orgId, [
+      { type: 'contact', jid: ana, name: 'Ana Salva', source: 'saved' },
+    ]);
+    expect(await title()).toBe('Ana Salva');
+    await applyWhatsappEvents(f.db, f.orgId, [
+      { type: 'contact', jid: ana, name: 'Outro Push', source: 'push' },
+      live(msg('N2', { senderName: 'Push Novo' })),
+    ]);
+    expect(await title()).toBe('Ana Salva');
+  });
+
+  it('mensagem minha não dá título; grupo sem nome é devolvido e recebe o assunto', async () => {
+    const f = await setup();
+    const group = '5511930850543-1605750102@g.us';
+    const first = await applyWhatsappEvents(f.db, f.orgId, [
+      live(msg('M1', { fromMe: true, senderName: 'Dono', senderJid: null })),
+      live(
+        msg('G1', {
+          jid: group,
+          isGroup: true,
+          senderJid: ana,
+          senderName: 'Ana',
+        }),
+      ),
+    ]);
+    expect(first.untitledGroups).toEqual([group]);
+    const rows = await listWhatsappConversations(f.db, f.orgId);
+    expect(rows.find((r) => r.jid === ana)?.title).toBeNull();
+    const changed = await setWhatsappGroupTitles(f.db, f.orgId, [
+      { jid: group, subject: 'Jogos CPM' },
+      { jid: ana, subject: 'não é grupo' },
+    ]);
+    expect(changed).toHaveLength(1);
+    const after = await listWhatsappConversations(f.db, f.orgId);
+    expect(after.find((r) => r.jid === group)?.title).toBe('Jogos CPM');
+    expect(after.find((r) => r.jid === ana)?.title).toBeNull();
+    await setWhatsappGroupTitles(f.db, f.orgId, [
+      { jid: group, subject: 'Outro' },
+    ]);
+    expect(
+      (await listWhatsappConversations(f.db, f.orgId)).find(
+        (r) => r.jid === group,
+      )?.title,
+    ).toBe('Jogos CPM');
   });
 });

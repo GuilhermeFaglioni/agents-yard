@@ -242,4 +242,36 @@ describe('whatsmiau provider · envio (GUI-54)', () => {
       provider.sendText('ay-x', { jid: '1@s.whatsapp.net', text: 'oi' }),
     ).rejects.toThrow('did not return a message id');
   });
+
+  it('grupos: fetchAllGroups e findGroupInfos, com parser tolerante', async () => {
+    const { calls, fetch } = recorder({
+      'GET /v1/group/fetchAllGroups/ay-x': {
+        body: [
+          { id: '120363@g.us', subject: ' Família ', size: 3 },
+          { id: '1@g.us' },
+          { id: '2@s.whatsapp.net', subject: 'nao grupo' },
+          'lixo',
+        ],
+      },
+      'GET /v1/group/findGroupInfos/ay-x': {
+        body: { id: '120363@g.us', subject: 'Família' },
+      },
+    });
+    const provider = createWhatsmiauProvider({
+      baseUrl: 'http://w',
+      apiKey: 'k',
+      fetch,
+    });
+    expect(await provider.fetchGroups('ay-x')).toEqual([
+      { jid: '120363@g.us', subject: 'Família' },
+    ]);
+    expect(await provider.groupInfo('ay-x', '120363@g.us')).toEqual({
+      jid: '120363@g.us',
+      subject: 'Família',
+    });
+    expect(new URL(calls[1]!.url).searchParams.get('groupJid')).toBe(
+      '120363@g.us',
+    );
+    expect(await provider.groupInfo('ay-y', '9@g.us')).toBeNull();
+  });
 });

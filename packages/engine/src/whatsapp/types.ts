@@ -54,7 +54,13 @@ export type WhatsappEvent =
   | { type: 'status'; jid: string; id: string; status: WhatsappMessageStatus }
   | { type: 'edit'; jid: string; id: string; body: string; editedAt: Date }
   | { type: 'delete'; jid: string; id: string }
-  | { type: 'contact'; jid: string; name: string }
+  | {
+      type: 'contact';
+      jid: string;
+      name: string;
+      /** `saved`: nome da agenda (padrão); `push`: nome público, que nunca sobrescreve um título. */
+      source?: 'saved' | 'push';
+    }
   | {
       type: 'connection';
       state: WhatsappConnectionState;
@@ -65,6 +71,8 @@ export type WhatsappEvent =
 export type WhatsappConnectResult =
   | { connected: true }
   | { connected: false; qr: string | null; pairingCode: string | null };
+
+export type WhatsappGroupInfo = { jid: string; subject: string };
 
 export type WhatsappProviderName = 'whatsmiau' | 'fake';
 
@@ -98,6 +106,13 @@ export interface WhatsappProvider {
     mime: string | null;
     fileName: string | null;
   }>;
+  /** Grupos em que a conta está, com o nome (assunto). */
+  fetchGroups(instanceName: string): Promise<WhatsappGroupInfo[]>;
+  /** Nome de um grupo; `null` se o provedor não o conhece. */
+  groupInfo(
+    instanceName: string,
+    jid: string,
+  ): Promise<WhatsappGroupInfo | null>;
   /** GUI-56 (R5): envia um arquivo (imagem, vídeo, áudio ou documento). Devolve o id do WhatsApp. */
   sendMedia(
     instanceName: string,
