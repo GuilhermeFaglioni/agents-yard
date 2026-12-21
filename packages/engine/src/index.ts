@@ -63,6 +63,11 @@ import {
   removeTeamMember,
   updateTeam,
 } from './teams';
+import {
+  listConversations,
+  loadConversation,
+  stopConversation,
+} from './conversations';
 import type { EngineDeps } from './types';
 import {
   createWorkflow,
@@ -176,6 +181,12 @@ export function createEngine(deps: EngineDeps) {
       publishTaskCheckup(deps, taskId, runId, checkpoint),
     recoverStaleRuns,
     cancelRun,
+    listConversations: (orgId: string, channelId: string, limit?: number) =>
+      listConversations(deps.db, orgId, channelId, limit),
+    loadConversation: (orgId: string, conversationId: string) =>
+      loadConversation(deps.db, orgId, conversationId),
+    stopConversation: (input: { orgId: string; conversationId: string }) =>
+      stopConversation({ db: deps.db, events: deps.events, cancelRun }, input),
     createTask: (input: Parameters<typeof createTask>[1]) =>
       createTask(deps, input),
     editTask: (input: Parameters<typeof editTask>[1]) => editTask(deps, input),
@@ -488,3 +499,5 @@ export type {
   WorkflowCreate,
   WorkflowRunStart,
 } from './workflows';
+export { loadConversation } from './conversations';
+export type { ConversationDTO } from './conversations';

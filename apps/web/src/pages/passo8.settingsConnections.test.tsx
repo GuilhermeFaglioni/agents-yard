@@ -45,8 +45,10 @@ const openNew = async (kind: 'mcp' | 'cli') => {
   fireEvent.click(within(dlg).getByRole('tab', { name: 'CLI' }));
   return screen.findByRole('dialog');
 };
+// A aba nasce em about:blank no clique (contra bloqueio de pop-up) e depois navega para a autorização.
 const stubOpen = () => {
-  const open = mock(() => null);
+  const tab = { opener: {} as unknown, location: { href: '' }, close: mock(() => {}) };
+  const open = Object.assign(mock(() => tab), { tab });
   window.open = open as unknown as typeof window.open;
   return open;
 };
@@ -153,10 +155,12 @@ describe('Configurações → MCPs', () => {
     fireEvent.click(within(dlg).getByText(T('mcpCreateConnect')));
     await waitFor(() => expect(connect).toHaveBeenCalled());
     expect(createMcp.mock.calls[0]?.[1]).toMatchObject({ auth: 'oauth' });
-    await waitFor(() => expect(open).toHaveBeenCalled());
-    expect(String((open.mock.calls[0] as unknown[])[0])).toContain(
-      'https://auth.exemplo.dev/authorize',
+    await waitFor(() =>
+      expect(open.tab.location.href).toContain(
+        'https://auth.exemplo.dev/authorize',
+      ),
     );
+    expect(open.tab.opener).toBeNull();
   });
 
   it('"Avançado" guarda client id e secret só no modal OAuth', async () => {
@@ -323,7 +327,7 @@ describe('Configurações → MCPs', () => {
     await waitFor(() => expect(open).toHaveBeenCalled());
   });
 
-  it('falha ao iniciar OAuth mostra aviso e não abre janela', async () => {
+  it('falha ao iniciar OAuth mostra aviso e fecha a aba aberta no clique', async () => {
     const api = createFakeChat().api;
     const connect = mock(async () => {
       throw new ApiError(400, 'oauth_unavailable');
@@ -334,7 +338,8 @@ describe('Configurações → MCPs', () => {
     const panel = await screen.findByTestId('connection-editor');
     fireEvent.click(within(panel).getByText(T('mcpReconnect')));
     expect(await screen.findByText(T('mcpConnectFailed'))).toBeTruthy();
-    expect(open).not.toHaveBeenCalled();
+    expect(open.tab.close).toHaveBeenCalled();
+    expect(open.tab.location.href).toBe('');
   });
 
   it('exclui com confirmação (diálogo pequeno)', async () => {

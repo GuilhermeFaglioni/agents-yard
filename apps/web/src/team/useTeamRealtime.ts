@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import type { Realtime } from '../chat/realtime';
 import {
   isConnectionEvent,
+  isConversationEvent,
   isFileEvent,
   isGoalEvent,
   isRoutineEvent,
@@ -14,6 +15,7 @@ import {
   isWhatsappEvent,
   type ServerEvent,
 } from '../chat/types';
+import { conversationsKey } from '../conversations/model';
 import { applyConnectionEvent } from '../connections/cache';
 import { applyGoalEvent } from '../goals/cache';
 import { applyRoutineEvent } from '../routines/cache';
@@ -57,6 +59,10 @@ export function useTeamRealtime(
           void qc.invalidateQueries({ queryKey: ['myDay', orgId] });
         if (isFileEvent(event))
           void qc.invalidateQueries({ queryKey: ['files', orgId] });
+        else if (isConversationEvent(event))
+          void qc.invalidateQueries({
+            queryKey: conversationsKey(orgId, event.conversation.channelId),
+          });
         else if (isSkillEvent(event)) applySkillEvent(qc, orgId, event);
         else if (isRuleEvent(event)) applyRuleEvent(qc, orgId, event);
         else if (isGoalEvent(event)) applyGoalEvent(qc, orgId, event);
@@ -85,6 +91,7 @@ export function useTeamRealtime(
           'agents',
           'teams',
           'members',
+          'conversations',
           'tasks',
           'task',
           'files',

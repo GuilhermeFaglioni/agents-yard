@@ -47,6 +47,7 @@ import type {
   ToolName,
   WebhookDeliveryDTO,
 } from './types';
+import type { ConversationDTO } from '../conversations/types';
 
 /** Erro HTTP com o status e, quando o corpo traz `{error:{code}}`, o código (a UI distingue 403/409). */
 export class ApiError extends Error {
@@ -609,6 +610,10 @@ export interface ChatApi {
   commentTask(orgId: string, taskId: string, body: string): Promise<TaskDTO>;
   /** 403 `forbidden`; 409 `task_closed`. */
   cancelTask(orgId: string, taskId: string): Promise<TaskDTO>;
+  /** Passo 12 · 25: conversas do canal, mais novas primeiro. */
+  conversations?(orgId: string, channelId: string): Promise<ConversationDTO[]>;
+  /** Passo 12 · 25: encerra a conversa ativa; 409 se não está ativa. */
+  stopConversation?(orgId: string, conversationId: string): Promise<ConversationDTO>;
   /** Passo 12 · 04: reexecuta a run falha do canal (mesma mensagem de origem). */
   retryRun(
     orgId: string,
@@ -1248,6 +1253,19 @@ export const fetchApi: ChatApi = {
         postJson({}),
       )
     ).task,
+  conversations: async (orgId, channelId) =>
+    (
+      await getJson<{ conversations: ConversationDTO[] }>(
+        `/api/orgs/${orgId}/channels/${channelId}/conversations`,
+      )
+    ).conversations,
+  stopConversation: async (orgId, conversationId) =>
+    (
+      await getJson<{ conversation: ConversationDTO }>(
+        `/api/orgs/${orgId}/conversations/${conversationId}/stop`,
+        postJson({}),
+      )
+    ).conversation,
   retryRun: (orgId, runId) =>
     getJson(`/api/orgs/${orgId}/runs/${runId}/retry`, postJson({})),
   runLog: (orgId, runId) => getJson(`/api/orgs/${orgId}/runs/${runId}/log`),

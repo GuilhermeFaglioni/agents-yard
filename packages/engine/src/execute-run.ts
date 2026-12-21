@@ -30,6 +30,9 @@ import { roundUsd } from './costs';
 import { approvalDeliveryLine } from './gateway/gateway';
 import {
   completeConversationTurn,
+  conversationUpdatedEvent,
+  endConversationForRun,
+  type ConversationRef,
   inferConversationDecision,
   conversationPromptLines,
 } from './conversations';
@@ -1485,6 +1488,7 @@ async function commitFailure({
   let closePublisher: (() => Promise<void>) | undefined;
   let cascadePublisher: (() => Promise<void>) | undefined;
   let taskChange: Awaited<ReturnType<typeof blockTaskForRunFailure>> = null;
+  let conversationEnded: ConversationRef | null = null;
   let rejectedTaskResume: Awaited<ReturnType<typeof resumeRejectedTaskRun>> =
     null;
   const committed = await db.transaction(async (tx) => {
@@ -1579,6 +1583,12 @@ async function commitFailure({
           events,
         );
     }
+    if (!retry && run.reason === 'conversation')
+      conversationEnded = await endConversationForRun(
+        tx,
+        runId,
+        'turn_failed',
+      );
     if (retry) {
       const approvalIds = deliveredItemIds
         .filter((item) => item.kind === 'approval')
@@ -1619,6 +1629,8 @@ async function commitFailure({
   });
   await committed.cascadePublisher?.();
   await closePublisher?.();
+  if (conversationEnded)
+    await events.publish(conversationUpdatedEvent(conversationEnded));
   if (committed.taskChange)
     await publishRelatedTaskChanges(events, committed.taskChange);
   if (committed.createdVerifyRunId)
@@ -2029,6 +2041,10 @@ async function commitTurn({
             inference: messageId ? conversationInference : null,
           })
         : null;
+    const conversationEnded =
+      run.reason === 'conversation' && status === 'failed'
+        ? await endConversationForRun(tx, runId, 'turn_failed')
+        : null;
     const firstStepSeq = await nextStepSeq(tx, runId);
     const terminalSteps = [
       ...(emptyReply
@@ -2117,6 +2133,7 @@ async function commitTurn({
     return {
       messageId,
       conversationTurn,
+      conversationEnded,
       createdVerifyRunId,
       rejectedTaskResume,
       status,
@@ -3561,6 +3578,16 @@ export function createRunHandlers({
             messageId: result.messageId,
             ...(run.taskId ? { taskId: run.taskId } : {}),
           });
+        if (result.conversationTurn)
+          await publish(
+            conversationUpdatedEvent({
+              orgId: run.orgId,
+              channelId: run.channelId!,
+              conversationId: result.conversationTurn.conversationId,
+            }),
+          );
+        if (result.conversationEnded)
+          await publish(conversationUpdatedEvent(result.conversationEnded));
         if (result.conversationTurn?.nextRunId)
           await publish({
             type: 'run.updated',
@@ -3697,6 +3724,10 @@ export function createRunHandlers({
           )
           .returning({ id: schema.agentRuns.id });
         if (!rows.length) return null;
+        const conversationEnded =
+          run.reason === 'conversation'
+            ? await endConversationForRun(tx, run.id, 'turn_failed')
+            : null;
         const taskChange = await blockTaskForRunFailure(
           tx,
           run,
@@ -3741,10 +3772,15 @@ export function createRunHandlers({
           taskChange,
           createdVerifyRunId,
           rejectedTaskResume,
+          conversationEnded,
         };
       });
       if (result) {
         count++;
+        if (result.conversationEnded)
+          await events.publish(
+            conversationUpdatedEvent(result.conversationEnded),
+          );
         await cascadePublisher?.();
         await closePublisher?.();
         if (result.taskChange)
@@ -3933,6 +3969,10 @@ export function createRunHandlers({
           channelId: schema.agentRuns.channelId,
         });
       if (!row) return null;
+      const conversationEnded =
+        candidate.reason === 'conversation'
+          ? await endConversationForRun(tx, runId, 'turn_canceled')
+          : null;
       const taskChange = await blockTaskForRunFailure(
         tx,
         candidate,
@@ -3974,6 +4014,7 @@ export function createRunHandlers({
       );
       return {
         row,
+        conversationEnded,
         resumedParent,
         taskChange,
         createdVerifyRunId,
@@ -3983,6 +4024,8 @@ export function createRunHandlers({
     if (!changed) return false;
     activeRunAbortControllers.get(runId)?.abort();
     await cascadePublisher?.();
+    if (changed.conversationEnded)
+      await events.publish(conversationUpdatedEvent(changed.conversationEnded));
     await closePublisher?.();
     if (changed.taskChange)
       await publishRelatedTaskChanges(events, changed.taskChange);

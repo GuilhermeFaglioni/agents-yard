@@ -988,3 +988,204 @@ it('A3: provider que lança vira rodízio (executeRun) e A6: inferência roda fo
     await f.close();
   }
 });
+
+// ---- Fatia 4 (spec 24): API, eventos e encerramento por falha ou por membro ----
+
+async function twoWay(f: Fixture) {
+  const [yardie] = await f.db
+    .select()
+    .from(schema.agents)
+    .where(eq(schema.agents.id, f.yardieId));
+  const logusId = await addAgent(f, 'logus');
+  await f.db
+    .update(schema.agents)
+    .set({ machineId: yardie!.machineId })
+    .where(eq(schema.agents.id, logusId));
+  const gatewayEvents: unknown[] = [];
+  const ctx = await callerCtx(f);
+  await createToolGateway({
+    db: f.db,
+    queue: f.queue,
+    events: { publish: (event) => void gatewayEvents.push(event) },
+  }).call(ctx, {
+    name: 'start_conversation',
+    input: { participants: ['logus'], topic: 'Tema', max_rounds: 4 },
+  });
+  const [conversation] = await f.db.select().from(schema.conversations);
+  const [t1] = await turns(f, conversation!.id);
+  return { conversation: conversation!, t1: t1!, gatewayEvents };
+}
+
+const updatedEvents = (events: unknown[]) =>
+  events.filter(
+    (event) => (event as { type: string }).type === 'conversation.updated',
+  );
+
+it('S4-A1: start guarda a mensagem de abertura e publica conversation.updated', async () => {
+  const f = await createEngineFixture();
+  try {
+    const { conversation, gatewayEvents } = await twoWay(f);
+    expect(conversation.openingMessageId).toBeTruthy();
+    expect(updatedEvents(gatewayEvents)).toEqual([
+      {
+        type: 'conversation.updated',
+        orgId: f.orgId,
+        channelId: f.channelId,
+        conversationId: conversation.id,
+      },
+    ]);
+    const dtos = await f.engine.listConversations(f.orgId, f.channelId);
+    expect(dtos).toHaveLength(1);
+    expect(dtos[0]).toMatchObject({
+      id: conversation.id,
+      status: 'active',
+      openingMessageId: conversation.openingMessageId,
+      nextAgentId: conversation.nextAgentId,
+    });
+    expect(dtos[0]!.participants.map((p) => p.handle).sort()).toEqual([
+      'logus',
+      'yardie',
+    ]);
+    expect(await f.engine.listConversations(f.otherOrgId, f.channelId)).toEqual(
+      [],
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+it('S4-A2: turno concluído publica conversation.updated', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'done', text: 'Oi.', sessionId: null };
+    },
+  }));
+  try {
+    const { conversation, t1 } = await twoWay(f);
+    f.events.length = 0;
+    await f.engine.executeRun(t1.runId);
+    expect(updatedEvents(f.events)).toHaveLength(1);
+    expect(updatedEvents(f.events)[0]).toMatchObject({
+      conversationId: conversation.id,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it('S4-A3: run do turno que falha (resposta vazia) encerra como turn_failed', async () => {
+  const f = await createEngineFixture(() => ({
+    kind: 'claude_code',
+    async *run() {
+      yield { type: 'done', text: '', sessionId: null };
+    },
+  }));
+  try {
+    const { conversation, t1 } = await twoWay(f);
+    f.events.length = 0;
+    await f.engine.executeRun(t1.runId);
+    const [run] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, t1.runId));
+    expect(run!.status).toBe('failed');
+    const [row] = await f.db
+      .select()
+      .from(schema.conversations)
+      .where(eq(schema.conversations.id, conversation.id));
+    expect(row).toMatchObject({
+      status: 'stopped',
+      endedReason: 'turn_failed',
+      nextAgentId: null,
+    });
+    expect(updatedEvents(f.events)).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+it('S4-A4: cancelar o run do turno encerra como turn_canceled', async () => {
+  const f = await createEngineFixture();
+  try {
+    const { conversation, t1 } = await twoWay(f);
+    f.events.length = 0;
+    expect(await f.engine.cancelRun(t1.runId)).toBe(true);
+    const [row] = await f.db
+      .select()
+      .from(schema.conversations)
+      .where(eq(schema.conversations.id, conversation.id));
+    expect(row).toMatchObject({
+      status: 'stopped',
+      endedReason: 'turn_canceled',
+    });
+    expect(updatedEvents(f.events)).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+it('S4-A5: endConversationForRun ignora conversa já encerrada e run sem conversa', async () => {
+  const f = await createEngineFixture();
+  try {
+    const { conversation, t1 } = await twoWay(f);
+    const { endConversationForRun } = await import('./conversations');
+    expect(
+      await f.db.transaction((tx) =>
+        endConversationForRun(tx, newId(), 'turn_failed'),
+      ),
+    ).toBeNull();
+    expect(
+      await f.db.transaction((tx) =>
+        endConversationForRun(tx, t1.runId, 'turn_failed'),
+      ),
+    ).toMatchObject({ conversationId: conversation.id });
+    expect(
+      await f.db.transaction((tx) =>
+        endConversationForRun(tx, t1.runId, 'turn_canceled'),
+      ),
+    ).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
+it('S4-A6: stopConversation encerra como stopped_by_member, cancela o run pendente e publica', async () => {
+  const f = await createEngineFixture();
+  try {
+    const { conversation, t1 } = await twoWay(f);
+    f.events.length = 0;
+    const result = await f.engine.stopConversation({
+      orgId: f.orgId,
+      conversationId: conversation.id,
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      conversation: {
+        status: 'stopped',
+        endedReason: 'stopped_by_member',
+        nextAgentId: null,
+      },
+    });
+    const [run] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, t1.runId));
+    expect(run!.status).toBe('canceled');
+    expect(updatedEvents(f.events).length).toBeGreaterThanOrEqual(1);
+    expect(
+      await f.engine.stopConversation({
+        orgId: f.orgId,
+        conversationId: conversation.id,
+      }),
+    ).toEqual({ ok: false, code: 'not_active' });
+    expect(
+      await f.engine.stopConversation({
+        orgId: f.otherOrgId,
+        conversationId: conversation.id,
+      }),
+    ).toEqual({ ok: false, code: 'not_found' });
+  } finally {
+    await f.close();
+  }
+});

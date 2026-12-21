@@ -60,7 +60,8 @@ export function openAuthorization(url: string, target: Window | null): boolean {
   } catch {
     return false;
   }
-  if (!target) return false;
+  // Pop-up bloqueado no clique: tenta abrir direto (o navegador pode permitir ou bloquear).
+  if (!target) return window.open(url, '_blank', 'noopener') !== null;
   target.opener = null;
   target.location.href = url;
   return true;

@@ -71,6 +71,7 @@ export type EventReference =
       taskId: string | null;
       questionId: string;
     }
+  | { type: 'conversation.updated'; orgId: string; channelId: string; conversationId: string }
   | {
       type: 'channel.created' | 'channel.updated' | 'channel.members';
       orgId: string;
@@ -282,6 +283,7 @@ export function createPgEventBus(
               'task.runs.updated',
               'approval.updated',
               'question.updated',
+              'conversation.updated',
               'channel.created',
               'channel.updated',
               'channel.members',

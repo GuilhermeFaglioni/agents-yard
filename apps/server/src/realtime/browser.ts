@@ -13,6 +13,7 @@ import type {
 } from '@agents-yard/engine';
 import {
   approvalToolFields,
+  loadConversation,
   redactActivity,
   TeamError,
 } from '@agents-yard/engine';
@@ -962,6 +963,14 @@ export function createBrowserRealtime({
               type: reference.type,
               run: await engine.loadRun(reference.runId),
             };
+          else if (reference.type === 'conversation.updated') {
+            const conversation = await ignoreMissing(async () =>
+              (await loadConversation(db, reference.orgId, reference.conversationId)) ??
+                undefined,
+            );
+            if (!conversation) return '';
+            event = { type: reference.type, conversation };
+          }
           else if (
             reference.type === 'channel.created' ||
             reference.type === 'channel.updated'

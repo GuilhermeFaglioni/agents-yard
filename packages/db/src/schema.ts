@@ -2203,6 +2203,11 @@ export const conversations = pgTable(
     maxRounds: integer('max_rounds').notNull().default(10),
     nextAgentId: text('next_agent_id'),
     endedReason: text('ended_reason'),
+    /** Mensagem de abertura (âncora da conversa na linha do canal). */
+    openingMessageId: text('opening_message_id').references(
+      (): AnyPgColumn => messages.id,
+      { onDelete: 'set null' },
+    ),
     summary: jsonb('summary')
       .$type<Record<string, unknown>>()
       .notNull()

@@ -1,6 +1,7 @@
 import { newId, schema } from '@agents-yard/db';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import type { Db } from '@agents-yard/db';
+import type { EngineEvent } from './types';
 import type { InferenceLayer, InferenceQuestion } from './inference';
 import type { JobQueue, Tx } from './queue';
 
@@ -109,6 +110,7 @@ export async function startConversation(
     startedByRunId: input.callerRunId,
     topic: input.topic,
     objective,
+    openingMessageId,
     participantAgentIds: ordered.map((row) => row.id),
     status: 'active',
     round: 0,
@@ -677,4 +679,214 @@ export async function conversationPromptLines(
     ...(spokenLines.length ? ['Falas desta conversa:', ...spokenLines] : []),
     'Escreva sua fala respondendo à mensagem atual. O sistema passa a vez sozinho: não use `delegate` nem `start_conversation`. Você pode chamar `conversation_control` antes de falar para escolher quem fala em seguida (`next`), encerrar a conversa quando o objetivo foi cumprido (`end`) e atualizar o resumo (`summary`); sua fala continua sendo o texto final. Sem isso, @mencione um participante para passar a vez.',
   ];
+}
+
+export type ConversationDTO = {
+  id: string;
+  channelId: string;
+  topic: string;
+  objective: string | null;
+  status: 'active' | 'done' | 'stopped';
+  round: number;
+  maxRounds: number;
+  endedReason: string | null;
+  participants: { agentId: string; handle: string; name: string }[];
+  nextAgentId: string | null;
+  startedByAgentId: string | null;
+  openingMessageId: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type ConversationRow = typeof schema.conversations.$inferSelect;
+
+async function toConversationDTOs(
+  db: Pick<Db, 'select'>,
+  rows: ConversationRow[],
+): Promise<ConversationDTO[]> {
+  const ids = [...new Set(rows.flatMap((row) => row.participantAgentIds))];
+  const agentRows = ids.length
+    ? await db
+        .select({
+          id: schema.agents.id,
+          handle: schema.agents.handle,
+          name: schema.agents.name,
+        })
+        .from(schema.agents)
+        .where(inArray(schema.agents.id, ids))
+    : [];
+  const byId = new Map(agentRows.map((row) => [row.id, row]));
+  return rows.map((row) => ({
+    id: row.id,
+    channelId: row.channelId,
+    topic: row.topic,
+    objective: row.objective,
+    status: row.status as ConversationDTO['status'],
+    round: row.round,
+    maxRounds: row.maxRounds,
+    endedReason: row.endedReason,
+    participants: row.participantAgentIds.flatMap((agentId) => {
+      const agent = byId.get(agentId);
+      return agent
+        ? [{ agentId, handle: agent.handle, name: agent.name }]
+        : [];
+    }),
+    nextAgentId: row.nextAgentId,
+    startedByAgentId: row.startedByAgentId,
+    openingMessageId: row.openingMessageId,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  }));
+}
+
+/** Conversas do canal, mais novas primeiro (passo 12 · 24). */
+export async function listConversations(
+  db: Pick<Db, 'select'>,
+  orgId: string,
+  channelId: string,
+  limit = 50,
+): Promise<ConversationDTO[]> {
+  const rows = await db
+    .select()
+    .from(schema.conversations)
+    .where(
+      and(
+        eq(schema.conversations.orgId, orgId),
+        eq(schema.conversations.channelId, channelId),
+      ),
+    )
+    .orderBy(desc(schema.conversations.createdAt), desc(schema.conversations.id))
+    .limit(limit);
+  return toConversationDTOs(db, rows);
+}
+
+export async function loadConversation(
+  db: Pick<Db, 'select'>,
+  orgId: string,
+  conversationId: string,
+): Promise<ConversationDTO | null> {
+  const [row] = await db
+    .select()
+    .from(schema.conversations)
+    .where(
+      and(
+        eq(schema.conversations.orgId, orgId),
+        eq(schema.conversations.id, conversationId),
+      ),
+    );
+  return row ? (await toConversationDTOs(db, [row]))[0]! : null;
+}
+
+export type ConversationRef = {
+  orgId: string;
+  channelId: string;
+  conversationId: string;
+};
+
+export const conversationUpdatedEvent = (
+  ref: ConversationRef,
+): Extract<EngineEvent, { type: 'conversation.updated' }> => ({
+  type: 'conversation.updated',
+  orgId: ref.orgId,
+  channelId: ref.channelId,
+  conversationId: ref.conversationId,
+});
+
+/**
+ * Run de turno terminou `failed`/`canceled`: encerra a conversa que ainda está ativa (passo 12 · 24).
+ * Devolve a referência para o chamador publicar `conversation.updated` depois do commit.
+ */
+export async function endConversationForRun(
+  tx: Tx,
+  runId: string,
+  reason: 'turn_failed' | 'turn_canceled',
+): Promise<ConversationRef | null> {
+  const [turn] = await tx
+    .select({ conversationId: schema.conversationTurns.conversationId })
+    .from(schema.conversationTurns)
+    .where(eq(schema.conversationTurns.runId, runId));
+  if (!turn) return null;
+  const [row] = await tx
+    .update(schema.conversations)
+    .set({
+      status: 'stopped',
+      endedReason: reason,
+      nextAgentId: null,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(schema.conversations.id, turn.conversationId),
+        eq(schema.conversations.status, 'active'),
+      ),
+    )
+    .returning({
+      orgId: schema.conversations.orgId,
+      channelId: schema.conversations.channelId,
+      conversationId: schema.conversations.id,
+    });
+  return row ?? null;
+}
+
+export type StopConversationResult =
+  | { ok: true; conversation: ConversationDTO }
+  | { ok: false; code: 'not_found' | 'not_active' };
+
+/** Membro encerra a conversa: marca `stopped` e cancela o run do turno pendente. */
+export async function stopConversation(
+  deps: {
+    db: Db;
+    events: { publish(ev: EngineEvent): void | Promise<void> };
+    cancelRun: (runId: string) => Promise<unknown>;
+  },
+  input: { orgId: string; conversationId: string },
+): Promise<StopConversationResult> {
+  const outcome = await deps.db.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(schema.conversations)
+      .where(
+        and(
+          eq(schema.conversations.orgId, input.orgId),
+          eq(schema.conversations.id, input.conversationId),
+        ),
+      )
+      .for('update');
+    if (!row) return { code: 'not_found' as const };
+    if (row.status !== 'active') return { code: 'not_active' as const };
+    await tx
+      .update(schema.conversations)
+      .set({
+        status: 'stopped',
+        endedReason: 'stopped_by_member',
+        nextAgentId: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.conversations.id, row.id));
+    const pending = await tx
+      .select({ runId: schema.conversationTurns.runId })
+      .from(schema.conversationTurns)
+      .where(
+        and(
+          eq(schema.conversationTurns.conversationId, row.id),
+          isNull(schema.conversationTurns.messageId),
+        ),
+      );
+    return { row, runIds: pending.flatMap((turn) => (turn.runId ? [turn.runId] : [])) };
+  });
+  if ('code' in outcome) return { ok: false, code: outcome.code };
+  for (const runId of outcome.runIds) await deps.cancelRun(runId);
+  await deps.events.publish(
+    conversationUpdatedEvent({
+      orgId: outcome.row.orgId,
+      channelId: outcome.row.channelId,
+      conversationId: outcome.row.id,
+    }),
+  );
+  const conversation = await loadConversation(
+    deps.db,
+    input.orgId,
+    input.conversationId,
+  );
+  return { ok: true, conversation: conversation! };
 }

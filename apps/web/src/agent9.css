@@ -296,3 +296,61 @@
   margin-left: auto;
   font-variant-numeric: tabular-nums;
 }
+
+/* ===== Conversa entre agentes (passo 12 · 25) ===== */
+.ay-conv {
+  display: grid;
+  gap: var(--ay-space-2);
+  align-self: center;
+  width: min(100%, 560px);
+  margin: var(--ay-space-2) auto;
+  border-left: 3px solid var(--ay-border);
+}
+.ay-conv.active {
+  border-left-color: var(--ay-info);
+}
+.ay-conv.banner {
+  width: 100%;
+  margin: 0;
+  border-radius: 0;
+}
+.ay-conv-hd,
+.ay-conv-ft {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ay-space-2);
+}
+.ay-conv-topic {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ay-conv-obj {
+  margin: 0;
+  font-size: var(--ay-text-sm);
+  color: var(--ay-fg-muted);
+}
+.ay-conv-people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ay-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ay-conv-person {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ay-space-1);
+  font-size: var(--ay-text-xs);
+  color: var(--ay-fg-muted);
+}
+.ay-conv-meta {
+  font-size: var(--ay-text-xs);
+  color: var(--ay-fg-muted);
+}
+.ay-conv-banners {
+  display: grid;
+  gap: 1px;
+  flex: none;
+}

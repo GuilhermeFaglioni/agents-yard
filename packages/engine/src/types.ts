@@ -293,6 +293,13 @@ export type EngineEvent =
   | RunStepEvent
   | { type: 'agent.updated'; orgId: string; agentId: string }
   | {
+      /** Passo 12 · 24: conversa entre agentes mudou (início, turno, fim, parada). */
+      type: 'conversation.updated';
+      orgId: string;
+      channelId: string;
+      conversationId: string;
+    }
+  | {
       /** Passo 12 · 20 (R2/R3): o motor pausou o agente por orçamento. */
       type: 'agent.budget_paused';
       orgId: string;

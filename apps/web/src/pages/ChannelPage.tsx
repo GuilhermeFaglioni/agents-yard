@@ -26,6 +26,9 @@ import { offlineAgents } from '../chat/offline';
 import type { Realtime } from '../chat/realtime';
 import type { ChannelDTO, MemberRef } from '../chat/types';
 import { useChannel } from '../chat/useChannel';
+import { ConversationCard } from '../conversations/ConversationCard';
+import { bannerConversations } from '../conversations/model';
+import { useConversations } from '../conversations/useConversations';
 import { AgentConnectionsTab } from '../components/AgentConnectionsTab';
 import { AgentConversations } from '../components/AgentConversations';
 import {
@@ -344,6 +347,17 @@ export function ChannelView({
     channelId,
     author: { kind: 'member', id: memberId, name: userName },
   });
+  const convs = useConversations(api, orgId, channelId);
+  const convAgents = allAgents.data ?? [];
+  const convByOpening = new Map(
+    convs.conversations.flatMap((c) =>
+      c.openingMessageId ? [[c.openingMessageId, c] as const] : [],
+    ),
+  );
+  const convBanner = bannerConversations(
+    convs.conversations,
+    new Set(state.messages.map((m) => m.id)),
+  );
   /** Responder ao agente com "Lembrar como regra": a regra só é salva se a resposta valeu (R10). */
   const answerWithRule = async (
     id: string,
@@ -703,6 +717,23 @@ export function ChannelView({
           <PanelToggle />
         </header>
       )}
+      {convBanner.length > 0 && (
+        <div
+          className="ay-conv-banners"
+          role="region"
+          aria-label={t('convBanner')}
+        >
+          {convBanner.map((c) => (
+            <ConversationCard
+              key={c.id}
+              banner
+              conversation={c}
+              agents={convAgents}
+              onStop={convs.stop}
+            />
+          ))}
+        </div>
+      )}
       {loadStatus === 'loading' ? (
         <ChannelSkeleton />
       ) : loadStatus === 'error' ? (
@@ -734,6 +765,16 @@ export function ChannelView({
           onOpenTask={onOpenTask}
           onRetryRun={(runId) => api.retryRun(orgId, runId)}
           onLoadRunLog={(runId) => api.runLog(orgId, runId)}
+          renderConversation={(messageId) => {
+            const c = convByOpening.get(messageId);
+            return c ? (
+              <ConversationCard
+                conversation={c}
+                agents={convAgents}
+                onStop={convs.stop}
+              />
+            ) : null;
+          }}
           renderTaskActivity={(id) => (
             <TaskActivity
               api={api}

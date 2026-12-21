@@ -4607,6 +4607,12 @@ export function createToolGateway(deps: {
         messageId: outcome.openingMessageId,
       });
       await events.publish({
+        type: 'conversation.updated',
+        orgId: ctx.orgId,
+        channelId,
+        conversationId: outcome.conversationId,
+      });
+      await events.publish({
         type: 'run.updated',
         orgId: ctx.orgId,
         channelId,

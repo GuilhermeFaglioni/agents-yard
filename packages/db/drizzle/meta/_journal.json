@@ -414,6 +414,13 @@
       "when": 1797800500000,
       "tag": "0058_conversation_control",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1797800600000,
+      "tag": "0059_conversation_opening",
+      "breakpoints": true
     }
   ]
 }

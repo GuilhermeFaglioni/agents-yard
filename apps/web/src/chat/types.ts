@@ -1,3 +1,4 @@
+import type { ConversationEvent } from '../conversations/types';
 import type { WhatsappServerEvent } from '../whatsapp/types';
 export type RunErrorCode =
   | 'machine_offline'
@@ -855,7 +856,8 @@ export type ServerEvent =
   | TaskOverdueEvent
   | ConnectionEvent
   | ScreenServerEvent
-  | WhatsappServerEvent;
+  | WhatsappServerEvent
+  | ConversationEvent;
 
 export const isSkillEvent = (e: ServerEvent): e is SkillEvent =>
   e.type.startsWith('skill.');
@@ -873,6 +875,9 @@ export const isRoutineEvent = (e: ServerEvent): e is RoutineEvent =>
   e.type === 'routine.updated' ||
   e.type === 'routine.run' ||
   e.type === 'webhook.delivery';
+
+export const isConversationEvent = (e: ServerEvent): e is ConversationEvent =>
+  e.type === 'conversation.updated';
 
 export const isTaskOverdueEvent = (e: ServerEvent): e is TaskOverdueEvent =>
   e.type === 'task.overdue';

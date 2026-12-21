@@ -118,7 +118,11 @@ const gateway = createToolGateway({
       if (event.type === 'routine.run') return eventBus.publish(event);
       if (event.type === 'channel.unread' || event.type === 'notification')
         return eventBus.publish(event);
-      if (event.type === 'channel.created' || event.type === 'message.created')
+      if (
+        event.type === 'channel.created' ||
+        event.type === 'message.created' ||
+        event.type === 'conversation.updated'
+      )
         return eventBus.publish(event);
       if (event.type === 'screen.event') {
         await eventBus.publish(event);

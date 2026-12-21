@@ -376,6 +376,21 @@ type Engine = {
     actor: { kind: 'member'; id: string };
     note: string;
   }) => Promise<TaskDTO>;
+  listConversations: (
+    orgId: string,
+    channelId: string,
+    limit?: number,
+  ) => Promise<import('@agents-yard/engine').ConversationDTO[]>;
+  stopConversation: (input: {
+    orgId: string;
+    conversationId: string;
+  }) => Promise<
+    | {
+        ok: true;
+        conversation: import('@agents-yard/engine').ConversationDTO;
+      }
+    | { ok: false; code: 'not_found' | 'not_active' }
+  >;
   cancelTask: (input: {
     orgId: string;
     taskId: string;
@@ -1570,6 +1585,9 @@ export function createApp({
         .toLowerCase();
       const bodylessTaskCancel =
         c.req.method === 'POST' && /\/tasks\/[^/]+\/cancel$/.test(c.req.path);
+      const bodylessConversationStop =
+        c.req.method === 'POST' &&
+        /^\/api\/orgs\/[^/]+\/conversations\/[^/]+\/stop$/.test(c.req.path);
       const bodylessRoutineAction =
         c.req.method === 'POST' &&
         /\/routines\/[^/]+\/(pause|resume|run)$/.test(c.req.path);
@@ -1622,6 +1640,7 @@ export function createApp({
       if (
         contentType !== 'application/json' &&
         !bodylessTaskCancel &&
+        !bodylessConversationStop &&
         !bodylessRoutineAction &&
         !bodylessRoutineDelete &&
         !bodylessTeamMember &&
@@ -3238,6 +3257,45 @@ export function createApp({
       memberId: member.id,
     });
     return c.json({ task });
+  });
+  // Passo 12 · 24: conversas entre agentes do canal.
+  app.get(
+    '/api/orgs/:orgId/channels/:channelId/conversations',
+    async (c) => {
+      const orgId = c.req.param('orgId');
+      const channelId = c.req.param('channelId');
+      await requireChannel(orgId, channelId, c.get('session').user.id);
+      return c.json({
+        conversations: await engine.listConversations(orgId, channelId, 50),
+      });
+    },
+  );
+  app.post('/api/orgs/:orgId/conversations/:conversationId/stop', async (c) => {
+    const orgId = c.req.param('orgId');
+    const conversationId = c.req.param('conversationId');
+    await requireOrg(orgId, c.get('session').user.id);
+    const [row] = await db
+      .select({ channelId: schema.conversations.channelId })
+      .from(schema.conversations)
+      .where(
+        and(
+          eq(schema.conversations.orgId, orgId),
+          eq(schema.conversations.id, conversationId),
+        ),
+      );
+    if (!row) throw new HttpError(404, 'not_found', 'Conversation not found');
+    await requireChannel(orgId, row.channelId, c.get('session').user.id);
+    const result = await engine.stopConversation({ orgId, conversationId });
+    if (!result.ok) {
+      if (result.code === 'not_found')
+        throw new HttpError(404, 'not_found', 'Conversation not found');
+      throw new HttpError(
+        409,
+        'conversation_not_active',
+        'Conversation is not active',
+      );
+    }
+    return c.json({ conversation: result.conversation });
   });
   // Passo 12 · 04: a falha de run do canal pode ser reexecutada e tem log (erro e passos de erro).
   const requireRunInChannel = async (

@@ -147,6 +147,8 @@ type Actions = {
     | undefined;
   onMakeTask?: ((message: ChatMessage) => void) | undefined;
   renderTaskActivity?: ((taskId: string) => ReactNode) | undefined;
+  /** Passo 12 · 25: cartão da conversa cuja mensagem de abertura é `messageId`. */
+  renderConversation?: ((messageId: string) => ReactNode) | undefined;
   cardErrors: ChannelState['cardErrors'];
   onDecide: (
     id: string,
@@ -274,9 +276,12 @@ function Row({
         const m = row.message;
         if (m.author.kind === 'system') {
           const task = row.taskId ? actions.tasks[row.taskId] : undefined;
+          const conversation = actions.renderConversation?.(m.id);
           return (
             <Fragment key={row.key}>
-              {isCheckup(m) ? (
+              {conversation ? (
+                conversation
+              ) : isCheckup(m) ? (
                 <CheckupCard
                   message={m}
                   intervalMinutes={task ? followUpOf(task).interval : 15}
@@ -503,6 +508,7 @@ export function MessageList({
   onOpenChannel,
   onMakeTask,
   renderTaskActivity,
+  renderConversation,
   selectedTaskId,
   onSelectTask,
   onOpenMcpSettings,
@@ -523,6 +529,7 @@ export function MessageList({
   onOpenChannel?: Actions['onOpenChannel'];
   onMakeTask?: Actions['onMakeTask'];
   renderTaskActivity?: Actions['renderTaskActivity'];
+  renderConversation?: Actions['renderConversation'];
   onOpenMcpSettings?: Actions['onOpenMcpSettings'];
   onOpenRules?: Actions['onOpenRules'];
   isOwner?: boolean | undefined;
@@ -628,6 +635,7 @@ export function MessageList({
                   selectedTaskId,
                   onSelectTask,
                   renderTaskActivity,
+                  renderConversation,
                   onOpenMcpSettings,
                   onOpenRules,
                   onRetryRun: readOnly ? undefined : onRetryRun,
