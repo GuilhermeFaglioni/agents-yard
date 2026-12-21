@@ -3,13 +3,16 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PGlite } from '@electric-sql/pglite';
 import { eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { newId, schema, seedWorkspace } from './index';
 import * as dbSchema from './schema';
-import { createTestDb } from './testing';
+import { createBlankPGlite, createTestDb } from './testing';
+
+// Aplica migrações de verdade sobre dados populados, uma a uma; o custo é do próprio teste (spec
+// docs/specs/estabilidade/02-banco-de-teste-rapido.md, R3). O limite global segue em 5 s para o resto.
+const MIGRATION_TEST_TIMEOUT_MS = 15_000;
 
 it('keeps migration timestamps increasing so existing databases apply each migration', async () => {
   const path = fileURLToPath(
@@ -140,7 +143,7 @@ it('A1: todas as tabelas do passo aceitam uma linha válida', async () => {
 });
 
 it('migrations 0003–0014 preserve populated agents, messages, runs, and legacy tasks', async () => {
-  const client = new PGlite();
+  const client = await createBlankPGlite();
   const db = drizzle(client, { schema: dbSchema });
   const migrationsDir = fileURLToPath(new URL('../drizzle/', import.meta.url));
   const temporaryDir = await mkdtemp(join(tmpdir(), 'agents-yard-passo3-'));
@@ -414,7 +417,7 @@ it('migrations 0003–0014 preserve populated agents, messages, runs, and legacy
     await client.close();
     await rm(temporaryDir, { recursive: true, force: true });
   }
-});
+}, MIGRATION_TEST_TIMEOUT_MS);
 
 it('A2: valida esforço, papel, motivo e limites de texto do passo 3', async () => {
   const db = await createTestDb();
