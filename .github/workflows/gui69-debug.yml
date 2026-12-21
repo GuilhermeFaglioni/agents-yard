@@ -1,0 +1,18 @@
+# Temporário (GUI-69): diagnóstico do A12 no runner do GitHub. Sai antes do PR.
+name: GUI-69 debug
+on:
+  push:
+    branches: ['claude/project-thread-m59ih2']
+jobs:
+  a12:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: runner/go.mod
+          cache-dependency-path: runner/go.sum
+      - run: cat /etc/os-release; ls -l /bin/sh /usr/bin/ls /usr/bin/mkdir; ls --version | head -2; nproc
+      - run: cd runner && go test -run 'TestA12TurnScheduler' -count=5 -v . 2>&1 | tail -80
+      - run: cd runner && go test ./... 2>&1 | tail -60

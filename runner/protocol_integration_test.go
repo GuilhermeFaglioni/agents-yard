@@ -286,6 +286,7 @@ func TestA12TurnSchedulerSerializesOneSessionAndRunsDifferentSessionsInParallel(
 	// esperaria para sempre e o collectResults cairia no tempo-limite; nada depende de os processos se
 	// cruzarem num sleep curto. O laço tem teto (~60 s) só para não deixar processo órfão se o teste falhar.
 	script := "#!/bin/sh\ninput=$(cat)\n" +
+		"{ echo \"== pid=$$ sh=$(readlink -f /bin/sh) ls=$(command -v ls) input=$(printf '%s' \"$input\" | head -c 200)\"; } >> \"$A12_TRACE\"\n" +
 		"case \"$input\" in\n" +
 		"*A12-SAME*)\n" +
 		"  if ! mkdir \"$ACTIVE_DIR\" 2>/dev/null; then echo overlap >> \"$OVERLAP_LOG\"; fi\n" +
@@ -294,6 +295,7 @@ func TestA12TurnSchedulerSerializesOneSessionAndRunsDifferentSessionsInParallel(
 		"  if ! mkdir \"$ACTIVE_DIR\" 2>/dev/null; then echo overlap >> \"$OVERLAP_LOG\"; fi\n" +
 		"  mkdir -p \"$BARRIER_DIR\"; : > \"$BARRIER_DIR/$$\"; i=0\n" +
 		"  while [ \"$(ls \"$BARRIER_DIR\" | wc -l)\" -lt 2 ] && [ $i -lt 6000 ]; do sleep 0.01; i=$((i+1)); done\n" +
+		"  echo \"pid=$$ after-barrier i=$i count=[$(ls \"$BARRIER_DIR\" | wc -l)] ls=[$(ls \"$BARRIER_DIR\" | tr '\\n' ' ')] active=$(ls -d \"$ACTIVE_DIR\" 2>&1)\" >> \"$A12_TRACE\"\n" +
 		"  rmdir \"$ACTIVE_DIR\" 2>/dev/null ;;\n" +
 		"esac\n" +
 		"printf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
@@ -305,6 +307,12 @@ func TestA12TurnSchedulerSerializesOneSessionAndRunsDifferentSessionsInParallel(
 	t.Setenv("ACTIVE_DIR", active)
 	t.Setenv("OVERLAP_LOG", overlaps)
 	t.Setenv("BARRIER_DIR", barrier)
+	trace := filepath.Join(base, "trace")
+	t.Setenv("A12_TRACE", trace)
+	t.Cleanup(func() {
+		data, _ := os.ReadFile(trace)
+		t.Logf("A12 trace:\n%s", data)
+	})
 	conn := openTestRunner(t)
 	writeRequestWithPrompt(t, conn, "same-1", "same-key", "A12-SAME 1")
 	writeRequestWithPrompt(t, conn, "same-2", "same-key", "A12-SAME 2")
