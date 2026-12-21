@@ -89,6 +89,18 @@ export const whatsapp = {
     whatsappRateLimited:
       'Limite de envios atingido. Espere um pouco para proteger o seu número.',
     whatsappSendFailed: 'Não foi possível enviar.',
+    // GUI-55: resumos e avisos.
+    whatsappPrivate: 'Privada',
+    whatsappDigestHour: 'Resumo do dia às',
+    whatsappDigestTitle: 'WhatsApp hoje',
+    whatsappDigestLead:
+      '{{conversations}} conversas, {{received}} mensagens recebidas e {{sent}} enviadas.',
+    whatsappDigestCounts: '{{received}} recebidas · {{sent}} enviadas',
+    whatsappDigestUnanswered: 'Sem resposta',
+    whatsappAttention_question: 'Pergunta',
+    whatsappAttention_complaint: 'Reclamação',
+    whatsappAttention_deadline: 'Prazo',
+    whatsappAttention_quote: 'Orçamento',
   },
   'en-US': {
     whatsappNav: 'WhatsApp',
@@ -177,5 +189,17 @@ export const whatsapp = {
     whatsappRateLimited:
       'Send limit reached. Wait a moment to protect your number.',
     whatsappSendFailed: 'Could not send.',
+    // GUI-55: summaries and alerts.
+    whatsappPrivate: 'Private',
+    whatsappDigestHour: 'Daily summary at',
+    whatsappDigestTitle: 'WhatsApp today',
+    whatsappDigestLead:
+      '{{conversations}} conversations, {{received}} messages received and {{sent}} sent.',
+    whatsappDigestCounts: '{{received}} received · {{sent}} sent',
+    whatsappDigestUnanswered: 'No reply',
+    whatsappAttention_question: 'Question',
+    whatsappAttention_complaint: 'Complaint',
+    whatsappAttention_deadline: 'Deadline',
+    whatsappAttention_quote: 'Quote',
   },
 } as const;

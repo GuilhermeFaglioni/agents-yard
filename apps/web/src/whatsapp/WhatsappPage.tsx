@@ -231,7 +231,12 @@ function Conversations({
   label: string;
 }) {
   const { t, i18n } = useTranslation();
-  const [selected, setSelected] = useState<string | null>(null);
+  // GUI-55: o push e o "Meu dia" abrem direto a conversa (`?c=`).
+  const [selected, setSelected] = useState<string | null>(() =>
+    typeof window === 'undefined'
+      ? null
+      : new URLSearchParams(window.location.search).get('c'),
+  );
   const list = useQuery({
     queryKey: whatsappKeys.conversations(orgId),
     queryFn: () => api.conversations(orgId),
@@ -241,6 +246,7 @@ function Conversations({
     <div className="wa-layout" data-view={selected ? 'thread' : 'list'}>
       <aside className="wa-list">
         <p className="wa-me">{label}</p>
+        <DigestHour api={api} orgId={orgId} />
         {list.isPending ? (
           <Skeleton className="wa-skel" />
         ) : conversations.length === 0 ? (
@@ -399,6 +405,38 @@ function Thread({
   );
 }
 
+/** GUI-55 (R8): hora em que o resumo do dia aparece no "Meu dia". */
+function DigestHour({ api, orgId }: { api: WhatsappApi; orgId: string }) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const digest = useQuery({
+    queryKey: whatsappKeys.digest(orgId),
+    queryFn: () => api.digest(orgId),
+  });
+  const save = useMutation({
+    mutationFn: (hour: number) => api.setDigestHour(orgId, hour),
+    onSuccess: () =>
+      qc.invalidateQueries({ queryKey: whatsappKeys.digest(orgId) }),
+  });
+  if (!digest.data) return null;
+  return (
+    <label className="wa-digest-hour">
+      <span>{t('whatsappDigestHour')}</span>
+      <select
+        value={digest.data.digestHour}
+        disabled={save.isPending}
+        onChange={(e) => save.mutate(Number(e.target.value))}
+      >
+        {Array.from({ length: 24 }, (_, hour) => (
+          <option key={hour} value={hour}>
+            {`${String(hour).padStart(2, '0')}:00`}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 /** GUI-54 (R7, R12): quem responde a conversa e até onde os agentes chegam. */
 function OwnerControls({
   api,
@@ -465,7 +503,7 @@ function OwnerControls({
         <span>{t('whatsappAccess')}</span>
         <select
           value={conversation.agentAccess}
-          disabled={update.isPending}
+          disabled={update.isPending || conversation.isPrivate}
           onChange={(e) =>
             update.mutate({
               agentAccess: e.target.value as WhatsappAgentAccess,
@@ -480,6 +518,15 @@ function OwnerControls({
             {t('whatsappAccessAuto')}
           </option>
         </select>
+      </label>
+      <label className="wa-private">
+        <input
+          type="checkbox"
+          checked={conversation.isPrivate}
+          disabled={update.isPending}
+          onChange={(e) => update.mutate({ isPrivate: e.target.checked })}
+        />
+        <span>{t('whatsappPrivate')}</span>
       </label>
       {conversation.ownerKind === 'agent' ? (
         <Button
@@ -691,6 +738,15 @@ function MessageBubble({
       ) : (
         <span className={message.body ? 'wa-body' : 'wa-body wa-kind'}>
           {body}
+        </span>
+      )}
+      {!message.fromMe && message.attention && message.attention.length > 0 && (
+        <span className="wa-attention">
+          {message.attention.map((reason) => (
+            <Tag key={reason} tone="warn">
+              {t(`whatsappAttention_${reason}`)}
+            </Tag>
+          ))}
         </span>
       )}
       <span className="wa-meta">

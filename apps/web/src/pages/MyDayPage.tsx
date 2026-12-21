@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useRouter } from '@tanstack/react-router';
+import { WhatsappDigestCard } from '../whatsapp/DigestCard';
 import {
   CircleAlert,
   CircleCheck,
@@ -289,6 +290,13 @@ export function MyDayView({
                   </ul>
                 )}
               </section>
+              {isOwner && api.whatsapp && (
+                <WhatsappDigestCard
+                  api={api.whatsapp}
+                  orgId={orgId}
+                  onNavigate={onNavigate}
+                />
+              )}
             </>
           )}
         </div>

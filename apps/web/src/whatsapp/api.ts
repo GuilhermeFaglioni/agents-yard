@@ -99,4 +99,9 @@ export const fetchWhatsappApi: WhatsappApi = {
         `/api/orgs/${encodeURIComponent(orgId)}/agents`,
       )
     ).agents.map(({ id, name }) => ({ id, name })),
+  digest: (orgId, date) =>
+    request(`${base(orgId)}/digest${date ? `?date=${encodeURIComponent(date)}` : ''}`),
+  setDigestHour: async (orgId, digestHour) => {
+    await request(`${base(orgId)}/settings`, 'PATCH', { digestHour });
+  },
 };

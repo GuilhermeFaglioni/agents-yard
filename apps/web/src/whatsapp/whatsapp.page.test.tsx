@@ -2,7 +2,9 @@ import '../testDom';
 import { afterEach, describe, expect, it, mock } from 'bun:test';
 import { Harness, T } from '../testShell';
 import { previewLabel } from './model';
+import { WhatsappDigestCard } from './DigestCard';
 import type {
+  WhatsappDigestDTO,
   WhatsappApi,
   WhatsappConversationDTO,
   WhatsappMessageDTO,
@@ -28,6 +30,7 @@ const conversation = (
   ownerKind: 'none',
   ownerAgentId: null,
   agentAccess: 'none',
+  isPrivate: false,
   ...over,
 });
 const message = (
@@ -46,6 +49,28 @@ const message = (
   sentAt: '2026-12-18T15:00:00.000Z',
   editedAt: null,
   deletedAt: null,
+  ...over,
+});
+const digestOf = (over: Partial<WhatsappDigestDTO> = {}): WhatsappDigestDTO => ({
+  date: '2026-12-18',
+  timeZone: 'America/Sao_Paulo',
+  digestHour: 20,
+  ready: true,
+  totals: { conversations: 1, received: 2, sent: 1, needsYou: 1 },
+  conversations: [
+    {
+      id: 'c1',
+      title: 'Ana Souza',
+      isGroup: false,
+      received: 2,
+      sent: 1,
+      unanswered: true,
+      lastAt: '2026-12-18T15:00:00.000Z',
+      attention: [
+        { messageId: 'm9', reasons: ['quote'], preview: 'Pode mandar o orçamento?', at: '2026-12-18T15:00:00.000Z' },
+      ],
+    },
+  ],
   ...over,
 });
 function api(over: Partial<WhatsappApi> = {}): WhatsappApi {
@@ -110,6 +135,8 @@ function api(over: Partial<WhatsappApi> = {}): WhatsappApi {
     outbox: async () => [],
     cancelOutbox: async () => {},
     agents: async () => [{ id: 'a1', name: 'Yardie' }],
+    digest: async () => digestOf(),
+    setDigestHour: async () => {},
     ...over,
   };
 }
@@ -308,5 +335,56 @@ describe('WhatsApp · fatia 2 · tela (GUI-54)', () => {
         ownerAgentId: 'a1',
       }),
     );
+  });
+});
+
+describe('WhatsApp · fatia 3 · tela (GUI-55)', () => {
+  it('A6: marca como privada, troca a hora do resumo e mostra o motivo na mensagem', async () => {
+    const updateConversation = mock(api().updateConversation);
+    const setDigestHour = mock(async () => {});
+    mount(
+      api({
+        updateConversation,
+        setDigestHour,
+        messages: async () => ({
+          conversation: conversation(),
+          messages: [message('m1', { body: 'Quanto custa?', attention: ['question', 'quote'] })],
+        }),
+      }),
+    );
+    const hour = await screen.findByLabelText(T('whatsappDigestHour'));
+    fireEvent.change(hour, { target: { value: '8' } });
+    await waitFor(() => expect(setDigestHour).toHaveBeenCalledWith('o1', 8));
+    fireEvent.click(await screen.findByRole('button', { name: /Ana Souza/ }));
+    expect(await screen.findByText(T('whatsappAttention_quote'))).toBeTruthy();
+    fireEvent.click(screen.getByLabelText(T('whatsappPrivate')));
+    await waitFor(() =>
+      expect(updateConversation).toHaveBeenCalledWith('o1', 'c1', { isPrivate: true }),
+    );
+  });
+
+  it('A6: cartão do "Meu dia" aparece pronto e some antes da hora', async () => {
+    const onNavigate = mock(() => {});
+    render(
+      <Harness>
+        <WhatsappDigestCard api={api()} orgId="o1" onNavigate={onNavigate} />
+      </Harness>,
+    );
+    expect(await screen.findByText(T('whatsappDigestTitle'))).toBeTruthy();
+    expect(screen.getByText(T('whatsappDigestUnanswered'))).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Ana Souza' }));
+    expect(onNavigate).toHaveBeenCalledWith('/whatsapp?c=c1');
+    cleanup();
+    render(
+      <Harness>
+        <WhatsappDigestCard
+          api={api({ digest: async () => digestOf({ ready: false }) })}
+          orgId="o1"
+          onNavigate={onNavigate}
+        />
+      </Harness>,
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByText(T('whatsappDigestTitle'))).toBeNull();
   });
 });

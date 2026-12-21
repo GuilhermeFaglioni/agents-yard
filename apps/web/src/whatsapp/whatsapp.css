@@ -359,3 +359,48 @@
     grid-column: 1 / -1;
   }
 }
+
+/* GUI-55: privada, hora do resumo, motivos e cartão no "Meu dia". */
+.wa-private,
+.wa-digest-hour {
+  display: flex;
+  align-items: center;
+  gap: var(--ay-space-1);
+  font-size: var(--ay-text-sm);
+  color: var(--ay-fg-muted);
+}
+.wa-digest-hour {
+  padding: 0 var(--ay-space-4) var(--ay-space-2);
+}
+.wa-digest-hour select {
+  font: inherit;
+  color: var(--ay-fg);
+  background: var(--ay-bg-raised, var(--ay-bg));
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-sm, 6px);
+}
+.wa-attention {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ay-space-1);
+  margin-top: var(--ay-space-1);
+}
+.wa-digest-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--ay-space-2);
+}
+.wa-digest-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ay-space-2);
+}
+.wa-digest-quote {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--ay-fg-muted);
+  font-size: var(--ay-text-sm);
+}

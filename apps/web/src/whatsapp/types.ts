@@ -43,6 +43,26 @@ export type WhatsappConversationDTO = {
   ownerKind: WhatsappOwnerKind;
   ownerAgentId: string | null;
   agentAccess: WhatsappAgentAccess;
+  /** GUI-55: conversa privada nunca vai ao modelo. */
+  isPrivate: boolean;
+};
+export type WhatsappAttention = 'question' | 'complaint' | 'deadline' | 'quote';
+export type WhatsappDigestDTO = {
+  date: string;
+  timeZone: string;
+  digestHour: number;
+  ready: boolean;
+  totals: { conversations: number; received: number; sent: number; needsYou: number };
+  conversations: {
+    id: string;
+    title: string;
+    isGroup: boolean;
+    received: number;
+    sent: number;
+    unanswered: boolean;
+    lastAt: string;
+    attention: { messageId: string; reasons: WhatsappAttention[]; preview: string; at: string }[];
+  }[];
 };
 export type WhatsappOwnerKind = 'none' | 'me' | 'agent';
 export type WhatsappAgentAccess = 'none' | 'approval' | 'auto';
@@ -70,6 +90,7 @@ export type WhatsappConversationPatch = {
   ownerAgentId?: string | null;
   agentAccess?: WhatsappAgentAccess;
   contactNotes?: string | null;
+  isPrivate?: boolean;
 };
 export type WhatsappMessageDTO = {
   id: string;
@@ -81,6 +102,8 @@ export type WhatsappMessageDTO = {
   kind: WhatsappMessageKind;
   body: string;
   status: WhatsappMessageStatus | null;
+  /** GUI-55: motivos do classificador (servidores antigos não mandam). */
+  attention?: WhatsappAttention[];
   sentAt: string;
   editedAt: string | null;
   deletedAt: string | null;
@@ -113,6 +136,9 @@ export type WhatsappApi = {
   outbox(orgId: string, conversationId: string): Promise<WhatsappOutboxDTO[]>;
   cancelOutbox(orgId: string, outboxId: string): Promise<void>;
   agents(orgId: string): Promise<{ id: string; name: string }[]>;
+  /** GUI-55: resumo do dia e hora em que ele fica pronto. */
+  digest(orgId: string, date?: string): Promise<WhatsappDigestDTO>;
+  setDigestHour(orgId: string, digestHour: number): Promise<void>;
 };
 /** Aviso do servidor (R10): só ids; a tela revalida. */
 export type WhatsappServerEvent = {

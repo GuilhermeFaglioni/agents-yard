@@ -15,6 +15,7 @@ export const whatsappKeys = {
   outbox: (orgId: string, conversationId: string) =>
     ['whatsapp', orgId, 'outbox', conversationId] as const,
   agents: (orgId: string) => ['whatsapp', orgId, 'agents'] as const,
+  digest: (orgId: string) => ['whatsapp', orgId, 'digest'] as const,
 };
 
 const KINDS: WhatsappMessageKind[] = [
@@ -80,6 +81,7 @@ export function applyWhatsappEvent(
 ) {
   void qc.invalidateQueries({ queryKey: whatsappKeys.status(orgId) });
   void qc.invalidateQueries({ queryKey: whatsappKeys.conversations(orgId) });
+  void qc.invalidateQueries({ queryKey: whatsappKeys.digest(orgId) });
   if (event.conversationId) {
     void qc.invalidateQueries({
       queryKey: whatsappKeys.messages(orgId, event.conversationId),
