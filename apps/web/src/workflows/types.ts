@@ -84,4 +84,10 @@ export type WorkflowApi = {
     runId: string,
     stepId: string,
   ): Promise<WorkflowRunDTO>;
+  /** Aprovação humana (GUI-68): mesma rota das aprovações; o id é o do passo. */
+  decideApproval(
+    orgId: string,
+    approvalId: string,
+    decision: 'approve' | 'deny',
+  ): Promise<void>;
 };

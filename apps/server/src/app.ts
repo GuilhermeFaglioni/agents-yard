@@ -83,7 +83,6 @@ import { loadMyDay } from './my-day';
 import { type PushRouteDeps, registerPushRoutes } from './push/routes';
 import type { EventBus, EventReference } from './realtime/events';
 import { registerScreenRoutes, type ScreenRouteDeps } from './screen-routes';
-import { registerWorkflowRoutes, type WorkflowEngine } from './workflow-routes';
 import {
   pendingApprovalsFor,
   SEARCH_DEFAULT_LIMIT,
@@ -92,6 +91,7 @@ import {
 } from './search';
 import { decryptSecret, encryptSecret, secretNames } from './secrets';
 import { importSkillDirectory, importSkillZip } from './skills/import';
+import { registerWorkflowRoutes, type WorkflowEngine } from './workflow-routes';
 
 type Auth = ReturnType<typeof createAuth>;
 type Session = NonNullable<Awaited<ReturnType<Auth['api']['getSession']>>>;
@@ -3620,15 +3620,48 @@ export function createApp({
   app.get('/api/orgs/:orgId/approvals/pending', async (c) => {
     const orgId = c.req.param('orgId');
     const member = await requireOrg(orgId, c.get('session').user.id);
+    // GUI-68: aprovações de workflow entram na mesma lista, com `kind: 'workflow'`.
+    const workflowApprovals = (
+      await engine.listPendingWorkflowApprovals(orgId, member)
+    ).map((approval) => ({
+      kind: 'workflow' as const,
+      id: approval.id,
+      channelId: null,
+      agent: null,
+      title: approval.title,
+      detail: approval.detail,
+      risk: null,
+      expiresAt: approval.expiresAt,
+      workflow: approval.workflow,
+    }));
     return c.json({
-      approvals: await pendingApprovalsFor(db, { orgId, member }),
+      approvals: [
+        ...(await pendingApprovalsFor(db, { orgId, member })),
+        ...workflowApprovals,
+      ],
     });
   });
   app.post('/api/orgs/:orgId/approvals/:approvalId/decision', async (c) => {
-    if (!engine.gateway)
-      throw new HttpError(500, 'internal_error', 'Gateway unavailable');
     const orgId = c.req.param('orgId');
     const member = await requireOrg(orgId, c.get('session').user.id);
+    // GUI-68: Aprovação humana de workflow usa a mesma rota; o id é o do passo.
+    if (await engine.isWorkflowApproval(orgId, c.req.param('approvalId'))) {
+      const parsed = z
+        .object({ decision: z.enum(['approve', 'deny']) })
+        .strict()
+        .safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success)
+        throw new HttpError(400, 'invalid_body', 'Invalid decision');
+      const approval = await engine.decideWorkflowApproval({
+        orgId,
+        approvalId: c.req.param('approvalId'),
+        member,
+        decision: parsed.data.decision,
+      });
+      return c.json({ approval });
+    }
+    if (!engine.gateway)
+      throw new HttpError(500, 'internal_error', 'Gateway unavailable');
     const body = z
       .object({
         decision: z.enum(['approve', 'deny']),

@@ -224,3 +224,76 @@ it('A12: owner cria, publica, dispara, sinaliza e lê os passos; membro só lê'
     ).status,
   ).toBe(404);
 });
+
+it('GUI-68 A8: aprovação de workflow aparece nos pendentes e é decidida pela rota de aprovações', async () => {
+  const { call, engine, queue } = await fixture();
+  const created = await call('owner', 'POST', '/workflows', {
+    name: 'Proposta',
+    definition: {
+      version: 1,
+      trigger: { kind: 'manual' },
+      start: 'aprova',
+      nodes: [
+        { id: 'aprova', type: 'approval', title: 'Enviar proposta?' },
+        { id: 'depois', type: 'wait', mode: 'duration', seconds: 60 },
+      ],
+      edges: [{ from: 'aprova', to: 'depois', branch: 'approved' }],
+    },
+  });
+  expect(created.status).toBe(201);
+  const { workflow } = (await created.json()) as { workflow: { id: string } };
+  const started = await call(
+    'owner',
+    'POST',
+    `/workflows/${workflow.id}/runs`,
+    {},
+  );
+  const { run } = (await started.json()) as { run: { id: string } };
+  for (const job of queue.jobs.filter((item) => item.name === 'workflow.step'))
+    await engine.executeWorkflowStep(job.payload.stepId);
+
+  const pending = (await (
+    await call('owner', 'GET', '/approvals/pending')
+  ).json()) as { approvals: Record<string, unknown>[] };
+  expect(pending.approvals).toHaveLength(1);
+  const [approval] = pending.approvals;
+  expect(approval).toMatchObject({
+    kind: 'workflow',
+    title: 'Enviar proposta?',
+    channelId: null,
+    agent: null,
+    workflow: { id: workflow.id, name: 'Proposta', runId: run.id },
+  });
+  const memberPending = (await (
+    await call('member', 'GET', '/approvals/pending')
+  ).json()) as { approvals: unknown[] };
+  expect(memberPending.approvals).toEqual([]);
+
+  const path = `/approvals/${approval!.id}/decision`;
+  expect(
+    (await call('member', 'POST', path, { decision: 'approve' })).status,
+  ).toBe(403);
+  expect(
+    (
+      await call('owner', 'POST', path, {
+        decision: 'approve',
+        validity: '1h',
+      })
+    ).status,
+  ).toBe(400);
+  const decided = await call('owner', 'POST', path, { decision: 'approve' });
+  expect(decided.status).toBe(200);
+  expect(await decided.json()).toMatchObject({
+    approval: { id: approval!.id, status: 'approved' },
+  });
+  expect((await call('owner', 'POST', path, { decision: 'deny' })).status).toBe(
+    409,
+  );
+  const detail = (await (
+    await call('owner', 'GET', `/workflow-runs/${run.id}`)
+  ).json()) as { steps: { nodeId: string; status: string }[] };
+  expect(detail.steps.map(({ nodeId, status }) => [nodeId, status])).toEqual([
+    ['aprova', 'succeeded'],
+    ['depois', 'pending'],
+  ]);
+});

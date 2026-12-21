@@ -66,9 +66,12 @@ import {
 import type { EngineDeps } from './types';
 import {
   createWorkflow,
+  decideWorkflowApproval,
   executeWorkflowStep,
   getWorkflow,
   getWorkflowRun,
+  isWorkflowApproval,
+  listPendingWorkflowApprovals,
   listWorkflowRuns,
   listWorkflows,
   processWorkflowTimers,
@@ -76,6 +79,7 @@ import {
   retryWorkflowStep,
   signalWorkflowEvent,
   startWorkflowRun,
+  type WorkflowApprovalDecision,
   type WorkflowCreate,
   type WorkflowRunStart,
 } from './workflows';
@@ -249,6 +253,21 @@ export function createEngine(deps: EngineDeps) {
       stepId: string,
       now?: Date,
     ) => retryWorkflowStep(deps, orgId, runId, stepId, now ?? deps.clock?.()),
+    decideWorkflowApproval: (input: WorkflowApprovalDecision, now?: Date) =>
+      decideWorkflowApproval(deps, input, now ?? deps.clock?.()),
+    listPendingWorkflowApprovals: (
+      orgId: string,
+      member: { id: string; role: string },
+      now?: Date,
+    ) =>
+      listPendingWorkflowApprovals(
+        deps.db,
+        orgId,
+        member,
+        now ?? deps.clock?.() ?? new Date(),
+      ),
+    isWorkflowApproval: (orgId: string, approvalId: string) =>
+      isWorkflowApproval(deps.db, orgId, approvalId),
     signalWorkflowEvent: (
       input: Parameters<typeof signalWorkflowEvent>[1],
       now?: Date,
@@ -441,6 +460,12 @@ export type {
   TaskStatus,
   TeamDTO,
   ToolName,
+  WorkflowMessageSender,
 } from './types';
 export { EngineError, enginePackage, TOOL_NAMES } from './types';
-export type { WorkflowCreate, WorkflowRunStart } from './workflows';
+export type {
+  PendingWorkflowApproval,
+  WorkflowApprovalDecision,
+  WorkflowCreate,
+  WorkflowRunStart,
+} from './workflows';

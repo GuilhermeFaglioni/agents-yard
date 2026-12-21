@@ -11,16 +11,22 @@ import type { Db } from '@agents-yard/db';
 import { newId, schema } from '@agents-yard/db';
 import {
   evaluateWorkflowExpression,
+  renderWorkflowTemplate,
   validateWorkflowDefinition,
+  WORKFLOW_APPROVAL_DEFAULT_SECONDS,
   WORKFLOW_DEFAULT_DAILY_RUNS,
   WORKFLOW_DEFAULT_MAX_STEPS,
   WORKFLOW_FOREACH_MAX_ITEMS,
   WORKFLOW_MAX_DEPTH,
+  type WorkflowApprovalNode,
+  type WorkflowDecideNode,
   type WorkflowDefinition,
   type WorkflowForEachNode,
   type WorkflowJoinNode,
+  type WorkflowMessageNode,
   type WorkflowNode,
   type WorkflowSubworkflowNode,
+  type WorkflowToolNode,
 } from '@agents-yard/protocol';
 import { and, asc, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import type { Tx } from './queue';
@@ -38,6 +44,7 @@ type Deps = Pick<
   | 'gateway'
   | 'cancelTaskRuns'
   | 'cleanupDevWorktree'
+  | 'messaging'
 >;
 type StepRow = typeof schema.workflowRunSteps.$inferSelect;
 type RunRow = typeof schema.workflowRuns.$inferSelect;
@@ -86,7 +93,9 @@ async function assertAgents(
   const agentIds = [
     ...new Set(
       definition.nodes.flatMap((node) =>
-        node.type === 'agent' ? [node.agentId] : [],
+        node.type === 'agent' || node.type === 'decide' || node.type === 'tool'
+          ? [node.agentId]
+          : [],
       ),
     ),
   ];
@@ -436,7 +445,7 @@ async function finishRunIfIdle(tx: Tx, runId: string, now: Date) {
 }
 
 type StepResult =
-  | { status: 'succeeded'; output: unknown; branch?: 'true' | 'false' }
+  | { status: 'succeeded'; output: unknown; branch?: string }
   | { status: 'failed'; errorCode: string; output?: unknown };
 
 /**
@@ -756,28 +765,69 @@ async function latestSummary(db: Db, taskId: string) {
   return typeof summary === 'string' ? summary : null;
 }
 
-async function settleAgentStep(deps: Deps, step: StepRow, now: Date) {
+/** Nós que viram tarefa de agente: Agente, Decidir com IA e Ferramenta (GUI-68). */
+type TaskNode =
+  | Extract<WorkflowNode, { type: 'agent' }>
+  | WorkflowDecideNode
+  | WorkflowToolNode;
+
+/** Última linha `DECISAO: <id>` do resumo, se for uma das opções. */
+export function parseWorkflowDecision(
+  summary: string | null,
+  options: { id: string }[],
+) {
+  const matches = Array.from(
+    (summary ?? '').matchAll(/DECIS(?:AO|ÃO)\s*:\s*`?([A-Za-z0-9_-]+)`?/gi),
+  );
+  const picked = matches.at(-1)?.[1]?.toLowerCase();
+  return picked && options.some((option) => option.id === picked)
+    ? picked
+    : null;
+}
+
+async function settleAgentStep(
+  deps: Deps,
+  step: StepRow,
+  node: TaskNode,
+  now: Date,
+) {
   if (!step.taskId) return;
   const [task] = await deps.db
     .select({ status: schema.tasks.status })
     .from(schema.tasks)
     .where(eq(schema.tasks.id, step.taskId));
-  if (task?.status === 'done')
-    await completeStep(
-      deps,
-      step.id,
-      ['waiting'],
-      {
+  if (task?.status === 'done') {
+    const summary = await latestSummary(deps.db, step.taskId);
+    let result: StepResult = {
+      status: 'succeeded',
+      output: { taskId: step.taskId, status: 'done', summary },
+    };
+    if (node.type === 'tool')
+      result = {
         status: 'succeeded',
         output: {
+          tool: node.tool,
           taskId: step.taskId,
           status: 'done',
-          summary: await latestSummary(deps.db, step.taskId),
+          summary,
         },
-      },
-      now,
-    );
-  else if (!task || task.status === 'canceled')
+      };
+    else if (node.type === 'decide') {
+      const decision = parseWorkflowDecision(summary, node.options);
+      result = decision
+        ? {
+            status: 'succeeded',
+            output: { decision, taskId: step.taskId, summary },
+            branch: decision,
+          }
+        : {
+            status: 'failed',
+            errorCode: 'invalid_decision',
+            output: { taskId: step.taskId, summary },
+          };
+    }
+    await completeStep(deps, step.id, ['waiting'], result, now);
+  } else if (!task || task.status === 'canceled')
     await completeStep(
       deps,
       step.id,
@@ -791,12 +841,56 @@ async function settleAgentStep(deps: Deps, step: StepRow, now: Date) {
     );
 }
 
+const asJson = (value: unknown) =>
+  typeof value === 'string' ? value : JSON.stringify(value);
+
+/** Título, descrição e critérios da tarefa que o nó cria. Lança se a expressão de entrada falhar. */
+function taskSpec(node: TaskNode, data: unknown) {
+  if (node.type === 'agent')
+    return {
+      title: node.title,
+      ...(node.description ? { description: node.description } : {}),
+      criteria: node.criteria,
+    };
+  const input =
+    node.input !== undefined
+      ? evaluateWorkflowExpression(node.input, data)
+      : undefined;
+  if (node.type === 'decide')
+    return {
+      title: `Decidir: ${node.question}`.slice(0, 200),
+      description: [
+        'Escolha uma das opções para a pergunta abaixo e explique a escolha em poucas linhas.',
+        `Pergunta: ${node.question}`,
+        `Opções:\n${node.options.map((o) => `- ${o.id}: ${o.label}`).join('\n')}`,
+        ...(input !== undefined ? [`Dados: ${asJson(input)}`] : []),
+        'Termine o resumo da entrega com uma linha no formato DECISAO: <id>, usando o id de uma das opções.',
+      ].join('\n\n'),
+      criteria: [
+        'Escolher exatamente uma das opções e terminar o resumo com DECISAO: <id>',
+      ],
+    };
+  return {
+    title: `Usar a ferramenta ${node.tool}`.slice(0, 200),
+    description: [
+      `Use a ferramenta ou conector "${node.tool}" neste passo de workflow.`,
+      ...(node.instructions ? [node.instructions] : []),
+      ...(input !== undefined ? [`Entrada: ${asJson(input)}`] : []),
+      'Devolva no resumo da entrega o resultado da ferramenta.',
+    ].join('\n\n'),
+    criteria: [
+      `Usar a ferramenta ${node.tool} e devolver o resultado no resumo`,
+    ],
+  };
+}
+
 async function startAgentStep(
   deps: Deps,
   workflow: WorkflowRow,
   run: RunRow,
   step: StepRow,
-  node: Extract<WorkflowNode, { type: 'agent' }>,
+  spec: { title: string; description?: string; criteria: string[] },
+  agentId: string,
   now: Date,
 ) {
   const findTask = async () => {
@@ -820,10 +914,10 @@ async function startAgentStep(
           {
             orgId: run.orgId,
             author: { kind: 'member', memberId: workflow.createdByMemberId },
-            title: node.title,
-            ...(node.description ? { description: node.description } : {}),
-            criteria: node.criteria,
-            assignee: { kind: 'agent', id: node.agentId },
+            title: spec.title,
+            ...(spec.description ? { description: spec.description } : {}),
+            criteria: spec.criteria,
+            assignee: { kind: 'agent', id: agentId },
             originKind: 'workflow',
             originId: run.id,
             workflowStepId: step.id,
@@ -995,6 +1089,10 @@ export async function executeWorkflowStep(
     await runChildrenStep(deps, run, step, node, now);
     return;
   }
+  if (node.type === 'approval')
+    return runApprovalStep(deps, run, step, node, now);
+  if (node.type === 'message')
+    return runMessageStep(deps, run, step, node, now);
   let current: StepRow | null = step;
   if (step.status === 'pending') {
     const [workflow] = await deps.db
@@ -1002,7 +1100,31 @@ export async function executeWorkflowStep(
       .from(schema.workflows)
       .where(eq(schema.workflows.id, run.workflowId));
     if (!workflow) return;
-    current = await startAgentStep(deps, workflow, run, step, node, now);
+    let spec: ReturnType<typeof taskSpec>;
+    try {
+      spec = taskSpec(node, {
+        ...(await runData(deps.db, run)),
+        step: { input: step.input },
+      });
+    } catch {
+      await completeStep(
+        deps,
+        step.id,
+        ['pending'],
+        { status: 'failed', errorCode: 'expression_error' },
+        now,
+      );
+      return;
+    }
+    current = await startAgentStep(
+      deps,
+      workflow,
+      run,
+      step,
+      spec,
+      node.agentId,
+      now,
+    );
     if (!current) {
       const [reloaded] = await deps.db
         .select()
@@ -1012,7 +1134,7 @@ export async function executeWorkflowStep(
       current = reloaded;
     }
   }
-  await settleAgentStep(deps, current, now);
+  await settleAgentStep(deps, current, node, now);
 }
 
 /** Retoma uma espera por evento. Devolve quantos passos foram retomados. */
@@ -1512,4 +1634,393 @@ async function startChild(
   // Filha pulada pelo limite diário já terminou: acorda o pai para ele falhar.
   if (child && child.status !== 'running')
     await enqueueStep(deps, tx, step.id, `child:${child.id}`);
+}
+
+// ---------------------------------------------------------------- GUI-68: Aprovação humana e Mensagem
+
+const approvalTimeoutMs = (node: WorkflowApprovalNode) =>
+  (node.timeoutSeconds ?? WORKFLOW_APPROVAL_DEFAULT_SECONDS) * 1000;
+
+/** Passo de Aprovação: fica `waiting` com o pedido em `output.approval` até decidirem ou vencer o prazo. */
+async function runApprovalStep(
+  deps: Deps,
+  run: RunRow,
+  step: StepRow,
+  node: WorkflowApprovalNode,
+  now: Date,
+) {
+  if (step.status === 'pending') {
+    let detail: string | null = null;
+    try {
+      if (node.detail)
+        detail = renderWorkflowTemplate(node.detail, {
+          ...(await runData(deps.db, run)),
+          step: { input: step.input },
+        });
+    } catch {
+      await completeStep(
+        deps,
+        step.id,
+        ['pending'],
+        { status: 'failed', errorCode: 'expression_error' },
+        now,
+      );
+      return;
+    }
+    const expiresAt = new Date(now.getTime() + approvalTimeoutMs(node));
+    await deps.db.transaction(async (tx) => {
+      const rows = await tx
+        .update(schema.workflowRunSteps)
+        .set({
+          status: 'waiting',
+          startedAt: now,
+          waitUntil: expiresAt,
+          output: {
+            approval: {
+              title: node.title,
+              detail,
+              expiresAt: expiresAt.toISOString(),
+            },
+          },
+        })
+        .where(
+          and(
+            eq(schema.workflowRunSteps.id, step.id),
+            eq(schema.workflowRunSteps.status, 'pending'),
+          ),
+        )
+        .returning();
+      if (rows.length)
+        await enqueueStep(deps, tx, step.id, 'expire', expiresAt);
+    });
+    return;
+  }
+  if (step.status !== 'waiting' || !step.waitUntil || step.waitUntil > now)
+    return;
+  await completeStep(
+    deps,
+    step.id,
+    ['waiting'],
+    {
+      status: 'succeeded',
+      output: {
+        decision: 'expired',
+        decidedByMemberId: null,
+        decidedAt: step.waitUntil.toISOString(),
+      },
+      branch: 'denied',
+    },
+    now,
+  );
+}
+
+export type WorkflowApprovalDecision = {
+  orgId: string;
+  approvalId: string;
+  member: { id: string; role: string };
+  decision: 'approve' | 'deny';
+};
+
+async function approvalContext(db: Db, orgId: string, stepId: string) {
+  const [row] = await db
+    .select({
+      step: schema.workflowRunSteps,
+      run: schema.workflowRuns,
+      workflow: schema.workflows,
+    })
+    .from(schema.workflowRunSteps)
+    .innerJoin(
+      schema.workflowRuns,
+      eq(schema.workflowRuns.id, schema.workflowRunSteps.runId),
+    )
+    .innerJoin(
+      schema.workflows,
+      eq(schema.workflows.id, schema.workflowRuns.workflowId),
+    )
+    .where(
+      and(
+        eq(schema.workflowRunSteps.id, stepId),
+        eq(schema.workflowRunSteps.orgId, orgId),
+      ),
+    );
+  if (!row) return null;
+  const definition = await loadDefinition(db, row.run.versionId);
+  const node = definition.nodes.find((n) => n.id === row.step.nodeId);
+  return node?.type === 'approval' ? { ...row, node } : null;
+}
+
+const canDecideWorkflowApproval = (
+  member: { id: string; role: string },
+  workflow: WorkflowRow,
+) => member.role === 'owner' || workflow.createdByMemberId === member.id;
+
+/** Existe aprovação de workflow com esse id na org? A rota de aprovações usa para escolher o caminho. */
+export async function isWorkflowApproval(
+  db: Db,
+  orgId: string,
+  approvalId: string,
+) {
+  return (await approvalContext(db, orgId, approvalId)) !== null;
+}
+
+/** Decide a Aprovação humana. Quem pode: owner da org ou quem criou o workflow. */
+export async function decideWorkflowApproval(
+  deps: Deps,
+  input: WorkflowApprovalDecision,
+  now = new Date(),
+) {
+  const context = await approvalContext(deps.db, input.orgId, input.approvalId);
+  if (!context) throw new EngineError('NotFound', 'Approval not found');
+  if (!canDecideWorkflowApproval(input.member, context.workflow))
+    throw new EngineError('Forbidden', 'Member cannot decide this approval');
+  const { step } = context;
+  const conflict = () => {
+    const decision = (step.output as { decision?: string } | null)?.decision;
+    return new EngineError(
+      'Conflict',
+      decision === 'expired' ? 'expired' : 'already_decided',
+    );
+  };
+  if (step.status !== 'waiting' || context.run.status !== 'running')
+    throw conflict();
+  if (step.waitUntil && step.waitUntil <= now)
+    throw new EngineError('Conflict', 'expired');
+  const decision = input.decision === 'approve' ? 'approved' : 'denied';
+  const output = {
+    decision,
+    decidedByMemberId: input.member.id,
+    decidedAt: now.toISOString(),
+  };
+  const ok = await completeStep(
+    deps,
+    step.id,
+    ['waiting'],
+    { status: 'succeeded', output, branch: decision },
+    now,
+  );
+  if (!ok) throw new EngineError('Conflict', 'already_decided');
+  return { id: step.id, status: decision, ...output };
+}
+
+export type PendingWorkflowApproval = {
+  id: string;
+  title: string;
+  detail: string | null;
+  expiresAt: string;
+  workflow: { id: string; name: string; runId: string };
+};
+
+/** Aprovações de workflow que o membro pode decidir agora (mais antigas primeiro). */
+export async function listPendingWorkflowApprovals(
+  db: Db,
+  orgId: string,
+  member: { id: string; role: string },
+  now = new Date(),
+): Promise<PendingWorkflowApproval[]> {
+  const rows = await db
+    .select({
+      id: schema.workflowRunSteps.id,
+      output: schema.workflowRunSteps.output,
+      runId: schema.workflowRuns.id,
+      workflowId: schema.workflows.id,
+      workflowName: schema.workflows.name,
+      createdByMemberId: schema.workflows.createdByMemberId,
+    })
+    .from(schema.workflowRunSteps)
+    .innerJoin(
+      schema.workflowRuns,
+      eq(schema.workflowRuns.id, schema.workflowRunSteps.runId),
+    )
+    .innerJoin(
+      schema.workflows,
+      eq(schema.workflows.id, schema.workflowRuns.workflowId),
+    )
+    .where(
+      and(
+        eq(schema.workflowRunSteps.orgId, orgId),
+        eq(schema.workflowRunSteps.status, 'waiting'),
+        eq(schema.workflowRuns.status, 'running'),
+        sql`(${schema.workflowRunSteps.output} -> 'approval') is not null`,
+        sql`${schema.workflowRunSteps.waitUntil} > ${now.toISOString()}`,
+        member.role === 'owner'
+          ? undefined
+          : eq(schema.workflows.createdByMemberId, member.id),
+      ),
+    )
+    .orderBy(asc(schema.workflowRunSteps.createdAt))
+    .limit(20);
+  return rows.map((row) => {
+    const approval = (
+      row.output as {
+        approval: { title: string; detail: string | null; expiresAt: string };
+      }
+    ).approval;
+    return {
+      id: row.id,
+      title: approval.title,
+      detail: approval.detail,
+      expiresAt: approval.expiresAt,
+      workflow: {
+        id: row.workflowId,
+        name: row.workflowName,
+        runId: row.runId,
+      },
+    };
+  });
+}
+
+/**
+ * Passo de Mensagem. Reserva o passo (`pending` → `waiting`) antes de enviar, então só um entregador envia;
+ * `waitUntil = agora` faz o tick retomar um passo que ficou parado no meio.
+ */
+async function runMessageStep(
+  deps: Deps,
+  run: RunRow,
+  step: StepRow,
+  node: WorkflowMessageNode,
+  now: Date,
+) {
+  const fail = (errorCode: string, from: StepStatus[] = ['pending']) =>
+    completeStep(deps, step.id, from, { status: 'failed', errorCode }, now);
+  if (step.status === 'waiting') {
+    // Retomada: o canal interno já gravou a mensagem; o WhatsApp reenvia com a mesma chave.
+    const saved = step.output as { messageId?: string } | null;
+    if (node.channel === 'app' && saved?.messageId)
+      await completeStep(
+        deps,
+        step.id,
+        ['waiting'],
+        { status: 'succeeded', output: saved },
+        now,
+      );
+    else if (node.channel === 'whatsapp')
+      await sendExternal(deps, run, step, node, String(step.input ?? ''), now);
+    return;
+  }
+  let text: string;
+  try {
+    text = renderWorkflowTemplate(node.text, {
+      ...(await runData(deps.db, run)),
+      step: { input: step.input },
+    });
+  } catch {
+    await fail('expression_error');
+    return;
+  }
+  if (!text.trim()) return void (await fail('empty_message'));
+  if (node.channel === 'app') {
+    const posted = await deps.db.transaction(async (tx) => {
+      const [channel] = await tx
+        .select({ id: schema.channels.id })
+        .from(schema.channels)
+        .where(
+          and(
+            eq(schema.channels.id, node.to),
+            eq(schema.channels.orgId, run.orgId),
+            isNull(schema.channels.deletedAt),
+          ),
+        );
+      if (!channel) return 'missing' as const;
+      const messageId = newId();
+      const output = { channel: 'app', to: node.to, messageId };
+      const [claimed] = await tx
+        .update(schema.workflowRunSteps)
+        .set({ status: 'waiting', startedAt: now, waitUntil: now, output })
+        .where(
+          and(
+            eq(schema.workflowRunSteps.id, step.id),
+            eq(schema.workflowRunSteps.status, 'pending'),
+          ),
+        )
+        .returning();
+      if (!claimed) return null;
+      await tx.insert(schema.messages).values({
+        id: messageId,
+        orgId: run.orgId,
+        channelId: node.to,
+        authorKind: 'system',
+        body: text,
+        hop: 0,
+      });
+      return output;
+    });
+    if (posted === 'missing') return void (await fail('channel_not_found'));
+    if (!posted) return;
+    await deps.events.publish({
+      type: 'message.created',
+      orgId: run.orgId,
+      channelId: node.to,
+      messageId: posted.messageId,
+    });
+    await completeStep(
+      deps,
+      step.id,
+      ['waiting'],
+      { status: 'succeeded', output: posted },
+      now,
+    );
+    return;
+  }
+  if (!deps.messaging) return void (await fail('channel_unavailable'));
+  // O texto fica guardado na entrada do passo reservado para a retomada reenviar o mesmo.
+  const [claimed] = await deps.db
+    .update(schema.workflowRunSteps)
+    .set({ status: 'waiting', startedAt: now, waitUntil: now, input: text })
+    .where(
+      and(
+        eq(schema.workflowRunSteps.id, step.id),
+        eq(schema.workflowRunSteps.status, 'pending'),
+      ),
+    )
+    .returning();
+  if (!claimed) return;
+  await sendExternal(deps, run, claimed, node, text, now);
+}
+
+async function sendExternal(
+  deps: Deps,
+  run: RunRow,
+  step: StepRow,
+  node: WorkflowMessageNode,
+  text: string,
+  now: Date,
+) {
+  const fail = (errorCode: string) =>
+    completeStep(
+      deps,
+      step.id,
+      ['waiting'],
+      { status: 'failed', errorCode },
+      now,
+    );
+  if (!deps.messaging) return void (await fail('channel_unavailable'));
+  let result: Awaited<ReturnType<NonNullable<Deps['messaging']>['send']>>;
+  try {
+    result = await deps.messaging.send({
+      orgId: run.orgId,
+      channel: 'whatsapp',
+      to: node.to,
+      text,
+      dedupeKey: step.id,
+    });
+  } catch (error) {
+    console.error('workflow message send failed', { stepId: step.id, error });
+    return void (await fail('send_failed'));
+  }
+  if (result.status === 'blocked')
+    return void (await fail('conversation_not_enabled'));
+  await completeStep(
+    deps,
+    step.id,
+    ['waiting'],
+    {
+      status: 'succeeded',
+      output: {
+        channel: 'whatsapp',
+        to: node.to,
+        externalId: result.externalId,
+      },
+    },
+    now,
+  );
 }

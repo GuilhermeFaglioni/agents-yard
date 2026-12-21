@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import {
   compileWorkflowExpression,
   evaluateWorkflowExpression,
+  renderWorkflowTemplate,
   validateWorkflowDefinition,
   type WorkflowDefinition,
 } from './workflow';
@@ -67,7 +68,7 @@ describe('workflow definition', () => {
       'edge points to unknown node: nada',
     );
     expect(result.errors.join('\n')).toContain(
-      'only condition edges have a branch',
+      'only condition, decide and approval edges have a branch',
     );
     expect(result.errors.join('\n')).toContain('invalid expression in checa');
   });
@@ -191,6 +192,131 @@ describe('advanced nodes (GUI-52)', () => {
         (d.nodes[1] as { workflowId: string }).workflowId = '';
       }),
     ).toEqual(['subworkflow sub needs a workflowId']);
+  });
+});
+
+describe('AI, tool, approval and message nodes (GUI-68)', () => {
+  const nodes68: WorkflowDefinition = {
+    version: 1,
+    trigger: { kind: 'manual' },
+    start: 'decide',
+    nodes: [
+      {
+        id: 'decide',
+        type: 'decide',
+        agentId: 'ag-1',
+        question: 'O pedido é urgente?',
+        options: [
+          { id: 'rapido', label: 'Responder hoje' },
+          { id: 'normal', label: 'Responder na semana' },
+        ],
+        input: 'input',
+      },
+      {
+        id: 'busca',
+        type: 'tool',
+        agentId: 'ag-1',
+        tool: 'github',
+        input: 'input.repo',
+        instructions: 'Liste as issues abertas',
+      },
+      {
+        id: 'aprova',
+        type: 'approval',
+        title: 'Enviar resposta?',
+        detail: 'Cliente {{ input.nome }}',
+        timeoutSeconds: 3600,
+      },
+      {
+        id: 'avisa',
+        type: 'message',
+        channel: 'app',
+        to: 'ch-1',
+        text: 'Aprovado para {{ input.nome }}',
+      },
+      {
+        id: 'zap',
+        type: 'message',
+        channel: 'whatsapp',
+        to: '5531999990000',
+        text: 'Oi',
+      },
+    ],
+    edges: [
+      { from: 'decide', to: 'busca', branch: 'rapido' },
+      { from: 'decide', to: 'aprova', branch: 'normal' },
+      { from: 'busca', to: 'aprova' },
+      { from: 'aprova', to: 'avisa', branch: 'approved' },
+      { from: 'aprova', to: 'zap', branch: 'denied' },
+    ],
+  };
+  const errorsOf = (patch: (d: WorkflowDefinition) => void) => {
+    const copy = structuredClone(nodes68);
+    patch(copy);
+    const result = validateWorkflowDefinition(copy);
+    return result.ok ? [] : result.errors;
+  };
+  type Loose = Record<string, unknown>;
+
+  it('GUI-68 A1: accepts decide, tool, approval and message with named branches', () => {
+    expect(validateWorkflowDefinition(nodes68)).toEqual({
+      ok: true,
+      value: nodes68,
+    });
+  });
+
+  it('GUI-68 A1: rejects one option, unknown branches, bad timeout, unknown channel and bad template', () => {
+    expect(
+      errorsOf((d) => {
+        (d.nodes[0] as Loose).options = [{ id: 'so', label: 'Só uma' }];
+        d.edges = d.edges.filter((e) => e.from !== 'decide');
+      }),
+    ).toEqual(['decide decide needs between 2 and 6 options']);
+    expect(
+      errorsOf((d) => {
+        d.edges[0] = { from: 'decide', to: 'busca' };
+      }),
+    ).toEqual(['edges from decide need the id of one of its options']);
+    expect(
+      errorsOf((d) => {
+        d.edges[3] = { from: 'aprova', to: 'avisa', branch: 'talvez' };
+      }),
+    ).toEqual(['approval edges need branch approved or denied']);
+    expect(
+      errorsOf((d) => {
+        (d.nodes[2] as Loose).timeoutSeconds = 30;
+      }),
+    ).toEqual(['approval aprova must expire between 60 seconds and 7 days']);
+    expect(
+      errorsOf((d) => {
+        (d.nodes[3] as Loose).channel = 'email';
+      }),
+    ).toEqual(['message avisa has an unknown channel']);
+    expect(
+      errorsOf((d) => {
+        (d.nodes[3] as Loose).text = 'Oi {{ input. }}';
+      }),
+    ).toEqual(['invalid template in avisa']);
+    expect(
+      errorsOf((d) => {
+        (d.nodes[1] as Loose).tool = '';
+      }),
+    ).toEqual(['tool busca needs a tool name']);
+    expect(
+      errorsOf((d) => {
+        d.edges.push({ from: 'busca', to: 'avisa', branch: 'rapido' });
+      }),
+    ).toEqual(['only condition, decide and approval edges have a branch']);
+  });
+
+  it('GUI-68: renders templates with the closed expression language', () => {
+    const data = { input: { nome: 'Ana', itens: [1, 2] }, steps: {} };
+    expect(
+      renderWorkflowTemplate('Oi {{ input.nome }}, {{input.itens}}!', data),
+    ).toBe('Oi Ana, [1,2]!');
+    expect(renderWorkflowTemplate('Nada {{ input.falta }}.', data)).toBe(
+      'Nada .',
+    );
   });
 });
 
