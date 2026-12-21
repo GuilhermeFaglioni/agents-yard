@@ -1938,6 +1938,8 @@ export const whatsappInstances = pgTable(
     profileName: text('profile_name'),
     /** GUI-55 (R6): hora do resumo diário, no fuso da org. */
     digestHour: integer('digest_hour').notNull().default(20),
+    /** GUI-62 (R4): prazo de resposta da caixa de atendimento, em minutos. */
+    responseSlaMinutes: integer('response_sla_minutes').notNull().default(30),
     connectedAt: timestamp('connected_at', { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
@@ -1950,6 +1952,10 @@ export const whatsappInstances = pgTable(
     check(
       'whatsapp_instances_digest_hour_check',
       sql`${table.digestHour} between 0 and 23`,
+    ),
+    check(
+      'whatsapp_instances_response_sla_check',
+      sql`${table.responseSlaMinutes} between 1 and 10080`,
     ),
     check(
       'whatsapp_instances_provider_check',
@@ -2008,10 +2014,27 @@ export const whatsappConversations = pgTable(
     /** GUI-55 (R2): conversa privada nunca vai ao modelo. */
     isPrivate: boolean('is_private').notNull().default(false),
     repliedThrough: timestamp('replied_through', { withTimezone: true }),
+    /** GUI-62: caixa de atendimento. Nulo = a conversa nunca entrou na fila. */
+    inboxStatus: text('inbox_status'),
+    /** GUI-62: ciclo em andamento (`whatsapp_inbox_cycles`), sem FK para não criar ciclo de referências. */
+    inboxCycleId: text('inbox_cycle_id'),
+    assigneeMemberId: text('assignee_member_id').references(() => members.id, {
+      onDelete: 'set null',
+    }),
+    responseDueAt: timestamp('response_due_at', { withTimezone: true }),
+    slaAlertedAt: timestamp('sla_alerted_at', { withTimezone: true }),
+    tags: jsonb('tags').$type<string[]>().notNull().default([]),
     createdAt: createdAt(),
   },
   (table) => [
     unique('whatsapp_conversations_org_jid_unique').on(table.orgId, table.jid),
+    check(
+      'whatsapp_conversations_inbox_status_check',
+      sql`${table.inboxStatus} is null or ${table.inboxStatus} in ('open', 'waiting', 'resolved')`,
+    ),
+    index('whatsapp_conversations_response_due_index')
+      .on(table.responseDueAt)
+      .where(sql`${table.responseDueAt} is not null`),
     check(
       'whatsapp_conversations_owner_check',
       sql`${table.ownerKind} in ('none', 'me', 'agent') and (${table.ownerKind} = 'agent') = (${table.ownerAgentId} is not null)`,
@@ -2108,6 +2131,80 @@ export const whatsappMessages = pgTable(
       .where(
         sql`${table.mediaStatus} = 'pending' or ${table.transcriptStatus} = 'pending'`,
       ),
+  ],
+);
+
+/** GUI-62 (R1): um atendimento, da primeira mensagem do contato até resolver. */
+export const whatsappInboxCycles = pgTable(
+  'whatsapp_inbox_cycles',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => whatsappConversations.id, { onDelete: 'cascade' }),
+    openedAt: timestamp('opened_at', { withTimezone: true }).notNull(),
+    firstResponseAt: timestamp('first_response_at', { withTimezone: true }),
+    firstResponseBy: text('first_response_by'),
+    memberReplied: boolean('member_replied').notNull().default(false),
+    agentReplied: boolean('agent_replied').notNull().default(false),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    resolvedByMemberId: text('resolved_by_member_id').references(
+      () => members.id,
+      { onDelete: 'set null' },
+    ),
+    resolvedByAgentOnly: boolean('resolved_by_agent_only'),
+    summary: text('summary'),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    check(
+      'whatsapp_inbox_cycles_first_by_check',
+      sql`${table.firstResponseBy} is null or ${table.firstResponseBy} in ('member', 'agent')`,
+    ),
+    check(
+      'whatsapp_inbox_cycles_summary_check',
+      sql`${table.summary} is null or char_length(${table.summary}) <= 2000`,
+    ),
+    index('whatsapp_inbox_cycles_org_resolved_index').on(
+      table.orgId,
+      table.resolvedAt,
+    ),
+    index('whatsapp_inbox_cycles_org_opened_index').on(
+      table.orgId,
+      table.openedAt,
+    ),
+  ],
+);
+
+/** GUI-62 (R5): notas internas; nunca vão ao contato nem ao agente. */
+export const whatsappInboxNotes = pgTable(
+  'whatsapp_inbox_notes',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => whatsappConversations.id, { onDelete: 'cascade' }),
+    memberId: text('member_id').references(() => members.id, {
+      onDelete: 'set null',
+    }),
+    body: text('body').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    check(
+      'whatsapp_inbox_notes_body_check',
+      sql`char_length(${table.body}) between 1 and 2000`,
+    ),
+    index('whatsapp_inbox_notes_conversation_index').on(
+      table.conversationId,
+      table.createdAt,
+    ),
   ],
 );
 
@@ -2218,10 +2315,7 @@ export const conversations = pgTable(
       .defaultNow(),
   },
   (table) => [
-    index('conversations_channel_status_idx').on(
-      table.channelId,
-      table.status,
-    ),
+    index('conversations_channel_status_idx').on(table.channelId, table.status),
     check(
       'conversations_status_check',
       sql`${table.status} in ('active', 'done', 'stopped')`,
