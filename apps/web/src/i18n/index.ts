@@ -1,4 +1,5 @@
 import i18n from 'i18next';
+import { inboxText } from './inbox';
 import { mcpServer } from './mcpServer';
 import { passo5 } from './passo5';
 import { passo6 } from './passo6';
@@ -22,7 +23,6 @@ import { passo12presenca } from './passo12presenca';
 import { passo12pwa } from './passo12pwa';
 import { passo12timeline } from './passo12timeline';
 import { passo716 } from './passo716';
-import { inboxText } from './inbox';
 import { whatsapp } from './whatsapp';
 import { workflowsText } from './workflows';
 
