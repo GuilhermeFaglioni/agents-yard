@@ -349,10 +349,15 @@ it('A10: membro lê rascunhos; só owner publica e descarta; publicado não volt
   );
   expect(published.status).toBe(201);
   const result = (await published.json()) as { workflowId: string };
-  const workflow = await call('member', 'GET', `/workflows/${result.workflowId}`);
+  const workflow = await call(
+    'member',
+    'GET',
+    `/workflows/${result.workflowId}`,
+  );
   expect(workflow.status).toBe(200);
   expect(
-    (await call('owner', 'POST', `/workflow-drafts/${draft.id}/publish`)).status,
+    (await call('owner', 'POST', `/workflow-drafts/${draft.id}/publish`))
+      .status,
   ).toBe(409);
 
   const discarded = await call(

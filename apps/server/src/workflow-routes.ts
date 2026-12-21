@@ -1,6 +1,7 @@
 /**
  * Rotas de workflows (GUI-49). Spec: docs/specs/workflows/01-motor-duravel.md.
  * Leitura para qualquer membro da org; criar, publicar, disparar e sinalizar só o owner.
+ * Rascunhos do bot (GUI-61, docs/specs/workflows/06-workflow-por-conversa.md): membro lê, owner publica ou descarta.
  */
 import type { createEngine } from '@agents-yard/engine';
 import { validateWorkflowDefinition } from '@agents-yard/protocol';
@@ -21,6 +22,10 @@ export type WorkflowEngine = Pick<
   | 'listPendingWorkflowApprovals'
   | 'isWorkflowApproval'
   | 'decideWorkflowApproval'
+  | 'listWorkflowDrafts'
+  | 'getWorkflowDraft'
+  | 'publishWorkflowDraft'
+  | 'discardWorkflowDraft'
 >;
 type Kit = {
   engine: WorkflowEngine;
@@ -158,6 +163,39 @@ export function registerWorkflowRoutes(app: Hono<any>, kit: Kit) {
       payload: input.payload,
     });
     return c.json({ resumed });
+  });
+  app.get('/api/orgs/:orgId/workflow-drafts', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOrg(orgId, userOf(c));
+    return c.json({ drafts: await engine.listWorkflowDrafts(orgId) });
+  });
+  app.get('/api/orgs/:orgId/workflow-drafts/:draftId', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOrg(orgId, userOf(c));
+    const found = await engine.getWorkflowDraft(orgId, c.req.param('draftId'));
+    if (!found)
+      throw new HttpError(404, 'not_found', 'Workflow draft not found');
+    return c.json(found);
+  });
+  app.post('/api/orgs/:orgId/workflow-drafts/:draftId/publish', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOwner(orgId, userOf(c));
+    const published = await engine.publishWorkflowDraft(
+      orgId,
+      c.req.param('draftId'),
+      member.id,
+    );
+    return c.json(published, 201);
+  });
+  app.post('/api/orgs/:orgId/workflow-drafts/:draftId/discard', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOwner(orgId, userOf(c));
+    const draft = await engine.discardWorkflowDraft(
+      orgId,
+      c.req.param('draftId'),
+      member.id,
+    );
+    return c.json({ draft });
   });
   app.post(
     '/api/orgs/:orgId/workflow-runs/:runId/steps/:stepId/retry',

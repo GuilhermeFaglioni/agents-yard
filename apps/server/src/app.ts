@@ -1631,6 +1631,12 @@ export function createApp({
           )) ||
         (c.req.method === 'DELETE' &&
           /^\/api\/orgs\/[^/]+\/whatsapp\/outbox\/[^/]+$/.test(c.req.path));
+      // Publicar ou descartar um rascunho de workflow do bot (GUI-61): sem corpo.
+      const bodylessWorkflowDraftAction =
+        c.req.method === 'POST' &&
+        /^\/api\/orgs\/[^/]+\/workflow-drafts\/[^/]+\/(?:publish|discard)$/.test(
+          c.req.path,
+        );
       const bodylessMcpTokenDelete =
         c.req.method === 'DELETE' &&
         /^\/api\/orgs\/[^/]+\/mcp-tokens\/[^/]+$/.test(c.req.path);
@@ -1664,6 +1670,7 @@ export function createApp({
         !bodylessSkillDelete &&
         !bodylessMcpTokenDelete &&
         !bodylessWhatsappAction &&
+        !bodylessWorkflowDraftAction &&
         !multipartSkillImport
       )
         return c.json(
@@ -3268,17 +3275,14 @@ export function createApp({
     return c.json({ task });
   });
   // Passo 12 · 24: conversas entre agentes do canal.
-  app.get(
-    '/api/orgs/:orgId/channels/:channelId/conversations',
-    async (c) => {
-      const orgId = c.req.param('orgId');
-      const channelId = c.req.param('channelId');
-      await requireChannel(orgId, channelId, c.get('session').user.id);
-      return c.json({
-        conversations: await engine.listConversations(orgId, channelId, 50),
-      });
-    },
-  );
+  app.get('/api/orgs/:orgId/channels/:channelId/conversations', async (c) => {
+    const orgId = c.req.param('orgId');
+    const channelId = c.req.param('channelId');
+    await requireChannel(orgId, channelId, c.get('session').user.id);
+    return c.json({
+      conversations: await engine.listConversations(orgId, channelId, 50),
+    });
+  });
   app.post('/api/orgs/:orgId/conversations/:conversationId/stop', async (c) => {
     const orgId = c.req.param('orgId');
     const conversationId = c.req.param('conversationId');
