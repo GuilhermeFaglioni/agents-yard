@@ -226,3 +226,123 @@ describe('webhook', () => {
     ).toMatchObject({ state: 'disconnected' });
   });
 });
+
+// WhatsApp · fatia 2 (GUI-54): envio pela tela, agendamento, dono e ciclo do servidor.
+describe('envio e dono da conversa', () => {
+  async function connected() {
+    const f = await fixture();
+    await f.call(f.owner, 'POST', '/whatsapp/connect');
+    const [name] = [...f.provider.instances.keys()];
+    f.provider.setState(name!, 'connected');
+    await f.db
+      .update(schema.whatsappInstances)
+      .set({ status: 'connected' });
+    const [instance] = [...f.provider.instances.values()];
+    await f.hook(instance!.webhookUrl, upsert('IN1', 'Oi!'));
+    const { conversations } = (await (
+      await f.call(f.owner, 'GET', '/whatsapp/conversations')
+    ).json()) as { conversations: { id: string; ownerKind: string; agentAccess: string }[] };
+    return { ...f, instance: instance!, conversationId: conversations[0]!.id, conversations };
+  }
+  const tick = async (f: Awaited<ReturnType<typeof connected>>, now?: Date) => {
+    const { runWhatsappTick } = await import('./worker');
+    return runWhatsappTick({
+      db: f.db,
+      provider: f.provider,
+      queue: new MemoryJobQueue(),
+      events: { publish() {} },
+      publish: async () => {},
+      ...(now ? { now: () => now } : {}),
+    });
+  };
+
+  it('A8: conversa nasce sem dono e bloqueada para agentes; só o dono troca', async () => {
+    const f = await connected();
+    expect(f.conversations[0]).toMatchObject({ ownerKind: 'none', agentAccess: 'none' });
+    expect(
+      (
+        await f.call(f.member, 'PATCH', `/whatsapp/conversations/${f.conversationId}`, {
+          agentAccess: 'approval',
+        })
+      ).status,
+    ).toBe(403);
+    const res = await f.call(f.owner, 'PATCH', `/whatsapp/conversations/${f.conversationId}`, {
+      agentAccess: 'auto',
+      contactNotes: 'Vizinha do 302',
+    });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { conversation: unknown }).conversation).toMatchObject({
+      agentAccess: 'auto',
+    });
+    const messages = (await (
+      await f.call(f.owner, 'GET', `/whatsapp/conversations/${f.conversationId}/messages`)
+    ).json()) as { contactNotes: string };
+    expect(messages.contactNotes).toBe('Vizinha do 302');
+    expect(
+      (
+        await f.call(f.owner, 'PATCH', `/whatsapp/conversations/${f.conversationId}`, {
+          ownerKind: 'agent',
+          ownerAgentId: newId(),
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await f.call(f.owner, 'PATCH', `/whatsapp/conversations/${f.conversationId}`, {
+          sneaky: true,
+        })
+      ).status,
+    ).toBe(400);
+  });
+
+  it('A2/A8: enviar pela tela sai no ciclo e o eco do webhook não duplica', async () => {
+    const f = await connected();
+    const res = await f.call(f.owner, 'POST', `/whatsapp/conversations/${f.conversationId}/messages`, {
+      text: 'Oi Ana, tudo certo!',
+    });
+    expect(res.status).toBe(201);
+    expect(((await res.json()) as { outbox: { status: string } }).outbox.status).toBe('scheduled');
+    await tick(f);
+    expect(f.provider.sent.map((s) => s.text)).toEqual(['Oi Ana, tudo certo!']);
+    await f.hook(f.instance.webhookUrl, {
+      instance: 'x',
+      event: 'messages.upsert',
+      data: {
+        key: { remoteJid: '5531999990000@s.whatsapp.net', fromMe: true, id: f.provider.sent[0]!.id },
+        message: { conversation: 'Oi Ana, tudo certo!' },
+        messageTimestamp: 1797000100,
+      },
+    });
+    const { messages } = (await (
+      await f.call(f.owner, 'GET', `/whatsapp/conversations/${f.conversationId}/messages`)
+    ).json()) as { messages: { fromMe: boolean }[] };
+    expect(messages.filter((m) => m.fromMe)).toHaveLength(1);
+    expect(f.published).toContainEqual(
+      expect.objectContaining({ type: 'whatsapp.updated', conversationId: f.conversationId }),
+    );
+  });
+
+  it('A3/A9: texto vazio é 400; agendado espera e pode ser cancelado; limite vira 429', async () => {
+    const f = await connected();
+    const path = `/whatsapp/conversations/${f.conversationId}/messages`;
+    expect((await f.call(f.owner, 'POST', path, { text: '   ' })).status).toBe(400);
+    expect((await f.call(f.member, 'POST', path, { text: 'oi' })).status).toBe(403);
+    const later = new Date(Date.now() + 3_600_000).toISOString();
+    const scheduled = (await (
+      await f.call(f.owner, 'POST', path, { text: 'lembrete', scheduledAt: later })
+    ).json()) as { outbox: { id: string } };
+    await tick(f);
+    expect(f.provider.sent).toEqual([]);
+    const listed = (await (
+      await f.call(f.owner, 'GET', `/whatsapp/conversations/${f.conversationId}/outbox`)
+    ).json()) as { outbox: { id: string; status: string }[] };
+    expect(listed.outbox.map((o) => o.status)).toEqual(['scheduled']);
+    expect((await f.call(f.owner, 'DELETE', `/whatsapp/outbox/${scheduled.outbox.id}`)).status).toBe(200);
+    expect((await f.call(f.owner, 'DELETE', `/whatsapp/outbox/${scheduled.outbox.id}`)).status).toBe(409);
+    for (let i = 0; i < 6; i++) {
+      await f.call(f.owner, 'POST', path, { text: `m${i}` });
+      await tick(f);
+    }
+    expect((await f.call(f.owner, 'POST', path, { text: 'demais' })).status).toBe(429);
+  });
+});

@@ -15,8 +15,16 @@ import {
   markWhatsappConversationRead,
   normalizeWhatsappWebhook,
   setWhatsappInstanceStatus,
+  cancelWhatsappOutbox,
+  listWhatsappOutbox,
+  queueWhatsappMessage,
+  updateWhatsappConversationSettings,
+  whatsappConversationDTO,
+  whatsappContactNotesFor,
+  WhatsappOutboxError,
   type WhatsappProvider,
   WhatsappProviderError,
+  type WhatsappSendLimits,
 } from '@agents-yard/engine';
 import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -26,11 +34,15 @@ export type WhatsappRouteDeps = {
   provider: WhatsappProvider;
   /** Endereço em que o provedor alcança este servidor (no compose, `http://server:3000`). */
   webhookBaseUrl: string;
+  /** GUI-54 (R3): limites de envio; sem valor, o padrão do engine. */
+  limits?: WhatsappSendLimits;
+  /** GUI-54 (R5): pede ao worker para rodar a fila agora, sem esperar o próximo ciclo. */
+  kick?: () => void;
 };
 
 type Kit = {
   db: Db;
-  requireOwner(orgId: string, userId: string): Promise<unknown>;
+  requireOwner(orgId: string, userId: string): Promise<{ id: string }>;
   HttpError: new (status: number, code: string, message: string) => Error;
   publish(event: EventReference): Promise<void>;
 };
@@ -54,6 +66,32 @@ export function registerWhatsappRoutes(
     const orgId = c.req.param('orgId');
     await requireOwner(orgId, c.get('session').user.id);
     return orgId;
+  };
+  const ownerMember = async (c: {
+    req: { param(name: string): string };
+    get(key: 'session'): { user: { id: string } };
+  }) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOwner(orgId, c.get('session').user.id);
+    return { orgId, memberId: member.id };
+  };
+  const outboxCall = async <T>(run: () => Promise<T>) => {
+    try {
+      return await run();
+    } catch (error) {
+      if (error instanceof WhatsappOutboxError) {
+        const status =
+          error.code === 'not_found'
+            ? 404
+            : error.code === 'rate_limited'
+              ? 429
+              : error.code === 'not_cancelable'
+                ? 409
+                : 400;
+        throw new HttpError(status, error.code, error.message);
+      }
+      throw error;
+    }
   };
   const configured = () => {
     if (!deps)
@@ -280,6 +318,9 @@ export function registerWhatsappRoutes(
         throw new HttpError(400, 'invalid_before', 'Invalid before cursor');
       return c.json({
         conversation,
+        contactNotes: conversation.isGroup
+          ? null
+          : await whatsappContactNotesFor(db, orgId, conversation.jid),
         messages: await listWhatsappMessages(
           db,
           orgId,
@@ -301,4 +342,105 @@ export function registerWhatsappRoutes(
       return c.json({ ok: true });
     },
   );
+
+  // GUI-54 (R7): dono da conversa, acesso dos agentes e memória do contato.
+  app.patch(
+    '/api/orgs/:orgId/whatsapp/conversations/:conversationId',
+    async (c) => {
+      const orgId = await owner(c);
+      const body = (await c.req.json().catch(() => null)) as Record<
+        string,
+        unknown
+      > | null;
+      if (!body || typeof body !== 'object' || Array.isArray(body))
+        throw new HttpError(400, 'invalid_body', 'Body must be an object');
+      const allowed = ['ownerKind', 'ownerAgentId', 'agentAccess', 'contactNotes'];
+      if (Object.keys(body).some((key) => !allowed.includes(key)))
+        throw new HttpError(400, 'invalid_body', 'Unknown field');
+      const pick = <T extends string>(key: string, values: readonly T[]) => {
+        const value = body[key];
+        if (value === undefined) return undefined;
+        if (typeof value !== 'string' || !values.includes(value as T))
+          throw new HttpError(400, 'invalid_body', `Invalid ${key}`);
+        return value as T;
+      };
+      const notes = body.contactNotes;
+      if (notes !== undefined && notes !== null && typeof notes !== 'string')
+        throw new HttpError(400, 'invalid_body', 'Invalid contactNotes');
+      const ownerAgentId = body.ownerAgentId;
+      if (
+        ownerAgentId !== undefined &&
+        ownerAgentId !== null &&
+        typeof ownerAgentId !== 'string'
+      )
+        throw new HttpError(400, 'invalid_body', 'Invalid ownerAgentId');
+      const ownerKind = pick('ownerKind', ['none', 'me', 'agent'] as const);
+      const agentAccess = pick('agentAccess', ['none', 'approval', 'auto'] as const);
+      const updated = await outboxCall(() =>
+        updateWhatsappConversationSettings(db, orgId, c.req.param('conversationId'), {
+          ...(ownerKind ? { ownerKind } : {}),
+          ...(ownerAgentId !== undefined ? { ownerAgentId } : {}),
+          ...(agentAccess ? { agentAccess } : {}),
+          ...(notes !== undefined ? { contactNotes: notes as string | null } : {}),
+        }),
+      );
+      await announce(orgId, [updated.id], false);
+      return c.json({ conversation: whatsappConversationDTO(updated) });
+    },
+  );
+
+  // GUI-54 (R12): envio pela tela, agora ou agendado.
+  app.post(
+    '/api/orgs/:orgId/whatsapp/conversations/:conversationId/messages',
+    async (c) => {
+      const { orgId, memberId } = await ownerMember(c);
+      configured();
+      const body = (await c.req.json().catch(() => null)) as {
+        text?: unknown;
+        scheduledAt?: unknown;
+      } | null;
+      if (!body) throw new HttpError(400, 'invalid_body', 'Body must be JSON');
+      let scheduledAt: Date | undefined;
+      if (body.scheduledAt !== undefined && body.scheduledAt !== null) {
+        if (typeof body.scheduledAt !== 'string')
+          throw new HttpError(400, 'invalid_schedule', 'Invalid schedule');
+        scheduledAt = new Date(body.scheduledAt);
+        if (Number.isNaN(scheduledAt.getTime()))
+          throw new HttpError(400, 'invalid_schedule', 'Invalid schedule');
+      }
+      const queued = await outboxCall(() =>
+        queueWhatsappMessage(db, {
+          orgId,
+          conversationId: c.req.param('conversationId'),
+          text: body.text,
+          origin: 'member',
+          memberId,
+          ...(scheduledAt ? { scheduledAt } : {}),
+          ...(deps?.limits ? { limits: deps.limits } : {}),
+        }),
+      );
+      deps?.kick?.();
+      await announce(orgId, [queued.conversationId], false);
+      return c.json({ outbox: queued }, 201);
+    },
+  );
+
+  app.get(
+    '/api/orgs/:orgId/whatsapp/conversations/:conversationId/outbox',
+    async (c) => {
+      const orgId = await owner(c);
+      return c.json({
+        outbox: await listWhatsappOutbox(db, orgId, c.req.param('conversationId')),
+      });
+    },
+  );
+
+  app.delete('/api/orgs/:orgId/whatsapp/outbox/:outboxId', async (c) => {
+    const orgId = await owner(c);
+    const canceled = await outboxCall(() =>
+      cancelWhatsappOutbox(db, orgId, c.req.param('outboxId')),
+    );
+    await announce(orgId, [canceled.conversationId], false);
+    return c.json({ outbox: canceled });
+  });
 }

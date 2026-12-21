@@ -27,3 +27,15 @@ it('R3: sem URL fica desligado; sem chave avisa; com as duas usa o whatsmiau', (
     }).deps?.webhookBaseUrl,
   ).toBe('http://server:3000');
 });
+
+// WhatsApp · fatia 2 · R3 (GUI-54): limites de envio por ambiente.
+it('R3: limites vêm do ambiente e valores inválidos caem no padrão', async () => {
+  const { whatsappLimitsFromEnv } = await import('./config');
+  expect(whatsappLimitsFromEnv({})).toEqual({ perMinute: 6, perDay: 200 });
+  expect(
+    whatsappLimitsFromEnv({ WHATSAPP_SEND_PER_MINUTE: '3', WHATSAPP_SEND_PER_DAY: '50' }),
+  ).toEqual({ perMinute: 3, perDay: 50 });
+  expect(
+    whatsappLimitsFromEnv({ WHATSAPP_SEND_PER_MINUTE: '0', WHATSAPP_SEND_PER_DAY: 'muitos' }),
+  ).toEqual({ perMinute: 6, perDay: 200 });
+});
