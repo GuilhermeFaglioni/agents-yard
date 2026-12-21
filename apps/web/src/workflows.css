@@ -468,3 +468,48 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+
+/* Modo ensaio (GUI-53): formulário com dados de exemplo e relatório das escritas que não saíram. */
+.ay-wf-rehearsal-form,
+.ay-wf-rehearsal-report {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px dashed var(--ay-border);
+  background: var(--ay-surface-2, transparent);
+}
+.ay-wf-rehearsal-form p,
+.ay-wf-rehearsal-report p {
+  margin: 0;
+}
+.ay-wf-rehearsal-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ay-wf-rehearsal-form textarea {
+  font-family: var(--ay-font-mono, ui-monospace, monospace);
+  font-size: 13px;
+  resize: vertical;
+}
+.ay-wf-rehearsal-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ay-wf-rehearsal-report h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.ay-wf-rehearsal-report ol {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}

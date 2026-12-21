@@ -13,6 +13,7 @@ import {
   ArrowDown,
   ArrowUp,
   Bot,
+  FlaskConical,
   Trash2,
   Workflow as WorkflowIcon,
 } from 'lucide-react';
@@ -757,6 +758,44 @@ function Runs({
       refresh();
     },
   });
+  const [rehearsing, setRehearsing] = useState(false);
+  const [payload, setPayload] = useState('{}');
+  const [payloadError, setPayloadError] = useState(false);
+  const rehearse = useMutation({
+    mutationFn: (input: Record<string, unknown>) =>
+      wf.startWorkflowRun(orgId, workflowId, input, { rehearsal: true }),
+    onSuccess: (created) => {
+      toast.push({ tone: 'ok', text: t('wfRehearsalStarted') });
+      setRehearsing(false);
+      setPicked(created.id);
+      refresh();
+    },
+  });
+  const submitRehearsal = () => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(payload.trim() || '{}');
+    } catch {
+      parsed = null;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      setPayloadError(true);
+      return;
+    }
+    setPayloadError(false);
+    rehearse.mutate(parsed as Record<string, unknown>);
+  };
+  const selectedRehearsal = run.data?.run.rehearsal === true;
+  const report = useQuery({
+    queryKey: ['workflow-rehearsal', orgId, runId],
+    queryFn: () =>
+      (wf.rehearsalReport as NonNullable<WorkflowApi['rehearsalReport']>)(
+        orgId,
+        runId as string,
+      ),
+    enabled: !!wf.rehearsalReport && !!runId && selectedRehearsal,
+    refetchInterval: run.data?.run.status === 'running' ? 5000 : false,
+  });
   const retry = useMutation({
     mutationFn: (step: WorkflowStepDTO) =>
       wf.retryWorkflowStep(orgId, runId as string, step.id),
@@ -803,11 +842,60 @@ function Runs({
         <h3>{t('wfRuns')}</h3>
         <span className="grow" />
         {isOwner && (
+          <Button
+            variant="ghost"
+            aria-expanded={rehearsing}
+            onClick={() => setRehearsing((open) => !open)}
+          >
+            <FlaskConical size={16} aria-hidden />
+            {t('wfRehearse')}
+          </Button>
+        )}
+        {isOwner && (
           <Button loading={start.isPending} onClick={() => start.mutate()}>
             {t('wfRunNow')}
           </Button>
         )}
       </div>
+      {isOwner && rehearsing && (
+        <form
+          className="ay-wf-rehearsal-form"
+          aria-label={t('wfRehearsalTitle')}
+          onSubmit={(event) => {
+            event.preventDefault();
+            submitRehearsal();
+          }}
+        >
+          <p className="muted">{t('wfRehearsalHint')}</p>
+          <label>
+            <span>{t('wfRehearsalPayload')}</span>
+            <textarea
+              rows={4}
+              spellCheck={false}
+              value={payload}
+              aria-invalid={payloadError || undefined}
+              onChange={(event) => setPayload(event.target.value)}
+            />
+          </label>
+          {payloadError && (
+            <p className="ay-error" role="alert">
+              {t('wfRehearsalPayloadInvalid')}
+            </p>
+          )}
+          <div className="ay-wf-rehearsal-actions">
+            <Button type="submit" loading={rehearse.isPending}>
+              {t('wfRehearsalStart')}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setRehearsing(false)}
+            >
+              {t('wfRehearsalCancel')}
+            </Button>
+          </div>
+        </form>
+      )}
       {runs.data?.length === 0 && <p className="muted">{t('wfNoRuns')}</p>}
       {!!runs.data?.length && (
         <ul className="ay-wf-runlist">
@@ -820,11 +908,32 @@ function Runs({
                 onClick={() => setPicked(r.id)}
               >
                 <Tag tone={TONE[r.status]}>{t(`wfStatus_${r.status}`)}</Tag>
+                {r.rehearsal && <Tag>{t('wfRehearsalTag')}</Tag>}
                 <span>{when(r.createdAt)}</span>
               </button>
             </li>
           ))}
         </ul>
+      )}
+      {run.data && selectedRehearsal && (
+        <section
+          className="ay-wf-rehearsal-report"
+          aria-label={t('wfRehearsalReportLabel')}
+        >
+          <h4>
+            <FlaskConical size={16} aria-hidden />
+            {t('wfRehearsalReport')}
+          </h4>
+          {report.data?.length ? (
+            <ol>
+              {report.data.map((w) => (
+                <li key={w.id}>{w.summary}</li>
+              ))}
+            </ol>
+          ) : (
+            <p className="muted">{t('wfRehearsalEmpty')}</p>
+          )}
+        </section>
       )}
       {run.data && (
         <>

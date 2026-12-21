@@ -33,8 +33,20 @@ export type WorkflowRunDTO = {
   input: unknown;
   stepCount: number;
   errorCode: string | null;
+  /** Modo ensaio (GUI-53): nada sai, as escritas vão para o relatório. */
+  rehearsal?: boolean;
   createdAt: string;
   finishedAt: string | null;
+};
+/** Escrita que o ensaio teria feito (GUI-53). */
+export type RehearsalWriteDTO = {
+  id: string;
+  source: 'tool' | 'workflow_node';
+  tool: string;
+  summary: string;
+  taskId: string | null;
+  agentId: string | null;
+  createdAt: string;
 };
 export type WorkflowStepStatus =
   | 'pending'
@@ -73,7 +85,10 @@ export type WorkflowApi = {
     orgId: string,
     workflowId: string,
     input?: Record<string, unknown>,
+    options?: { rehearsal?: boolean },
   ): Promise<WorkflowRunDTO>;
+  /** Relatório do ensaio (GUI-53). */
+  rehearsalReport?(orgId: string, runId: string): Promise<RehearsalWriteDTO[]>;
   workflowRuns(orgId: string, workflowId: string): Promise<WorkflowRunDTO[]>;
   workflowRun(
     orgId: string,
