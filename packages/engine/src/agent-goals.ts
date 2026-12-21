@@ -30,7 +30,11 @@ function toDTO(row: typeof schema.agentGoals.$inferSelect): AgentGoalDTO {
 function cleanText(text: string) {
   const value = text.trim();
   if (value.length < 1 || value.length > GOAL_TEXT_MAX) {
-    throw new TeamError(400, 'invalid_goal', `Goal text must have 1 to ${GOAL_TEXT_MAX} characters`);
+    throw new TeamError(
+      400,
+      'invalid_goal',
+      `Goal text must have 1 to ${GOAL_TEXT_MAX} characters`,
+    );
   }
   return value;
 }
@@ -50,8 +54,17 @@ async function requireAgent(db: Db, orgId: string, agentId: string) {
 }
 
 function cleanProgress(progress: unknown) {
-  if (typeof progress !== 'number' || !Number.isInteger(progress) || progress < 0 || progress > 100)
-    throw new TeamError(400, 'invalid_goal', 'Goal progress must be an integer from 0 to 100');
+  if (
+    typeof progress !== 'number' ||
+    !Number.isInteger(progress) ||
+    progress < 0 ||
+    progress > 100
+  )
+    throw new TeamError(
+      400,
+      'invalid_goal',
+      'Goal progress must be an integer from 0 to 100',
+    );
   return progress;
 }
 
@@ -101,16 +114,20 @@ export async function updateAgentGoal(
     progress?: number | undefined;
   },
 ): Promise<AgentGoalDTO> {
-  const set: Partial<typeof schema.agentGoals.$inferInsert> = { updatedAt: new Date() };
+  const set: Partial<typeof schema.agentGoals.$inferInsert> = {
+    updatedAt: new Date(),
+  };
   if (patch.text !== undefined) set.text = cleanText(patch.text);
   if (patch.status !== undefined) {
     if (patch.status !== 'active' && patch.status !== 'done') {
       throw new TeamError(400, 'invalid_goal', 'Invalid goal status');
     }
     set.status = patch.status;
-    if (patch.status === 'done' && patch.progress === undefined) set.progress = 100;
+    if (patch.status === 'done' && patch.progress === undefined)
+      set.progress = 100;
   }
-  if (patch.progress !== undefined) set.progress = cleanProgress(patch.progress);
+  if (patch.progress !== undefined)
+    set.progress = cleanProgress(patch.progress);
   const [row] = await db
     .update(schema.agentGoals)
     .set(set)
@@ -130,7 +147,8 @@ export async function removeAgentGoal(
     .delete(schema.agentGoals)
     .where(and(scope(orgId, agentId), eq(schema.agentGoals.id, goalId)))
     .returning({ id: schema.agentGoals.id });
-  if (rows.length === 0) throw new TeamError(404, 'not_found', 'Goal not found');
+  if (rows.length === 0)
+    throw new TeamError(404, 'not_found', 'Goal not found');
 }
 
 export const GOAL_TOOL_NAMES = ['update_goal'] as const;
@@ -150,21 +168,41 @@ export async function runAgentGoalTool(
   name: GoalToolName,
   input: unknown,
 ): Promise<{ content: string; isError: boolean }> {
-  if (name !== 'update_goal' || typeof input !== 'object' || input === null || Array.isArray(input))
+  if (
+    name !== 'update_goal' ||
+    typeof input !== 'object' ||
+    input === null ||
+    Array.isArray(input)
+  )
     return { content: 'Entrada inválida: envie um objeto.', isError: true };
   const extra = Object.keys(input).find((key) => !GOAL_TOOL_KEYS.includes(key));
-  if (extra) return { content: `Campo não permitido: ${extra} (invalid_goal)`, isError: true };
-  const args = input as { goalId?: unknown; progress?: unknown; status?: unknown };
+  if (extra)
+    return {
+      content: `Campo não permitido: ${extra} (invalid_goal)`,
+      isError: true,
+    };
+  const args = input as {
+    goalId?: unknown;
+    progress?: unknown;
+    status?: unknown;
+  };
   if (typeof args.goalId !== 'string')
     return { content: 'goalId é obrigatório (invalid_goal)', isError: true };
   try {
-    const goal = await updateAgentGoal(db, actor.orgId, actor.agentId, args.goalId, {
-      progress: args.progress as number | undefined,
-      status: args.status as AgentGoalStatus | undefined,
-    });
+    const goal = await updateAgentGoal(
+      db,
+      actor.orgId,
+      actor.agentId,
+      args.goalId,
+      {
+        progress: args.progress as number | undefined,
+        status: args.status as AgentGoalStatus | undefined,
+      },
+    );
     return { content: JSON.stringify(goal), isError: false };
   } catch (error) {
-    if (error instanceof TeamError) return { content: `${error.message} (${error.code})`, isError: true };
+    if (error instanceof TeamError)
+      return { content: `${error.message} (${error.code})`, isError: true };
     throw error;
   }
 }

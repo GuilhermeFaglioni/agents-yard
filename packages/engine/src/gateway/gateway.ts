@@ -3,7 +3,15 @@ import { type Db, newId, schema } from '@agents-yard/db';
 import { createHashEmbedder, type Embedder } from '@agents-yard/providers';
 import { and, desc, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
+import { isGoalTool, runAgentGoalTool } from '../agent-goals';
 import { getUnreadCount } from '../channels';
+import type { JobQueue, Tx } from '../queue';
+import {
+  isRecordsTool,
+  type RecordsToolName,
+  runRecordsTool,
+} from '../records';
+import { nextRunHeartbeat } from '../run-transition';
 import {
   createDesktopSessionTx,
   desktopReady,
@@ -13,21 +21,11 @@ import {
   type ScreenEvent,
   type Validity,
 } from '../screen';
-import type { JobQueue, Tx } from '../queue';
 import {
   CONVERSATION_MAX_PARTICIPANTS,
   startConversation,
 } from '../conversations';
-import { nextRunHeartbeat } from '../run-transition';
-import { isRecordsTool, type RecordsToolName, runRecordsTool } from '../records';
-import { isGoalTool, runAgentGoalTool } from '../agent-goals';
 import { RECALL_TOOL_NAME, runRecallTool } from '../semantic';
-import {
-  extractHosts,
-  textField,
-  unmentionedHosts,
-  unmentionedWarning,
-} from './url-guard';
 import {
   approveTask,
   completeTask,
@@ -40,8 +38,26 @@ import {
   submitTaskReview,
 } from '../tasks';
 import type { EngineDeps, EngineEvent, StepDTO } from '../types';
+import {
+  isWhatsappTool,
+  orgHasWhatsappAgentAccess,
+  orgHasWhatsappConversations,
+  runWhatsappTool,
+  WHATSAPP_APPROVAL_REASONS,
+  WHATSAPP_TOOL_DEFS,
+  type WhatsappApprovalRequest,
+  type WhatsappToolName,
+} from '../whatsapp/agent-tools';
+import type { WhatsappSendLimits } from '../whatsapp/policy';
+import { searchWhatsappMessages } from '../whatsapp/search';
 import { actionHash } from './hash';
 import { evaluate, resolvePhysicalPath } from './policy';
+import {
+  extractHosts,
+  textField,
+  unmentionedHosts,
+  unmentionedWarning,
+} from './url-guard';
 
 const DAY = 24 * 60 * 60 * 1000;
 const ACTIVE_RUN_STATUSES = [
@@ -416,7 +432,7 @@ function trustedCommandSegments(
       nextOperator = char;
       continue;
     }
-    if (/[&><(){}*?\[\]~]/.test(char)) return null;
+    if (/[&><(){}*?[\]~]/.test(char)) return null;
     if (char === '\\') {
       const next = command[++i];
       if (next === undefined) return null;
@@ -969,7 +985,7 @@ function safeUtilityArgs(words: string[], workdir: string, home: string) {
           arg.slice(1).includes('e')) ||
         arg === '--regexp' ||
         arg.startsWith('--regexp='),
-  );
+    );
   const positional: string[] = [];
   const values = optionValueFlags[utility] ?? new Set<string>();
   for (let i = 0; i < args.length; i++) {
@@ -1089,6 +1105,7 @@ export type ToolDef = {
     | 'recall'
     | 'request_human_help'
     | 'desktop_request_session'
+    | WhatsappToolName
     | 'start_conversation';
   description: string;
   inputSchema: Record<string, unknown>;
@@ -1410,6 +1427,8 @@ export function createToolGateway(deps: {
   ) => Promise<unknown>;
   /** Embedder da ferramenta `recall` (GUI-31); padrão: hash local. */
   embedder?: Embedder;
+  /** Limites de envio do WhatsApp (GUI-54, R3). */
+  whatsappLimits?: WhatsappSendLimits;
 }) {
   const { db, queue, events } = deps;
   const embedder = deps.embedder ?? createHashEmbedder();
@@ -1935,6 +1954,23 @@ export function createToolGateway(deps: {
         },
       },
     });
+    // WhatsApp (GUI-54, R9): só com alguma conversa liberada pelo dono. Leitura também quando o
+    // próprio dono pediu (GUI-55, R3).
+    if (run && run.reason !== 'verify') {
+      if (await orgHasWhatsappAgentAccess(db, ctx.orgId))
+        tools.push(...WHATSAPP_TOOL_DEFS);
+      else if (
+        (await ownerAskedRun(ctx)) &&
+        (await orgHasWhatsappConversations(db, ctx.orgId))
+      )
+        tools.push(
+          ...WHATSAPP_TOOL_DEFS.filter(
+            (tool) =>
+              tool.name === 'whatsapp_read_conversation' ||
+              tool.name === 'whatsapp_search',
+          ),
+        );
+    }
     if (run && run.reason !== 'verify') {
       tools.push({
         name: 'update_memory',
@@ -1971,9 +2007,16 @@ export function createToolGateway(deps: {
                   required: ['name', 'type'],
                   properties: {
                     name: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,39}$' },
-                    type: { type: 'string', enum: ['text', 'number', 'date', 'boolean', 'enum'] },
+                    type: {
+                      type: 'string',
+                      enum: ['text', 'number', 'date', 'boolean', 'enum'],
+                    },
                     required: { type: 'boolean' },
-                    values: { type: 'array', maxItems: 50, items: { type: 'string', maxLength: 80 } },
+                    values: {
+                      type: 'array',
+                      maxItems: 50,
+                      items: { type: 'string', maxLength: 80 },
+                    },
                   },
                 },
               },
@@ -1995,7 +2038,8 @@ export function createToolGateway(deps: {
         },
         {
           name: 'records_update',
-          description: 'Altere campos de um registro (mesclados aos existentes).',
+          description:
+            'Altere campos de um registro (mesclados aos existentes).',
           inputSchema: {
             type: 'object',
             additionalProperties: false,
@@ -2039,7 +2083,10 @@ export function createToolGateway(deps: {
                   required: ['field', 'op', 'value'],
                   properties: {
                     field: { type: 'string' },
-                    op: { type: 'string', enum: ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains'] },
+                    op: {
+                      type: 'string',
+                      enum: ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains'],
+                    },
                     value: {},
                   },
                 },
@@ -2055,7 +2102,10 @@ export function createToolGateway(deps: {
                 additionalProperties: false,
                 required: ['op'],
                 properties: {
-                  op: { type: 'string', enum: ['count', 'sum', 'avg', 'min', 'max'] },
+                  op: {
+                    type: 'string',
+                    enum: ['count', 'sum', 'avg', 'min', 'max'],
+                  },
                   field: { type: 'string' },
                   groupBy: { type: 'string' },
                 },
@@ -2935,9 +2985,15 @@ export function createToolGateway(deps: {
       taskId = run.taskId;
       if (action === 'create_task') {
         const [parentTask] = run.taskId
-          ? await db.select({ eventDepth: schema.tasks.eventDepth }).from(schema.tasks).where(and(
-              eq(schema.tasks.id, run.taskId), eq(schema.tasks.orgId, ctx.orgId),
-            ))
+          ? await db
+              .select({ eventDepth: schema.tasks.eventDepth })
+              .from(schema.tasks)
+              .where(
+                and(
+                  eq(schema.tasks.id, run.taskId),
+                  eq(schema.tasks.orgId, ctx.orgId),
+                ),
+              )
           : [];
         if (run.taskId && !parentTask)
           throw new Error(
@@ -3821,13 +3877,178 @@ export function createToolGateway(deps: {
         ),
       );
     if (!run || run.reason === 'verify')
-      return { content: 'A execução não permite atualizar objetivos.', isError: true };
-    const result = await runAgentGoalTool(db, { orgId: ctx.orgId, agentId: ctx.agentId }, name, input);
+      return {
+        content: 'A execução não permite atualizar objetivos.',
+        isError: true,
+      };
+    const result = await runAgentGoalTool(
+      db,
+      { orgId: ctx.orgId, agentId: ctx.agentId },
+      name,
+      input,
+    );
     if (!result.isError) {
       const goalId = (input as { goalId: string }).goalId;
-      await events.publish({ type: 'agent.goal.updated', orgId: ctx.orgId, agentId: ctx.agentId, goalId });
+      await events.publish({
+        type: 'agent.goal.updated',
+        orgId: ctx.orgId,
+        agentId: ctx.agentId,
+        goalId,
+      });
     }
     return result;
+  }
+
+  /** GUI-55 (R3): a execução nasceu de uma mensagem do próprio dono da org. */
+  async function ownerAskedRun(ctx: TurnCtx) {
+    const [row] = await db
+      .select({ role: schema.members.role, reason: schema.agentRuns.reason })
+      .from(schema.agentRuns)
+      .innerJoin(
+        schema.messages,
+        eq(schema.messages.id, schema.agentRuns.triggerMessageId),
+      )
+      .innerJoin(
+        schema.members,
+        eq(schema.members.id, schema.messages.authorMemberId),
+      )
+      .where(
+        and(
+          eq(schema.agentRuns.id, ctx.runId),
+          eq(schema.agentRuns.orgId, ctx.orgId),
+          eq(schema.messages.authorKind, 'member'),
+        ),
+      );
+    return (
+      row?.role === 'owner' && ['mention', 'dm', 'chief'].includes(row.reason)
+    );
+  }
+
+  /** WhatsApp (GUI-54, R9 e R10): a política decide; a aprovação usa o cartão de sempre. */
+  async function callWhatsappTool(
+    ctx: TurnCtx,
+    name: WhatsappToolName,
+    input: unknown,
+  ) {
+    const [run] = await db
+      .select({
+        reason: schema.agentRuns.reason,
+        status: schema.agentRuns.status,
+      })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.id, ctx.runId),
+          eq(schema.agentRuns.orgId, ctx.orgId),
+          eq(schema.agentRuns.agentId, ctx.agentId),
+        ),
+      );
+    if (!run || run.reason === 'verify' || run.status !== 'running')
+      return {
+        content: 'A execução não permite usar o WhatsApp.',
+        isError: true,
+      };
+    return runWhatsappTool(db, ctx, name, input, {
+      ownerAsked: await ownerAskedRun(ctx),
+      ...(deps.whatsappLimits ? { limits: deps.whatsappLimits } : {}),
+      now: clock(),
+      requestApproval: (request) => createWhatsappApproval(ctx, request),
+      search: (query) =>
+        searchWhatsappMessages(db, embedder, { orgId: ctx.orgId, ...query }),
+    });
+  }
+
+  async function createWhatsappApproval(
+    ctx: TurnCtx,
+    request: WhatsappApprovalRequest,
+  ): Promise<{ approvalId: string } | { content: string; isError: boolean }> {
+    const title =
+      `Enviar WhatsApp para ${request.conversation.title ?? request.conversation.jid.split('@')[0]}`.slice(
+        0,
+        200,
+      );
+    const input = {
+      conversationId: request.conversation.id,
+      text: request.text,
+    };
+    const hash = actionHash('whatsapp_send_text', input);
+    const outcome = await db.transaction(async (tx) => {
+      await lockRun(tx, ctx.runId);
+      const [run] = await tx
+        .select()
+        .from(schema.agentRuns)
+        .where(
+          and(
+            eq(schema.agentRuns.id, ctx.runId),
+            eq(schema.agentRuns.status, 'running'),
+          ),
+        );
+      if (!run || run.turnSeq !== ctx.turnSeq)
+        return { kind: 'invalid' as const };
+      const [existing] = await tx
+        .select()
+        .from(schema.approvals)
+        .where(
+          and(
+            eq(schema.approvals.runId, ctx.runId),
+            eq(schema.approvals.actionHash, hash),
+            eq(schema.approvals.status, 'pending'),
+          ),
+        );
+      if (existing) return { kind: 'existing' as const, approval: existing };
+      if ((await pendingCount(tx, ctx)) >= 3) return { kind: 'limit' as const };
+      const id = newId();
+      const [approval] = await tx
+        .insert(schema.approvals)
+        .values({
+          id,
+          orgId: ctx.orgId,
+          runId: ctx.runId,
+          agentId: ctx.agentId,
+          channelId: ctx.channelId,
+          toolName: 'whatsapp_send_text',
+          input,
+          actionHash: hash,
+          title,
+          detail: request.text,
+          deciderScope: 'owner',
+          reason: WHATSAPP_APPROVAL_REASONS[request.code],
+          risk: request.risk,
+          expiresAt: new Date(clock().getTime() + DAY),
+        })
+        .returning();
+      if (!approval) return { kind: 'invalid' as const };
+      await insertStep(tx, ctx.orgId, ctx.runId, 'approval', {
+        approvalId: id,
+        status: 'pending',
+        turnSeq: ctx.turnSeq,
+      });
+      return { kind: 'created' as const, approval };
+    });
+    if (outcome.kind === 'invalid')
+      return {
+        content: 'A execução não está ativa; não tente repetir a chamada.',
+        isError: true,
+      };
+    if (outcome.kind === 'limit')
+      return {
+        content: 'O limite de pedidos pendentes neste turno foi atingido.',
+        isError: true,
+      };
+    if (outcome.kind === 'existing')
+      return {
+        content: `Já existe uma aprovação pendente para esta mensagem. Não tente de novo; aguarde o dono.`,
+        isError: true,
+      };
+    const approval = await approvalDTO(db, outcome.approval);
+    await events.publish({
+      type: 'approval.updated',
+      orgId: ctx.orgId,
+      channelId: ctx.channelId,
+      taskId: approval.taskId,
+      approval,
+    });
+    return { approvalId: outcome.approval.id };
   }
 
   async function callRecall(ctx: TurnCtx, input: unknown) {
@@ -4210,6 +4431,7 @@ export function createToolGateway(deps: {
     if (isRecordsTool(name)) return callRecordsTool(ctx, name, req.input);
     if (isGoalTool(name)) return callGoalTool(ctx, name, req.input);
     if (name === RECALL_TOOL_NAME) return callRecall(ctx, req.input);
+    if (isWhatsappTool(name)) return callWhatsappTool(ctx, name, req.input);
     if (name === 'update_memory' || name === 'update_team_memory')
       return callMemoryTool(ctx, name, req.input);
     if (name === 'add_rule') return callAddRule(ctx, req.input);
@@ -4217,7 +4439,8 @@ export function createToolGateway(deps: {
       return callYardRequestApproval(ctx, req.input);
     if (name === 'desktop_request_session')
       return callDesktopRequestSession(ctx, req.input);
-    if (name === 'request_human_help') return callRequestHumanHelp(ctx, req.input);
+    if (name === 'request_human_help')
+      return callRequestHumanHelp(ctx, req.input);
     if (
       name === 'create_task' ||
       name === 'complete_task' ||
@@ -4744,7 +4967,10 @@ export function createToolGateway(deps: {
       try {
         const url = new URL(String(value));
         if (!['http:', 'https:'].includes(url.protocol)) return null;
-        return { host: url.hostname.toLowerCase(), clean: `${url.origin}${url.pathname}` };
+        return {
+          host: url.hostname.toLowerCase(),
+          clean: `${url.origin}${url.pathname}`,
+        };
       } catch {
         return null;
       }
@@ -4851,7 +5077,9 @@ export function createToolGateway(deps: {
           )
           .returning({ id: schema.approvals.id });
         if (claimed)
-          return { status: decided.status as 'approved' | 'denied' | 'expired' };
+          return {
+            status: decided.status as 'approved' | 'denied' | 'expired',
+          };
       }
       if ((await pendingCount(tx, ctx)) >= 3)
         return { status: 'limit' as const };
@@ -5441,9 +5669,9 @@ export function createToolGateway(deps: {
         throw new GatewayError('Conflict', 'already_decided');
       if (row.expiresAt.getTime() <= clock().getTime())
         throw new GatewayError('Conflict', 'expired');
-      const isScreenTool = (SCREEN_APPROVAL_TOOLS as readonly string[]).includes(
-        row.toolName,
-      );
+      const isScreenTool = (
+        SCREEN_APPROVAL_TOOLS as readonly string[]
+      ).includes(row.toolName);
       if (isScreenTool && input.rememberRule !== undefined)
         throw new GatewayError(
           'ValidationError',
@@ -5579,17 +5807,15 @@ export function createToolGateway(deps: {
             'Agent has reached the 50 rule limit',
           );
         ruleId = newId();
-        await tx
-          .insert(schema.agentRules)
-          .values({
-            id: ruleId,
-            orgId: input.orgId,
-            agentId: run.agentId,
-            text: input.rememberRule.trim(),
-            authorMemberId: input.memberId,
-            source: 'approval_denial',
-            sourceId: row.id,
-          });
+        await tx.insert(schema.agentRules).values({
+          id: ruleId,
+          orgId: input.orgId,
+          agentId: run.agentId,
+          text: input.rememberRule.trim(),
+          authorMemberId: input.memberId,
+          source: 'approval_denial',
+          sourceId: row.id,
+        });
       }
       if (row.toolName === 'add_rule' && input.decision === 'approve') {
         const data = asRecord(row.input);

@@ -2,7 +2,9 @@ import { describe, expect, it } from 'bun:test';
 import { deflateRawSync } from 'node:zlib';
 import { importSkillDirectory, importSkillZip } from './import';
 
-function zip(entries: { name: string; data: string; mode?: number; deflate?: boolean }[]) {
+function zip(
+  entries: { name: string; data: string; mode?: number; deflate?: boolean }[],
+) {
   const local: Buffer[] = [];
   const central: Buffer[] = [];
   let offset = 0;
@@ -126,24 +128,47 @@ describe('safe skill ZIP import', () => {
   });
 
   it('passo 9 03: imports an empty deflated attachment', () => {
-    expect(() => importSkillZip(zip([
-      { name: 'SKILL.md', data: skill },
-      { name: 'refs/empty.txt', data: '', deflate: true },
-    ]))).not.toThrow();
+    expect(() =>
+      importSkillZip(
+        zip([
+          { name: 'SKILL.md', data: skill },
+          { name: 'refs/empty.txt', data: '', deflate: true },
+        ]),
+      ),
+    ).not.toThrow();
   });
 
   it('passo 9 03: rejects ZIP expansion ratios, oversized entries, and excess entries', () => {
-    expect(() => importSkillZip(zip([
-      { name: 'SKILL.md', data: skill },
-      { name: 'refs/compressed.txt', data: 'x'.repeat(4096), deflate: true },
-    ]))).toThrow(/ratio/i);
-    expect(() => importSkillZip(zip([
-      { name: 'SKILL.md', data: skill },
-      { name: 'refs/large.txt', data: 'x'.repeat(256 * 1024 + 1) },
-    ]))).toThrow(/size/i);
-    expect(() => importSkillZip(zip([
-      { name: 'SKILL.md', data: skill },
-      ...Array.from({ length: 100 }, (_, index) => ({ name: `refs/${index}.txt`, data: 'x' })),
-    ]))).toThrow(/entry count/i);
+    expect(() =>
+      importSkillZip(
+        zip([
+          { name: 'SKILL.md', data: skill },
+          {
+            name: 'refs/compressed.txt',
+            data: 'x'.repeat(4096),
+            deflate: true,
+          },
+        ]),
+      ),
+    ).toThrow(/ratio/i);
+    expect(() =>
+      importSkillZip(
+        zip([
+          { name: 'SKILL.md', data: skill },
+          { name: 'refs/large.txt', data: 'x'.repeat(256 * 1024 + 1) },
+        ]),
+      ),
+    ).toThrow(/size/i);
+    expect(() =>
+      importSkillZip(
+        zip([
+          { name: 'SKILL.md', data: skill },
+          ...Array.from({ length: 100 }, (_, index) => ({
+            name: `refs/${index}.txt`,
+            data: 'x',
+          })),
+        ]),
+      ),
+    ).toThrow(/entry count/i);
   });
 });

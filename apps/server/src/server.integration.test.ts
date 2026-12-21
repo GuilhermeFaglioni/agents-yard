@@ -239,7 +239,12 @@ it('A10: the in-memory runner requests permission, receives approval, resumes an
       executors: { claude: { available: true, version: 'test' } },
       capabilities: {
         browser: { installed: false },
-        desktop: { platform: 'linux', supported: false, accessibility: 'unknown', screenRecording: 'unknown' },
+        desktop: {
+          platform: 'linux',
+          supported: false,
+          accessibility: 'unknown',
+          screenRecording: 'unknown',
+        },
       },
     }),
   );

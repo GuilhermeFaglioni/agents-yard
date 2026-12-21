@@ -24,8 +24,18 @@ describe('parseSkillMd', () => {
   });
 
   it('passo 9 03: editor parser requires a slug and rejects duplicate YAML fields', () => {
-    expect(parseSkillMd('---\nname: Not A Slug\ndescription: Review\n---\nBody')).toBeNull();
-    expect(parseSkillMd('---\nname: first\nname: second\ndescription: Review\n---\nBody')).toBeNull();
-    expect(parseSkillMd('---\nname: first\ndescription: Review\nunknown: value\n---\nBody')).toBeNull();
+    expect(
+      parseSkillMd('---\nname: Not A Slug\ndescription: Review\n---\nBody'),
+    ).toBeNull();
+    expect(
+      parseSkillMd(
+        '---\nname: first\nname: second\ndescription: Review\n---\nBody',
+      ),
+    ).toBeNull();
+    expect(
+      parseSkillMd(
+        '---\nname: first\ndescription: Review\nunknown: value\n---\nBody',
+      ),
+    ).toBeNull();
   });
 });

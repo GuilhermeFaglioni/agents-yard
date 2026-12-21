@@ -11,6 +11,7 @@ import {
   isTaskEvent,
   isTaskOverdueEvent,
   isTeamEvent,
+  isWhatsappEvent,
   type ServerEvent,
 } from '../chat/types';
 import { applyConnectionEvent } from '../connections/cache';
@@ -19,6 +20,7 @@ import { applyRoutineEvent } from '../routines/cache';
 import { applyRuleEvent } from '../rules/cache';
 import { applySkillEvent } from '../skills/cache';
 import { applyTaskEvent } from '../tasks/taskCache';
+import { applyWhatsappEvent } from '../whatsapp/model';
 import { applyTeamEvent } from './teamCache';
 
 /** Passo 12 · 13 (GUI-28): eventos que mudam o "Meu dia" (tarefa, run, aprovação, pergunta, agente). */
@@ -58,6 +60,7 @@ export function useTeamRealtime(
         else if (isSkillEvent(event)) applySkillEvent(qc, orgId, event);
         else if (isRuleEvent(event)) applyRuleEvent(qc, orgId, event);
         else if (isGoalEvent(event)) applyGoalEvent(qc, orgId, event);
+        else if (isWhatsappEvent(event)) applyWhatsappEvent(qc, orgId, event);
         else if (isRoutineEvent(event)) applyRoutineEvent(qc, orgId, event);
         else if (isTaskOverdueEvent(event)) {
           // o servidor marcou a tarefa como atrasada: lista e painel revalidam
@@ -99,6 +102,7 @@ export function useTeamRealtime(
           'mcpServers',
           'cliTools',
           'myDay',
+          'costs',
         ])
           void qc.invalidateQueries({ queryKey: [key, orgId] });
       },

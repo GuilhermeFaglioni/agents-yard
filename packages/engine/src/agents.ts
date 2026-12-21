@@ -57,6 +57,7 @@ const toAgentDTO = (row: typeof schema.agents.$inferSelect): AgentDTO => ({
   avatar: row.avatar,
   machineId: row.machineId,
   createdAt: row.createdAt.toISOString(),
+  budgetPaused: row.budgetPausedAt !== null,
   teams: [],
   activity: { state: row.machineId ? 'idle' : 'offline' },
   openTasks: 0,

@@ -65,6 +65,11 @@ const PREFS: { key: keyof PushPrefs; label: string; hint: string }[] = [
   },
   { key: 'blocked', label: 'pushPrefBlocked', hint: 'pushPrefBlockedHint' },
   { key: 'done', label: 'pushPrefDone', hint: 'pushPrefDoneHint' },
+  {
+    key: 'whatsapp',
+    label: 'pushPrefWhatsapp',
+    hint: 'pushPrefWhatsappHint',
+  },
   { key: 'preview', label: 'pushPrefPreview', hint: 'pushPrefPreviewHint' },
 ];
 
@@ -274,7 +279,7 @@ export function NotificationsSection({
               {PREFS.map((p) => (
                 <SettingsRow key={p.key} label={t(p.label)} hint={t(p.hint)}>
                   <Switch
-                    checked={device.prefs[p.key]}
+                    checked={device.prefs[p.key] ?? true}
                     label={t(p.label)}
                     onChange={(next) => void setPref(device, p.key, next)}
                   />

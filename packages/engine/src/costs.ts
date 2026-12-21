@@ -1,6 +1,7 @@
 import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
 import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
+import { BUDGET_MODES, type BudgetMode, pausedInMonth } from './budget';
 import { TeamError } from './team-error';
 
 /**
@@ -32,6 +33,13 @@ export type AgentBudgetRow = {
   remainingUsd: number | null;
   usedPercent: number | null;
   status: BudgetStatus;
+  /** Passo 12 · 20: o que o motor faz ao estourar. */
+  mode: 'warn' | 'pause' | 'switch_model';
+  fallbackModel: string | null;
+  runBudgetUsd: number | null;
+  /** ISO da pausa no mês corrente (fuso da org); pausa de mês anterior vem `null`. */
+  pausedAt: string | null;
+  pausedScope: 'agent' | 'run' | 'org' | null;
 };
 
 export type CostReport = {
@@ -63,6 +71,12 @@ export type CostReport = {
       remainingUsd: number;
     };
     agents: AgentBudgetRow[];
+    /** Passo 12 · 20: orçamento mensal da org (gasto de todos os agentes no mês). */
+    org: {
+      monthlyBudgetUsd: number | null;
+      spentUsd: number;
+      status: BudgetStatus;
+    };
   };
   alerts: number;
 };
@@ -319,6 +333,7 @@ export async function loadCostReport(
     viewer,
     timezone,
     today,
+    now,
     visible,
   });
 
@@ -347,10 +362,11 @@ async function loadBudget(
     viewer: CostViewer;
     timezone: string;
     today: string;
+    now: Date;
     visible: SQL | undefined;
   },
 ): Promise<CostReport['budget']> {
-  const { orgId, timezone, today, visible } = input;
+  const { orgId, timezone, today, now, visible } = input;
   const year = Number(today.slice(0, 4));
   const monthNumber = Number(today.slice(5, 7));
   const dayOfMonth = Number(today.slice(8, 10));
@@ -364,6 +380,11 @@ async function loadBudget(
       handle: schema.agents.handle,
       monthlyBudgetUsd: schema.agents.monthlyBudgetUsd,
       alertPercent: schema.agents.budgetAlertPercent,
+      mode: schema.agents.budgetMode,
+      fallbackModel: schema.agents.budgetFallbackModel,
+      runBudgetUsd: schema.agents.runBudgetUsd,
+      pausedAt: schema.agents.budgetPausedAt,
+      pausedScope: schema.agents.budgetPausedScope,
     })
     .from(schema.agents)
     .where(
@@ -408,6 +429,7 @@ async function loadBudget(
       spentUsd,
       projectedUsd,
     });
+    const paused = pausedInMonth(agent.pausedAt, timezone, now);
     if (monthlyBudgetUsd !== null) {
       totals.budgetUsd = roundUsd(totals.budgetUsd + monthlyBudgetUsd);
       totals.spentUsd = roundUsd(totals.spentUsd + spentUsd);
@@ -430,54 +452,123 @@ async function loadBudget(
           ? null
           : Math.round((spentUsd / monthlyBudgetUsd) * 1000) / 10,
       status,
+      mode: agent.mode as AgentBudgetRow['mode'],
+      fallbackModel: agent.fallbackModel,
+      runBudgetUsd:
+        agent.runBudgetUsd === null ? null : Number(agent.runBudgetUsd),
+      pausedAt: paused && agent.pausedAt ? agent.pausedAt.toISOString() : null,
+      pausedScope: paused
+        ? (agent.pausedScope as AgentBudgetRow['pausedScope'])
+        : null,
     };
   });
   totals.remainingUsd = roundUsd(totals.budgetUsd - totals.spentUsd);
+  const [org] = await db
+    .select({ monthlyBudgetUsd: schema.organizations.monthlyBudgetUsd })
+    .from(schema.organizations)
+    .where(eq(schema.organizations.id, orgId));
+  const orgBudgetUsd =
+    org?.monthlyBudgetUsd === null || org?.monthlyBudgetUsd === undefined
+      ? null
+      : Number(org.monthlyBudgetUsd);
+  const orgSpentUsd = roundUsd(
+    spentRows.reduce((sum, row) => sum + Number(row.costUsd), 0),
+  );
   return {
     month: today.slice(0, 7),
     dayOfMonth,
     daysInMonth,
     totals,
     agents: rows,
+    org: {
+      monthlyBudgetUsd: orgBudgetUsd,
+      spentUsd: orgSpentUsd,
+      status: budgetStatus({
+        budgetUsd: orgBudgetUsd,
+        alertPercent: DEFAULT_ALERT_PERCENT,
+        spentUsd: orgSpentUsd,
+        projectedUsd: projectMonthlySpend(orgSpentUsd, dayOfMonth, daysInMonth),
+      }),
+    },
   };
 }
 
 export const MAX_MONTHLY_BUDGET_USD = 1_000_000;
+export const MAX_FALLBACK_MODEL_LENGTH = 200;
 export type AgentBudgetSettings = {
   agentId: string;
   monthlyBudgetUsd: number | null;
   alertPercent: number;
+  mode: 'warn' | 'pause' | 'switch_model';
+  fallbackModel: string | null;
+  runBudgetUsd: number | null;
 };
 
 function invalidBudget(): never {
   throw new TeamError(
     400,
     'invalid_budget',
-    `Budget must be greater than 0 and at most ${MAX_MONTHLY_BUDGET_USD}; alert percent an integer from 1 to 100`,
+    `Budget must be greater than 0 and at most ${MAX_MONTHLY_BUDGET_USD}; alert percent an integer from 1 to 100; mode warn, pause or switch_model (switch_model needs a fallback model)`,
   );
 }
 
-/** Orçamento mensal do agente (`null` remove). Sem `alertPercent`, mantém o limiar atual. */
+const validLimit = (value: unknown): value is number | null =>
+  value === null ||
+  (typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value > 0 &&
+    value <= MAX_MONTHLY_BUDGET_USD);
+
+/**
+ * Orçamento do agente (`null` remove). Campos omitidos (`alertPercent`, `mode`, `fallbackModel`,
+ * `runBudgetUsd`) mantêm o valor gravado. `switch_model` exige modelo de reserva (passo 12 · 20, R4).
+ */
 export async function setAgentBudget(
   db: Db,
   orgId: string,
   agentId: string,
-  input: { monthlyBudgetUsd: number | null; alertPercent?: number },
+  input: {
+    monthlyBudgetUsd: number | null;
+    alertPercent?: number;
+    mode?: string;
+    fallbackModel?: string | null;
+    runBudgetUsd?: number | null;
+  },
 ): Promise<AgentBudgetSettings> {
-  const { monthlyBudgetUsd, alertPercent } = input;
-  if (
-    monthlyBudgetUsd !== null &&
-    (typeof monthlyBudgetUsd !== 'number' ||
-      !Number.isFinite(monthlyBudgetUsd) ||
-      monthlyBudgetUsd <= 0 ||
-      monthlyBudgetUsd > MAX_MONTHLY_BUDGET_USD)
-  )
-    invalidBudget();
+  const { monthlyBudgetUsd, alertPercent, mode, runBudgetUsd } = input;
+  if (!validLimit(monthlyBudgetUsd)) invalidBudget();
+  if (runBudgetUsd !== undefined && !validLimit(runBudgetUsd)) invalidBudget();
   if (
     alertPercent !== undefined &&
     (!Number.isInteger(alertPercent) || alertPercent < 1 || alertPercent > 100)
   )
     invalidBudget();
+  if (mode !== undefined && !BUDGET_MODES.includes(mode as BudgetMode))
+    invalidBudget();
+  let fallbackModel = input.fallbackModel;
+  if (typeof fallbackModel === 'string') {
+    fallbackModel = fallbackModel.trim();
+    if (!fallbackModel || fallbackModel.length > MAX_FALLBACK_MODEL_LENGTH)
+      invalidBudget();
+  } else if (fallbackModel !== undefined && fallbackModel !== null)
+    invalidBudget();
+  const where = and(
+    eq(schema.agents.id, agentId),
+    eq(schema.agents.orgId, orgId),
+    isNull(schema.agents.deletedAt),
+  );
+  const [current] = await db
+    .select({
+      mode: schema.agents.budgetMode,
+      fallbackModel: schema.agents.budgetFallbackModel,
+    })
+    .from(schema.agents)
+    .where(where);
+  if (!current) throw new TeamError(404, 'not_found', 'Agent not found');
+  const nextMode = mode ?? current.mode;
+  const nextFallback =
+    fallbackModel === undefined ? current.fallbackModel : fallbackModel;
+  if (nextMode === 'switch_model' && !nextFallback) invalidBudget();
   const [row] = await db
     .update(schema.agents)
     .set({
@@ -486,17 +577,24 @@ export async function setAgentBudget(
       ...(alertPercent !== undefined
         ? { budgetAlertPercent: alertPercent }
         : {}),
+      ...(mode !== undefined ? { budgetMode: mode } : {}),
+      ...(fallbackModel !== undefined
+        ? { budgetFallbackModel: fallbackModel }
+        : {}),
+      ...(runBudgetUsd !== undefined
+        ? {
+            runBudgetUsd:
+              runBudgetUsd === null ? null : String(roundUsd(runBudgetUsd)),
+          }
+        : {}),
     })
-    .where(
-      and(
-        eq(schema.agents.id, agentId),
-        eq(schema.agents.orgId, orgId),
-        isNull(schema.agents.deletedAt),
-      ),
-    )
+    .where(where)
     .returning({
       monthlyBudgetUsd: schema.agents.monthlyBudgetUsd,
       alertPercent: schema.agents.budgetAlertPercent,
+      mode: schema.agents.budgetMode,
+      fallbackModel: schema.agents.budgetFallbackModel,
+      runBudgetUsd: schema.agents.runBudgetUsd,
     });
   if (!row) throw new TeamError(404, 'not_found', 'Agent not found');
   return {
@@ -504,5 +602,30 @@ export async function setAgentBudget(
     monthlyBudgetUsd:
       row.monthlyBudgetUsd === null ? null : Number(row.monthlyBudgetUsd),
     alertPercent: row.alertPercent,
+    mode: row.mode as AgentBudgetSettings['mode'],
+    fallbackModel: row.fallbackModel,
+    runBudgetUsd: row.runBudgetUsd === null ? null : Number(row.runBudgetUsd),
+  };
+}
+
+/** Passo 12 · 20 (R8): orçamento mensal da org (`null` remove). */
+export async function setOrgBudget(
+  db: Db,
+  orgId: string,
+  monthlyBudgetUsd: number | null,
+): Promise<{ monthlyBudgetUsd: number | null }> {
+  if (!validLimit(monthlyBudgetUsd)) invalidBudget();
+  const [row] = await db
+    .update(schema.organizations)
+    .set({
+      monthlyBudgetUsd:
+        monthlyBudgetUsd === null ? null : String(roundUsd(monthlyBudgetUsd)),
+    })
+    .where(eq(schema.organizations.id, orgId))
+    .returning({ monthlyBudgetUsd: schema.organizations.monthlyBudgetUsd });
+  if (!row) throw new TeamError(404, 'not_found', 'Organization not found');
+  return {
+    monthlyBudgetUsd:
+      row.monthlyBudgetUsd === null ? null : Number(row.monthlyBudgetUsd),
   };
 }

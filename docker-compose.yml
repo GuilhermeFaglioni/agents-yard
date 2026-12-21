@@ -22,10 +22,56 @@ services:
     environment:
       NODE_ENV: production
       DATABASE_URL: postgres://agents_yard:agents_yard@postgres:5432/agents_yard
+      # Liga o WhatsApp só quando WHATSMIAU_API_KEY está no .env (e o perfil `whatsapp` sobe).
+      WHATSMIAU_URL: ${WHATSMIAU_API_KEY:+http://whatsmiau:8081}
+      WHATSAPP_WEBHOOK_BASE_URL: http://server:3000
+      # GUI-56: fotos, áudios e documentos do WhatsApp ficam neste volume, fora do banco.
+      WHATSAPP_MEDIA_DIR: /data/whatsapp-media
+    volumes:
+      - whatsapp_media:/data/whatsapp-media
     depends_on:
       postgres:
         condition: service_healthy
     ports:
       - "3000:3000"
+  # WhatsApp local (GUI-50). whatsmiau é Elastic License 2.0: rodamos a imagem oficial, sem copiar
+  # código. Nenhum dos dois serviços publica porta; o servidor fala com o whatsmiau pela rede do
+  # compose e o Redis fica só na rede interna `whatsapp`. Sobem com:
+  #   docker compose --profile whatsapp up -d
+  whatsmiau:
+    profiles: ["whatsapp"]
+    # Tag v1.9.0, fixada por digest. Só tem build amd64 (Mac com Apple silicon roda por emulação).
+    image: impedr029/whatsmiau@sha256:6f90c16308dc670fe16b99b853d50ec5ef6c2a4e953e2e462f707c1309a3f3cd
+    platform: linux/amd64
+    restart: unless-stopped
+    environment:
+      PORT: "8081"
+      API_KEY: ${WHATSMIAU_API_KEY:-}
+      REDIS_URL: redis:6379
+      # Sessão em SQLite no volume próprio: um problema no banco do app não derruba o pareamento.
+      DIALECT_DB: sqlite3
+      DB_URL: file:/app/data/whatsmiau.db?_foreign_keys=on
+    volumes:
+      - whatsmiau_data:/app/data
+    networks:
+      - default
+      - whatsapp
+    depends_on:
+      - redis
+  redis:
+    profiles: ["whatsapp"]
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    networks:
+      - whatsapp
+networks:
+  whatsapp:
+    internal: true
 volumes:
   postgres_data:
+  whatsmiau_data:
+  whatsapp_media:
+  redis_data:

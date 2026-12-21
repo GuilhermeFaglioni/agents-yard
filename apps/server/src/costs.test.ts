@@ -6,6 +6,7 @@ import {
   createToolGateway,
   MemoryJobQueue,
 } from '@agents-yard/engine';
+import { eq } from 'drizzle-orm';
 import { createApp } from './app';
 import { createAuth } from './auth';
 import { createEngineEvents, createMemoryEventBus } from './realtime/events';
@@ -114,7 +115,22 @@ async function fixture() {
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-  return { owner, member, other, outsider, mineId, theirsId, call };
+  const published: { type: string; agentId?: string }[] = [];
+  await eventBus.subscribe((ref) => {
+    published.push(ref as { type: string; agentId?: string });
+  });
+  return {
+    db,
+    orgId,
+    owner,
+    member,
+    other,
+    outsider,
+    mineId,
+    theirsId,
+    call,
+    published,
+  };
 }
 
 type Report = {
@@ -127,7 +143,9 @@ type Report = {
       agentId: string;
       monthlyBudgetUsd: number | null;
       alertPercent: number;
+      pausedAt?: string | null;
     }[];
+    org?: { monthlyBudgetUsd: number | null; spentUsd: number; status: string };
   };
 };
 
@@ -186,7 +204,14 @@ it('A7: PATCH /budget pelo dono do agente grava; outro membro recebe 403; corpo 
   });
   expect(saved.status).toBe(200);
   expect(await saved.json()).toEqual({
-    budget: { agentId: f.mineId, monthlyBudgetUsd: 25, alertPercent: 90 },
+    budget: {
+      agentId: f.mineId,
+      monthlyBudgetUsd: 25,
+      alertPercent: 90,
+      mode: 'warn',
+      fallbackModel: null,
+      runBudgetUsd: null,
+    },
   });
   const report = (await (
     await f.call(f.member, 'GET', '/costs')
@@ -229,5 +254,186 @@ it('A7: PATCH /budget pelo dono do agente grava; outro membro recebe 403; corpo 
   expect(tooBig.status).toBe(400);
   expect(await tooBig.json()).toMatchObject({
     error: { code: 'invalid_budget' },
+  });
+});
+
+// Passo 12 · 20 (GUI-45): modo ao estourar, limite por execução, retomada e orçamento da org.
+it('A9: PATCH /budget aceita modo, modelo de reserva e limite por execução', async () => {
+  const f = await fixture();
+  const saved = await f.call(f.member, 'PATCH', `/agents/${f.mineId}/budget`, {
+    monthlyBudgetUsd: 10,
+    mode: 'switch_model',
+    fallbackModel: ' claude-haiku-5-5 ',
+    runBudgetUsd: 2.5,
+  });
+  expect(saved.status).toBe(200);
+  expect(await saved.json()).toEqual({
+    budget: {
+      agentId: f.mineId,
+      monthlyBudgetUsd: 10,
+      alertPercent: 80,
+      mode: 'switch_model',
+      fallbackModel: 'claude-haiku-5-5',
+      runBudgetUsd: 2.5,
+    },
+  });
+  // Sem os campos novos, mantém o que estava gravado.
+  const kept = await f.call(f.member, 'PATCH', `/agents/${f.mineId}/budget`, {
+    monthlyBudgetUsd: 12,
+  });
+  expect(await kept.json()).toMatchObject({
+    budget: {
+      mode: 'switch_model',
+      fallbackModel: 'claude-haiku-5-5',
+      runBudgetUsd: 2.5,
+    },
+  });
+  const paused = await f.call(f.member, 'PATCH', `/agents/${f.mineId}/budget`, {
+    monthlyBudgetUsd: 12,
+    mode: 'pause',
+    runBudgetUsd: null,
+  });
+  expect(await paused.json()).toMatchObject({
+    budget: { mode: 'pause', runBudgetUsd: null },
+  });
+});
+
+it('A9: PATCH /budget valida modo, modelo de reserva e limites com invalid_budget', async () => {
+  const f = await fixture();
+  for (const body of [
+    { monthlyBudgetUsd: 10, mode: 'stop' },
+    { monthlyBudgetUsd: 10, mode: 'switch_model' },
+    { monthlyBudgetUsd: 10, mode: 'switch_model', fallbackModel: '  ' },
+    { monthlyBudgetUsd: 10, runBudgetUsd: 0 },
+    { monthlyBudgetUsd: 10, runBudgetUsd: 1_000_001 },
+    { monthlyBudgetUsd: 10, fallbackModel: 'x'.repeat(201) },
+  ]) {
+    const res = await f.call(
+      f.member,
+      'PATCH',
+      `/agents/${f.mineId}/budget`,
+      body,
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      error: { code: 'invalid_budget' },
+    });
+  }
+  // Não dá para tirar o modelo de reserva com o modo switch_model ligado.
+  await f.call(f.member, 'PATCH', `/agents/${f.mineId}/budget`, {
+    monthlyBudgetUsd: 10,
+    mode: 'switch_model',
+    fallbackModel: 'haiku',
+  });
+  const cleared = await f.call(
+    f.member,
+    'PATCH',
+    `/agents/${f.mineId}/budget`,
+    { monthlyBudgetUsd: 10, fallbackModel: null },
+  );
+  expect(cleared.status).toBe(400);
+});
+
+it('A7: POST /budget/resume tira a pausa; só quem gerencia o agente', async () => {
+  const f = await fixture();
+  await f.db
+    .update(schema.agents)
+    .set({ budgetPausedAt: new Date(), budgetPausedScope: 'agent' })
+    .where(eq(schema.agents.id, f.mineId));
+  const pausedReport = (await (
+    await f.call(f.member, 'GET', '/costs')
+  ).json()) as Report;
+  expect(pausedReport.budget.agents[0]).toMatchObject({
+    mode: 'warn',
+    fallbackModel: null,
+    runBudgetUsd: null,
+    pausedScope: 'agent',
+  });
+  expect(pausedReport.budget.agents[0]?.pausedAt).toEqual(expect.any(String));
+
+  const denied = await f.call(
+    f.other,
+    'POST',
+    `/agents/${f.mineId}/budget/resume`,
+  );
+  expect(denied.status).toBe(403);
+  const resumed = await f.call(
+    f.member,
+    'POST',
+    `/agents/${f.mineId}/budget/resume`,
+  );
+  expect(resumed.status).toBe(204);
+  expect(f.published).toContainEqual(
+    expect.objectContaining({ type: 'agent.updated', agentId: f.mineId }),
+  );
+  const [agent] = await f.db
+    .select()
+    .from(schema.agents)
+    .where(eq(schema.agents.id, f.mineId));
+  expect(agent?.budgetPausedAt).toBeNull();
+  expect(agent?.budgetPausedScope).toBeNull();
+  expect(
+    (await f.call(f.owner, 'POST', `/agents/${f.theirsId}/budget/resume`))
+      .status,
+  ).toBe(204);
+});
+
+it('A7: pausa de um mês anterior sai do relatório como não pausado', async () => {
+  const f = await fixture();
+  await f.db
+    .update(schema.agents)
+    .set({
+      budgetPausedAt: new Date(Date.now() - 40 * 86_400_000),
+      budgetPausedScope: 'org',
+    })
+    .where(eq(schema.agents.id, f.mineId));
+  const report = (await (
+    await f.call(f.member, 'GET', '/costs')
+  ).json()) as Report;
+  expect(report.budget.agents[0]).toMatchObject({
+    pausedAt: null,
+    pausedScope: null,
+  });
+});
+
+it('A9: PATCH /orgs/:id/budget só pelo owner; relatório traz o orçamento da org', async () => {
+  const f = await fixture();
+  const denied = await f.call(f.member, 'PATCH', '/budget', {
+    monthlyBudgetUsd: 3,
+  });
+  expect(denied.status).toBe(403);
+  for (const body of [{ monthlyBudgetUsd: 0 }, { monthlyBudgetUsd: 2e6 }]) {
+    const res = await f.call(f.owner, 'PATCH', '/budget', body);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      error: { code: 'invalid_budget' },
+    });
+  }
+  const bad = await f.call(f.owner, 'PATCH', '/budget', { other: 1 });
+  expect(bad.status).toBe(400);
+  const saved = await f.call(f.owner, 'PATCH', '/budget', {
+    monthlyBudgetUsd: 3,
+  });
+  expect(saved.status).toBe(200);
+  expect(await saved.json()).toEqual({ budget: { monthlyBudgetUsd: 3 } });
+  const report = (await (
+    await f.call(f.owner, 'GET', '/costs')
+  ).json()) as Report;
+  expect(report.budget.org).toEqual({
+    monthlyBudgetUsd: 3,
+    spentUsd: 3.75,
+    status: 'over',
+  });
+  const cleared = await f.call(f.owner, 'PATCH', '/budget', {
+    monthlyBudgetUsd: null,
+  });
+  expect(await cleared.json()).toEqual({ budget: { monthlyBudgetUsd: null } });
+  const none = (await (
+    await f.call(f.owner, 'GET', '/costs')
+  ).json()) as Report;
+  expect(none.budget.org).toEqual({
+    monthlyBudgetUsd: null,
+    spentUsd: 3.75,
+    status: 'none',
   });
 });

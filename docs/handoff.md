@@ -508,3 +508,274 @@ os prints; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `m
 
 Próxima: issues para zerar o lint, para os glifos restantes (`☀`, `✓`, `⌕`) e para os testes de banco que
 estouram 5 s no CI; decidir com o dono quando a `claude/eager-tesla-ab5qmm` vai para a `main`.
+
+## WhatsApp local com whatsmiau, fatia 1 (GUI-50, 18/12/2026, noite)
+
+- Série GUI-44 num só PR em rascunho, #23 (`claude/project-thread-b7448t` → `claude/eager-tesla-ab5qmm`), commits
+  por fatia. GUI-50 entrou e está In Review; GUI-44 In Progress. Spec em `docs/specs/whatsapp/01-pareamento-recebimento.md`.
+- Número a parear: o pessoal do dono. Padrões rígidos: nenhum agente responde conversa até o dono ligar uma por uma;
+  toda resposta de agente passa por aprovação; sem envio em massa; limites baixos por minuto e por dia. Pareamento e
+  envio reais ficam para o dono; tudo é testado com mocks do webhook e da API.
+- Licença do whatsmiau: Elastic License 2.0 (uso próprio ok; serviço hospedado para terceiros não). Imagem fixada por
+  digest (v1.9.0, só amd64); provedor atrás de `WhatsappProvider` (whatsmiau e fake) em `packages/engine/src/whatsapp`.
+- Migração `0053_whatsapp` com `when` 1797700000000: conferir a ordem do journal ao integrar com outras threads.
+- Compose: perfil `whatsapp`, `whatsmiau` e `redis` sem portas, rede `whatsapp` interna; liga com `WHATSMIAU_API_KEY`.
+- Falta da fatia 1: prints da tela `/whatsapp` (claro/escuro, desktop/celular) em
+  `agents-yard-telas/whatsapp/`. O e2e não tem WhatsApp configurado; para mostrar QR e conversas, o spec temporário
+  precisa de um servidor com o provedor fake (ou interceptar `/api/orgs/*/whatsapp*` no Playwright).
+
+Próxima: prints da fatia 1, depois GUI-54 (envio e resposta do agente com aprovação, liga por conversa, limites), GUI-55
+(resumos e alertas) e GUI-56 (mídia, áudio transcrito e busca), no mesmo branch e PR.
+## GUI-41 lint verde (18/12/2026, noite)
+
+- Branch `claude/gui-41-lint-verde`. Commits separados: `organizeImports` do Biome, `bun run format` (rodado até
+  estabilizar; o formatador não é idempotente em cadeias de chamadas), 6 correções manuais sem mudança de
+  comportamento e o CI com o lint completo bloqueante.
+- `bun run lint` passa (restam 122 avisos, que não reprovam). Formatação em massa: entrar antes dos outros PRs
+  abertos ou reaplicar `bun run format` por último.
+## GUI-40 banco de teste rápido (18/12/2026, noite)
+
+- Branch `claude/gui-40-testes-banco-rapidos`, spec `docs/specs/estabilidade/02-banco-de-teste-rapido.md`.
+- `createTestDb()` migra um banco modelo uma vez por processo e entrega cópias (`dumpDataDir`/`loadDataDir`
+  do PGlite): ~0,25 s por banco em vez de ~1,7 s. `createBlankPGlite()` serve os testes de migração parcial,
+  que ganharam limite próprio de 15 s (o resto segue em 5 s).
+- Medido no container: db 61 s → 17 s; teste do seed com fuso 5,5 s → 1,4 s. Engine 411/0, servidor 305/0.
+- No CI o primeiro teste de banco de cada processo ainda pagava a montagem do modelo (~5 s). Um preload do
+  `bun test` (`bunfig.toml` + `src/test-preload.ts` em db, engine e servidor) monta o modelo antes dos testes.
+## GUI-42 ícones que ainda eram texto (18/12/2026, noite)
+
+- Branch `claude/gui-42-icones-redesign`, spec `docs/specs/passo-12/20-icones-em-texto.md`.
+- Lucide no lugar de `☀` (Meu dia, lateral), `✓` (estado vazio de Tarefas), `⌕` (busca de conectores; o `::before`
+  virou `.ay-search-ico` em JSX) e dos estados de orçamento em Custos (`⚠ – ✓ ↗ ! ✕`).
+- Ficaram de propósito: as marcas de 8 px do selo do avatar e da presença (`!`, `✓`, `✕`, `z`) e o `▸` do
+  resumo de atividade. Candidatos a issue se o dono quiser.
+- Prints de antes e depois em `agents-yard-telas/icones/` nos arquivos do projeto (spec temporário revertido).
+## Frente de workflows (GUI-43: GUI-49 → GUI-51 → GUI-60 → GUI-52), iniciada 18/12/2026
+Pedido do dono: implementar as issues do Linear do roteiro (doc do roteiro ligado na GUI-43). Cada issue com
+branch, testes, PR em rascunho contra `claude/eager-tesla-ab5qmm`, link no Linear, In Progress/In Review, sem merge.
+Outras frentes em paralelo na mesma base: WhatsApp (GUI-50+), orçamento (GUI-45), CI/lint/ícones (GUI-40/41/42).
+
+GUI-49 (motor durável), branch `claude/project-thread-9sdp29`:
+- Spec `docs/specs/workflows/01-motor-duravel.md` (A1–A12).
+- Definição e linguagem de expressões fechada (sem eval) em `packages/protocol/src/workflow.ts`.
+- Tabelas `workflows`, `workflow_versions`, `workflow_runs`, `workflow_run_steps` e coluna
+  `tasks.workflow_step_id` na migração `0048_workflows.sql` (escrita à mão, sem snapshot). Risco: outra frente
+  pode criar outra 0048; quem integrar por último renumera.
+- Motor em `packages/engine/src/workflows.ts`: passos por compare-and-set com `dedupe_key` único; job
+  `workflow.step` só acorda o passo; o tick de manutenção (`processWorkflowTimers`, chamado em
+  `maintenanceTick`) reenfileira passos parados, acorda esperas vencidas, fecha passos de agente cuja tarefa
+  terminou e dispara gatilhos de horário. O nó de agente cria tarefa com `originKind 'workflow'` e
+  `workflowStepId` único (não duplica tarefa após queda).
+- Rotas em `apps/server/src/workflow-routes.ts` (registradas no fim de `createApp`): leitura para membros,
+  escrita só owner. Erro de definição devolve 400 `invalid_workflow` com `details`.
+- Fora desta fatia: editor (GUI-51), gatilhos webhook e app_event (GUI-51), nós avançados e workflow de
+  erro (GUI-52), realtime.
+- Próxima: GUI-51 (editor em lista e rotinas migradas), depois GUI-60 (canvas) e GUI-52.
+
+GUI-51 (editor em lista), branch `claude/gui-51-workflows-editor` (empilhada sobre a da GUI-49, PR #24):
+- Spec `docs/specs/workflows/02-editor-em-lista.md` (A1–A8). Decisão: rotinas continuam com tela e motor
+  próprios (disparam igual por construção); a tela de workflows lista cada rotina como workflow de um passo.
+- Modelo lista ↔ definição em `apps/web/src/workflows/model.ts` (Condição sempre no fim da sua lista; grafo com
+  junção abre só leitura). Tela em `apps/web/src/workflows/WorkflowsPage.tsx`, rotas `/workflows` e
+  `/workflows/$workflowId` (`new` cria), item na barra lateral, textos em `i18n/workflows.ts`, CSS `workflows.css`.
+- Motor: coluna `workflow_run_steps.input` (migração `0049`), `retryWorkflowStep` e rota
+  `POST /workflow-runs/:runId/steps/:stepId/retry` (409 `run_active`).
+- Prints: workflow manual com `update_snapshots` e um `prints.spec.ts` temporário (revertido logo depois);
+  PNGs em `/mnt/project-files/agents-yard-telas/workflows/`.
+- Próxima: GUI-60 (canvas) sobre esta branch, depois GUI-52.
+- Estado em 18/12/2026 23:30 UTC: PR #24 (GUI-49) e PR #27 (GUI-51) em rascunho, Linear em In Review. Sessão parou
+  pelo limite de contexto antes da GUI-60. Próxima sessão: branch nova a partir de `claude/gui-51-workflows-editor`,
+  ler a GUI-60 (canvas no desktop com `@xyflow/react`; a lista continua no celular; o canvas grava a mesma
+  definição e pode criar junções, que o editor em lista abre só para leitura), depois GUI-52.
+- CI das branches: o `lint` completo está vermelho na base (formatação antiga, GUI-41) e o teste Go
+  `TestA12TurnScheduler…` falha por tempo às vezes (GUI-38); os pacotes TS passam.
+
+GUI-60 (canvas no desktop), branch `claude/gui-60-workflows-canvas`, PR #28 (rascunho, base `claude/gui-51-workflows-editor`):
+- Spec `docs/specs/workflows/03-editor-em-canvas.md` (A1–A9). `@xyflow/react` 12 adicionado em `apps/web`.
+- Estado único do editor = grafo (`apps/web/src/workflows/graph.ts`); a lista é derivada (`graphToList`) e fica só
+  leitura quando o grafo não cabe nela. Posições no campo opcional `layout` da definição (protocolo valida).
+- Canvas em `WorkflowCanvas.tsx` (paleta, painel do nó com "Ligar a" e "Adicionar depois" para teclado, estado do
+  passo mais recente por nó, enquadra ao carregar). Abaixo de 900 px só a lista (`useWide`). Campos do nó em `parts.tsx`.
+- Testes de tela: `happyDOM.setViewport` + matchMedia falso por largura (outro teste troca o matchMedia global).
+- Prints em `/mnt/project-files/agents-yard-telas/workflows/` (`desktop-workflows-canvas-*`, `celular-workflows-editor-*`),
+  gerados pelo mesmo truque do `prints.spec.ts` temporário + revert.
+
+GUI-52 (nós avançados), branch `claude/gui-52-workflows-nos-avancados`, PR #30 (rascunho, base a branch da GUI-60):
+- Spec `docs/specs/workflows/04-nos-avancados.md` (A1–A8). Migração `0050_workflow_advanced_nodes.sql`.
+- Motor: `forEach` e `subworkflow` abrem execuções filhas (`startRunTx`, `parent_step_id`, `depth`, `item_index` único);
+  `join` tem um passo por execução (`<run>:join:<nó>`) e acumula `input.arrivals`; `retry` cria passo novo com
+  `attempt + 1` e `wait_until`; `onError: 'continue'` segue pelas arestas `branch: 'error'`; `errorWorkflowId` inicia
+  execução `trigger_kind = 'error'` quando uma execução de topo falha. Condição lê também `step.input`.
+- Ids de nó só aceitam minúsculas: o canvas usa os prefixos `each-`, `sub-`, `join-`.
+- Fora: Decidir com IA, Ferramenta, Aprovação humana e Mensagem (pedem issue própria; perguntar ao dono antes de criar).
+- Estado em 19/12/2026 00:10 UTC: frente de workflows da GUI-43 com as 4 fatias em PR (#24 → #27 → #28 → #30), Linear em
+  In Review. Merge é do dono, na ordem da pilha. Conflito previsto: migração 0048 do orçamento (#22) vs. 0048–0050 daqui.
+
+GUI-68 (Decidir com IA, Ferramenta, Aprovação humana, Mensagem), branch `claude/project-thread-v3x27f`, PR #31 (rascunho, base a branch da GUI-52):
+- Spec `docs/specs/workflows/05-nos-ia-ferramenta-aprovacao-mensagem.md` (A1–A9). **Sem migração nova** (nada de 0051+).
+- Decisão: ferramentas e conectores só rodam dentro de agentes (máquina do agente, gateway, aprovações). Decidir com IA e
+  Ferramenta criam tarefa para o agente indicado como o nó Agente (`taskSpec` em `workflows.ts`). Decidir lê a última linha
+  `DECISAO: <id>` do resumo (`parseWorkflowDecision`); opção inválida falha com `invalid_decision`.
+- Aprovação humana: passo `waiting`, `waitUntil` = prazo (padrão 24 h, até 7 dias), pedido guardado em `output.approval` até
+  decidirem. Aparece em `GET /approvals/pending` (`kind: 'workflow'`, `channelId`/`agent` nulos) e é decidida por
+  `POST /approvals/:id/decision` (id = passo; só `decision`, sem `validity`/`rememberRule`). Quem decide: owner ou criador do
+  workflow. Vencido segue por `denied` com `decision: 'expired'`. A tabela `approvals` não foi tocada (exige run de agente).
+- Mensagem: `app` grava mensagem de sistema no canal da org (real, interna); `whatsapp` chama a porta `EngineDeps.messaging`
+  (`WorkflowMessageSender`), que o servidor **ainda não liga**: sem ela o passo falha `channel_unavailable`. A GUI-54 liga a
+  porta e aplica "liberar conversa por conversa" (`blocked` → `conversation_not_enabled`). Chave de deduplicação = id do passo.
+- Setas: `WorkflowEdge.branch` virou `string`; Decidir usa o id da opção, Aprovação `approved`/`denied`. O editor em lista abre
+  só leitura quando há Decidir ou Aprovação; no canvas, saídas com nome por nó (`outputsOf`) e renomear uma saída leva a seta.
+- Fora: Meu dia e push para aprovação de workflow; envio real por WhatsApp; e-mail.
+## GUI-45 orçamento que bloqueia (18/12/2026, PR #22 em rascunho, branch `claude/project-thread-zaa8gt`)
+- Spec `docs/specs/passo-12/20-orcamento-que-bloqueia.md` (R1–R9, A1–A10, notas de implementação no fim). Padrão ao
+  estourar segue `warn` (pergunta do roadmap aberta). Migração 0048 à mão; outras frentes podem ter criado outra 0048:
+  renumerar no merge se colidir.
+- Feito: motor (`budget.ts`, reserva/acerto/aborto em `execute-run.ts`), API (modo, retomar, orçamento da org), push
+  ao pausar, tela de Custos (modo, selo "Pausado" com "Retomar", orçamento da org). Suítes: db 51/0, engine 429/0,
+  server 312/0, web costs 26/0, typecheck ok.
+- CI do PR: `check` vermelho só pelo teste lento do seed (>5 s), que também falha na base; é a GUI-40.
+- Falta: prints de Custos pelo workflow (rascunho de `e2e/visual/prints.spec.ts` em
+  `/mnt/project-files/.task-notes/cmsg_01VZRJsLH9A5nRF34HDyTTpzUPDiQKV9rTxFefeEE83aYn/`; commit temporário + revert,
+  como na GUI-37) em `/mnt/project-files/agents-yard-telas/orcamento/`; push com título próprio exige um tipo novo em
+  `apps/web/src/sw/notification.ts` (hoje sai como `blocked`); limite por tempo de turno para cérebros sem custo;
+  orçamento por execução de workflow quando a GUI-49 existir.
+## GUI-46 Agents Yard como servidor MCP (sessão de 18/12/2026, noite)
+
+- Branch `claude/project-thread-g847mn` a partir da `claude/eager-tesla-ab5qmm` (3e3de4b); PR em rascunho contra
+  ela. Specs `docs/specs/mcp/01-servidor-mcp.md` (R1–R9, A1–A10) e `02-tela-de-tokens.md` (R1–R5, A1–A5).
+- **Migração 0053** (`mcp_access_tokens`, `when` 1798300000000). Número escolhido de propósito: as frentes abertas já
+  usam 0048 (workflows, WhatsApp e orçamento, cada uma a sua) e 0049 (workflows). Ao integrar, o journal conflita
+  só por posição; manter a 0053 por último (o `when` dela é maior que o das outras).
+- Servidor: `apps/server/src/mcp-server.ts`. `POST /mcp` é MCP "Streamable HTTP" sem estado (JSON-RPC escrito à
+  mão, como o `runner/mcp.go`; sem SDK novo). Token pessoal `ay_pat_…` (só o SHA-256 no banco), escopos `read`,
+  `tasks:create`, `workflows:run`, `approvals:decide`; padrão `read` + `tasks:create`. Ferramentas: `list_agents`,
+  `list_tasks`, `get_task`, `create_task`, `my_day`, `list_pending_approvals`, `decide_approval`. Cada uma chama a
+  rota REST por dentro (`app.fetch` com um principal num `WeakSet`, que ninguém de fora forja); o middleware de
+  `/api/*` aceita esse principal como sessão, limita à org do token e pula só a checagem de `Origin`.
+  Rotas de token (`/api/orgs/:orgId/mcp-tokens`) só com sessão do navegador; cada membro vê e revoga os seus.
+- Web: aba "Servidor MCP" (`?tab=mcp`) em Conexões, `apps/web/src/mcp/`. Mostra o endereço, lista e revoga tokens,
+  cria com escopos e mostra o token uma vez com o comando `claude mcp add --transport http …`. Textos em
+  `i18n/mcpServer.ts`. Testes antigos que fixavam 6 abas passaram a 7.
+- Verde: server 315/0 (inclui `mcp-server.test.ts` 10/0), web das pastas pages/push/mcp 436/0, db 48/0, typecheck
+  da raiz. Conferido de ponta a ponta com o cliente oficial `@modelcontextprotocol/sdk` (instalado fora do repo):
+  conecta, lista as 7 ferramentas, cria tarefa, lê concluída e recebe o erro de escopo.
+- Fora: ferramenta `run_workflow` (o escopo existe; falta o motor da GUI-49 entrar na base); OAuth do MCP;
+  Claude Code real não foi rodado contra um servidor no ar (só o SDK).
+- Prints (claro e escuro, desktop e celular) em `agents-yard-telas/mcp/` nos arquivos do projeto, gerados pelo
+  workflow manual com um spec temporário já removido. Os primeiros mostraram as etiquetas de escopo como "create" e
+  "decide": chave com ":" vira namespace no i18next; as chaves agora usam "_" (teste cobre).
+- Conflito provável ao integrar: `app.ts` (3 trechos no middleware e uma linha `registerMcpRoutes`), fim do
+  `schema.ts`, `_journal.json`, `i18n/index.ts`, `settings.css` (bloco no fim) e `SettingsPage.tsx`.
+
+## Integração dos PRs #21 a #31 (21/12/2026)
+- Entraram na `claude/eager-tesla-ab5qmm` (main intocada), nesta ordem: #26 (lint), #21 (banco de teste rápido),
+  #25 (ícones), workflows #24 → #27 → #28 → #30 → #31, #22 (orçamento) e #29 (servidor MCP). O #23 (WhatsApp)
+  ficou de fora: a sessão dele rebaseia sobre a base nova.
+- Migrações renumeradas: workflows ficam com 0048–0050; `0048_budget_enforcement` virou **0051** (idx 51,
+  `when` 1797700300000); `0053_mcp_access_tokens` virou **0052** (idx 52, `when` 1797700400000). O WhatsApp
+  (#23) deve usar 0053 em diante ao rebasear. Notas antigas acima que citam 0048 (orçamento) ou 0053 (MCP)
+  estão desatualizadas.
+- Conflitos: formatação do #26 contra o resto (resolvido formatando os dois lados e fazendo o merge de 3
+  vias); imports/exports do orçamento junto dos workflows em `engine/src/index.ts`, `server/src/app.ts` e
+  `execute-run.ts`; ícones lucide (#25) e estados de bloqueio (#22) no `CostsPage.tsx` (o `StatusIcon` recebe o
+  `status` calculado pelo #22); tabelas de workflows, orçamento e MCP somadas no fim do `schema.ts`.
+- Verde no HEAD: typecheck da raiz, `bun run lint` (0 erros, só avisos), protocol 16, providers 7, ui 36,
+  db 56, web 1372, engine 462, server 324, `e2e/lib` 25, Go ok (o A12 instável não apareceu). Nenhuma falha de
+  tempo desta vez.
+- Pendente opcional: a ferramenta "disparar workflow" do servidor MCP (adiada no #29 até o #24 entrar).
+- CI da base (run 50705119078): `e2e` verde; `check` vermelho só pelo teste Go A12 (falhou nas duas tentativas;
+  passa localmente). Antes ele ficava escondido porque o CI parava nos testes de banco lentos. Aberta a
+  **GUI-69** (Backlog, label claude) com o diagnóstico.
+- PRs #28, #30 e #31 apontavam para branches empilhadas; o conteúdo está todo na base, então foram fechados
+  (o GitHub não deixa retargetá-los sem commits novos). Linear: GUI-40/41/42/45/46/49/51/52/60/68 e a mãe
+  GUI-43 em Done.
+
+## GUI-69 · A12 do runner no CI (sessão de 21/12/2026)
+- Spec `docs/specs/estabilidade/03-a12-no-ci.md`. Causa medida no próprio runner do GitHub com um traço
+  temporário: `ubuntu-latest` é Ubuntu 26.04, com coreutils do uutils 0.10, cujo `mkdir` não é atômico (dois
+  processos simultâneos podem criar a mesma pasta; 70/400 pares). A trava do CLI falso do A12 era esse
+  `mkdir`, então nunca acusava sobreposição; o agendador estava certo.
+- Correção: o CLI falso do A12 é o próprio binário de teste (`TestA12FakeClaudeProcess`, via script que só faz
+  `exec`), com trava `os.Mkdir` e encontro por `os.ReadDir`. Em falha o teste mostra o traço do CLI falso.
+- Provas: no runner do GitHub (uutils 0.10), workflow temporário já removido: `-count=50 -race` 50/50, `-cpu 1`
+  20/20, pacote `-count=3` verde (o teste antigo falhou 5/5 ali). Local: as mesmas contagens, e com uutils 0.10 no PATH; o teste
+  antigo falha com o uutils 0.10 local; com as duas camadas de série desligadas o novo acusa "same session
+  overlapped".
+- Lição para outros testes com CLI falso em `sh`: no CI as ferramentas são uutils; não usar `mkdir`/`ls`
+  como trava ou contador entre processos.
+
+Próxima: WhatsApp (GUI-54/55/56 sobre o #23 rebaseado), depois a fase "Próximo" (GUI-53, 61, 62) e o resto
+do backlog que dependia dos workflows.
+
+## WhatsApp, fatias 2 e 3 (GUI-54 e GUI-55, 21/12/2026, madrugada)
+
+- PR em rascunho **#32** (`claude/project-thread-pfxe2h` → `claude/eager-tesla-ab5qmm`). Ele já contém os commits
+  do #23 (fatia 1) e o merge da base integrada; o #23 ficou para trás (não deu para empurrar no ramo dele) e pode ser
+  fechado quando o #32 entrar. GUI-54 e GUI-55 em In Review; GUI-56 In Progress, sem código ainda.
+- Migrações renumeradas depois da integração: `0053_whatsapp`, `0054_whatsapp_agents`, `0055_whatsapp_digest`
+  (`when` 1797800000000, …100000, …200000). A base tem workflows 0048–0050, orçamento 0051 e MCP 0052.
+- GUI-54 (spec `docs/specs/whatsapp/02-envio-e-agente.md`): fila `whatsapp_outbox` com limites (6/min, 200/dia,
+  `WHATSAPP_SEND_PER_MINUTE`/`_PER_DAY`), envio agendado, dono por conversa (`owner_kind`, `owner_agent_id`) e acesso
+  dos agentes (`agent_access` none/approval/auto, padrão none), memória do contato (`whatsapp_contacts.notes`).
+  Mensagem do contato numa conversa de agente empurra `reply_due_at` (8 s); `processWhatsappAgentReplies` cria uma
+  tarefa `app_event` escondida com o histórico em `eventContext`. Ferramentas `whatsapp_send_text`,
+  `whatsapp_mark_read`, `whatsapp_read_conversation` em `packages/engine/src/whatsapp/agent-tools.ts`; política pura
+  em `policy.ts`; aprovação com `decider_scope = owner`; a fila promove a aprovação aprovada no próximo ciclo (o
+  gateway não mexe em `decideApproval`). Servidor: `apps/server/src/whatsapp/worker.ts` roda a cada 3 s e as rotas
+  chamam `kick`. Provedor: `sendText`/`markRead` no formato da Evolution API v2 — **conferir com o whatsmiau real**.
+- GUI-55 (spec `docs/specs/whatsapp/03-resumos-e-avisos.md`): `classifyWhatsappAttention` (sem modelo) marca
+  `whatsapp_messages.attention`; o webhook publica `whatsapp.attention` e o despachante de push manda aos donos
+  (kind `whatsapp`, preferência `notify_whatsapp`, um por conversa a cada 5 min). Conversa privada (`is_private`)
+  desliga agentes e fica fora de rotinas, tarefas, classificador, push e resumo. Resumo do dia
+  (`buildWhatsappDigest`, sem modelo) em `GET /whatsapp/digest` com `ready` pela `digest_hour` no fuso da org;
+  cartão "WhatsApp hoje" no Meu dia (`apps/web/src/whatsapp/DigestCard.tsx`). Resumo a pedido: o agente lê conversa
+  sem acesso quando a execução nasceu de mensagem do próprio dono (menção, DM, chefe).
+- A tela abre a conversa por `?c=<id>` (usado pelo push e pelo Meu dia).
+- Suítes verdes no container: engine whatsapp 54 + gateway 122, db 59, server whatsapp e push, web 1337+ (whatsapp,
+  sw, push, pages 410). Typecheck da raiz ok.
+
+Próxima, nesta ordem: (1) prints da tela `/whatsapp` (claro/escuro, desktop/celular) em
+`agents-yard-telas/whatsapp/` pelo workflow manual com spec temporário e API interceptada (conversa com dono
+agente, fila pendente, motivo marcado, caixa de envio, cartão do Meu dia); (2) GUI-56: mídia (decidir guardar em
+disco local num volume do servidor, baixar pelo provedor, `whatsapp_send_media`, envio de imagem pela tela),
+transcrição local com whisper.cpp atrás de uma interface `Transcriber` (perfil do compose, fake nos testes) e busca
+(`whatsapp_search` usando `semantic.ts`/pgvector, sem conversas privadas), no mesmo PR #32 e migração 0056.
+
+## WhatsApp, fatia 4 (GUI-56, 21/12/2026)
+
+- Ramo `claude/project-thread-8ya5n2`, empilhado sobre o do PR #32 (`claude/project-thread-pfxe2h`); PR em
+  rascunho contra esse ramo, só com a GUI-56 (esta sessão só podia publicar no próprio ramo). Merge é do dono.
+- Spec `docs/specs/whatsapp/04-midia-audio-busca.md` (R1–R7, A1–A9). Migração `0056_whatsapp_media`
+  (`when` 1797800300000): mídia e transcrição em `whatsapp_messages`, `kind = media` na fila e tipo
+  `whatsapp_message` em `semantic_chunks` (o `recall` não enxerga). Próxima livre: 0057.
+- Engine: `media.ts` (disco local `WHATSAPP_MEDIA_DIR`, chaves `org/id`; `createWhisperCppTranscriber` com
+  `ffmpeg` + `whisper-cli`; `processWhatsappMedia` baixa até 16 MiB, 3 tentativas, depois transcreve e
+  reclassifica), `search.ts` (índice + busca semântica e por palavra; privada sai do índice ao virar privada),
+  ferramentas `whatsapp_send_media` (reenvia arquivo já guardado) e `whatsapp_search`. Resposta do agente espera
+  transcrição pendente por até 2 min. Histórico importado não baixa mídia.
+- Servidor: rotas `POST /whatsapp/conversations/:id/media` (JSON base64, lista de MIME sem SVG/HTML),
+  `GET /whatsapp/messages/:id/media` (nosniff, CSP sandbox, download fora de imagem/áudio/vídeo) e
+  `GET /whatsapp/search`; o ciclo de 3 s roda mídia antes da fila. Compose: volume `whatsapp_media`.
+  Transcrição só com `WHISPER_MODEL` e `whisper-cli`/`ffmpeg` no servidor: a imagem Docker ainda não traz
+  os dois (sem eles, áudio fica com status `unavailable`).
+- Provedor: `downloadMedia` (`/v1/chat/getBase64FromMediaMessage`) e `sendMedia` (`/v1/message/sendMedia`) no
+  formato da Evolution API v2; a documentação do whatsmiau não foi encontrada para confirmar. Conferir antes de
+  usar o número.
+- Lint inteiro zerado (formatação antiga do WhatsApp e de push/rotinas). Suítes: db 59, engine 530, servidor 343,
+  web 1385, todas verdes; typecheck da raiz ok.
+- Prints: `prints.spec.ts` temporário + passo de base64 no log do workflow manual (revertidos); PNGs em
+  `agents-yard-telas/whatsapp/` nos arquivos do projeto.
+
+## Integração dos PRs #32, #33 e #34 (21/12/2026)
+- Entraram na `claude/eager-tesla-ab5qmm` (main intocada), nesta ordem, sem conflitos: #32 (WhatsApp GUI-54/55, já com
+  o #23), #33 (WhatsApp GUI-56, empilhado no #32) e #34 (A12 do runner estável no CI, GUI-69).
+- Migrações do WhatsApp: 0053_whatsapp, 0054_whatsapp_agents, 0055_whatsapp_digest, 0056_whatsapp_media, depois da
+  0052 do MCP. Próxima livre: 0057.
+- Verde no HEAD local: `bun run lint` (0 erros, só avisos), typecheck da raiz, protocol 16, ui 36, db 59, web 1384,
+  engine 530, server 343, `e2e/lib` 25, Go ok (A12 incluso).
+- PRs #23, #32, #33 e #34 fechados com o link do merge; Linear GUI-44/50/54/55/56/69 em Done.
+- Antes de usar o WhatsApp de verdade (fora desta integração): testar o formato do envio de mídia numa instância real do
+  whatsmiau (seguimos a Evolution API v2) e pôr whisper.cpp + ffmpeg na imagem do servidor. O pareamento é do dono.
+
+Próxima: fase "Próximo" (GUI-53, 61, 62) e o resto do backlog que dependia dos workflows e do WhatsApp. As notas
+"Próxima" das seções acima já foram cumpridas.

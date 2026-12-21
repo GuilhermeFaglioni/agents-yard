@@ -19,11 +19,17 @@ it('A1: migração 0046 cria a extensão vector, a tabela semantic_chunks e o í
     const indexes = (await db.execute(
       sql`select indexname, indexdef from pg_indexes where schemaname = 'public' and tablename = 'semantic_chunks'`,
     )) as Rows<{ indexname: string; indexdef: string }>;
-    const hnsw = indexes.rows.find((row) => row.indexname === 'semantic_chunks_embedding_hnsw');
+    const hnsw = indexes.rows.find(
+      (row) => row.indexname === 'semantic_chunks_embedding_hnsw',
+    );
     expect(hnsw?.indexdef).toContain('USING hnsw');
     expect(hnsw?.indexdef).toContain('vector_cosine_ops');
     expect(indexes.rows.map((row) => row.indexname)).toEqual(
-      expect.arrayContaining(['semantic_chunks_org_kind_idx', 'semantic_chunks_channel_idx', 'semantic_chunks_source_unique']),
+      expect.arrayContaining([
+        'semantic_chunks_org_kind_idx',
+        'semantic_chunks_channel_idx',
+        'semantic_chunks_source_unique',
+      ]),
     );
   } finally {
     await db.$client.close();
@@ -34,8 +40,11 @@ it('A1: a CHECK de source_kind recusa tipo desconhecido e a distância de cossen
   const db = await createTestDb();
   try {
     const orgId = newId();
-    await db.execute(sql`insert into organizations (id, name, slug) values (${orgId}, 'Org', ${orgId})`);
-    const vec = (first: number) => `[${[first, ...Array(255).fill(0)].join(',')}]`;
+    await db.execute(
+      sql`insert into organizations (id, name, slug) values (${orgId}, 'Org', ${orgId})`,
+    );
+    const vec = (first: number) =>
+      `[${[first, ...Array(255).fill(0)].join(',')}]`;
     const insert = (kind: string, embedding: string) =>
       db.execute(sql`insert into semantic_chunks (id, org_id, source_kind, source_id, chunk, content, content_hash, embedder, embedding, source_created_at)
         values (${newId()}, ${orgId}, ${kind}, ${newId()}, 0, 'texto', 'h', 'test', ${embedding}::vector, now())`);

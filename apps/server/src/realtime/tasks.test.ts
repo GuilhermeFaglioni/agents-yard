@@ -360,10 +360,23 @@ it('passo 9 03: realtime filters checkups and result_only while publishing task 
   });
   const eventBus = createMemoryEventBus();
   let loadedMessage: MessageDTO & { metadata?: { checkup?: boolean } } = {
-    id: newId(), channelId: null, body: 'Check-up: fabricated by agent', hop: 0,
-    createdAt: new Date().toISOString(), clientId: null, rootMessageId: null,
-    taskId, taskRef: null, sentByTask: null,
-    author: { kind: 'agent', id: agentId, name: 'Reviewer', handle: 'reviewer', avatar: null },
+    id: newId(),
+    channelId: null,
+    body: 'Check-up: fabricated by agent',
+    hop: 0,
+    createdAt: new Date().toISOString(),
+    clientId: null,
+    rootMessageId: null,
+    taskId,
+    taskRef: null,
+    sentByTask: null,
+    author: {
+      kind: 'agent',
+      id: agentId,
+      name: 'Reviewer',
+      handle: 'reviewer',
+      avatar: null,
+    },
     runId,
   };
   const realtime = createBrowserRealtime({
@@ -462,33 +475,126 @@ it('passo 9 03: realtime filters checkups and result_only while publishing task 
     expect(events[2]).toMatchObject({ taskId, question: { taskId } });
   }
   const priorFrameCount = creatorFrames.length;
-  await eventBus.publish({ type: 'message.created', orgId, channelId: null, messageId: loadedMessage.id, taskId });
+  await eventBus.publish({
+    type: 'message.created',
+    orgId,
+    channelId: null,
+    messageId: loadedMessage.id,
+    taskId,
+  });
   expect(creatorFrames).toHaveLength(priorFrameCount);
-  loadedMessage = { ...loadedMessage, id: newId(), body: 'Check-up: persisted summary', author: { kind: 'system' }, metadata: { checkup: true } };
-  await eventBus.publish({ type: 'message.created', orgId, channelId: null, messageId: loadedMessage.id, taskId });
-  expect(JSON.parse(creatorFrames.at(-1) ?? 'null')).toMatchObject({ type: 'message.created', message: { metadata: { checkup: true } } });
+  loadedMessage = {
+    ...loadedMessage,
+    id: newId(),
+    body: 'Check-up: persisted summary',
+    author: { kind: 'system' },
+    metadata: { checkup: true },
+  };
+  await eventBus.publish({
+    type: 'message.created',
+    orgId,
+    channelId: null,
+    messageId: loadedMessage.id,
+    taskId,
+  });
+  expect(JSON.parse(creatorFrames.at(-1) ?? 'null')).toMatchObject({
+    type: 'message.created',
+    message: { metadata: { checkup: true } },
+  });
   // âncora "Tarefa: …" (mensagem do sistema sem metadata.checkup): chega ao vivo em check-ups e só resultado
-  const anchor = (id: string): typeof loadedMessage => ({ ...loadedMessage, id, body: 'Tarefa: Channel-less review', author: { kind: 'system' }, metadata: {} });
+  const anchor = (id: string): typeof loadedMessage => ({
+    ...loadedMessage,
+    id,
+    body: 'Tarefa: Channel-less review',
+    author: { kind: 'system' },
+    metadata: {},
+  });
   loadedMessage = anchor(newId());
-  await eventBus.publish({ type: 'message.created', orgId, channelId: null, messageId: loadedMessage.id, taskId });
-  expect(JSON.parse(creatorFrames.at(-1) ?? 'null')).toMatchObject({ type: 'message.created', message: { body: 'Tarefa: Channel-less review' } });
-  await db.update(schema.tasks).set({ followUp: 'result_only' }).where(eq(schema.tasks.id, taskId));
+  await eventBus.publish({
+    type: 'message.created',
+    orgId,
+    channelId: null,
+    messageId: loadedMessage.id,
+    taskId,
+  });
+  expect(JSON.parse(creatorFrames.at(-1) ?? 'null')).toMatchObject({
+    type: 'message.created',
+    message: { body: 'Tarefa: Channel-less review' },
+  });
+  await db
+    .update(schema.tasks)
+    .set({ followUp: 'result_only' })
+    .where(eq(schema.tasks.id, taskId));
   loadedMessage = anchor(newId());
-  await eventBus.publish({ type: 'message.created', orgId, channelId: null, messageId: loadedMessage.id, taskId });
-  expect(JSON.parse(creatorFrames.at(-1) ?? 'null')).toMatchObject({ type: 'message.created', message: { id: loadedMessage.id } });
-  loadedMessage = { ...loadedMessage, id: newId(), body: 'Check-up: hidden in result_only', metadata: { checkup: true } };
+  await eventBus.publish({
+    type: 'message.created',
+    orgId,
+    channelId: null,
+    messageId: loadedMessage.id,
+    taskId,
+  });
+  expect(JSON.parse(creatorFrames.at(-1) ?? 'null')).toMatchObject({
+    type: 'message.created',
+    message: { id: loadedMessage.id },
+  });
+  loadedMessage = {
+    ...loadedMessage,
+    id: newId(),
+    body: 'Check-up: hidden in result_only',
+    metadata: { checkup: true },
+  };
   const beforeHiddenCheckup = creatorFrames.length;
-  await eventBus.publish({ type: 'message.created', orgId, channelId: null, messageId: loadedMessage.id, taskId });
+  await eventBus.publish({
+    type: 'message.created',
+    orgId,
+    channelId: null,
+    messageId: loadedMessage.id,
+    taskId,
+  });
   expect(creatorFrames).toHaveLength(beforeHiddenCheckup);
   const afterCheckup = creatorFrames.length;
-  loadedMessage = { ...loadedMessage, id: newId(), body: 'Intermediate output', author: { kind: 'agent', id: agentId, name: 'Reviewer', handle: 'reviewer', avatar: null } };
-  await eventBus.publish({ type: 'message.created', orgId, channelId: null, messageId: loadedMessage.id, taskId });
+  loadedMessage = {
+    ...loadedMessage,
+    id: newId(),
+    body: 'Intermediate output',
+    author: {
+      kind: 'agent',
+      id: agentId,
+      name: 'Reviewer',
+      handle: 'reviewer',
+      avatar: null,
+    },
+  };
+  await eventBus.publish({
+    type: 'message.created',
+    orgId,
+    channelId: null,
+    messageId: loadedMessage.id,
+    taskId,
+  });
   expect(creatorFrames).toHaveLength(afterCheckup);
   await realtime.publishStep({
     type: 'run.step',
-    step: { runId, channelId: null, taskId, seq: 2, kind: 'tool_result', toolUseId: 'tool-2', name: null, agent: null, task: null, summary: 'State changed', ok: true, createdAt: new Date().toISOString() },
+    step: {
+      runId,
+      channelId: null,
+      taskId,
+      seq: 2,
+      kind: 'tool_result',
+      toolUseId: 'tool-2',
+      name: null,
+      agent: null,
+      task: null,
+      summary: 'State changed',
+      ok: true,
+      createdAt: new Date().toISOString(),
+    },
   });
-  expect(JSON.parse(creatorFrames.at(-1) ?? 'null')).toMatchObject({ type: 'task.runs.updated', taskId, runId });
+  expect(JSON.parse(creatorFrames.at(-1) ?? 'null')).toMatchObject({
+    type: 'task.runs.updated',
+    taskId,
+    runId,
+  });
   realtime.close(creatorSocket);
   realtime.close(peerSocket);
   await realtime.closeAll();
@@ -700,7 +806,12 @@ it('passo 9 fix-web: forwards agent.rule.updated (ids only) to every browser of 
     trustedOrigins: ['http://localhost:3000'],
     rateLimit: false,
   });
-  const realtime = createBrowserRealtime({ db, auth, eventBus, engine: {} as never });
+  const realtime = createBrowserRealtime({
+    db,
+    auth,
+    eventBus,
+    engine: {} as never,
+  });
   await realtime.ready;
   const frames: string[] = [];
   const socket = { send: (frame: string) => frames.push(frame), close() {} };
@@ -745,7 +856,12 @@ it('GUI-29 A4: forwards agent.goal.updated (ids only) to every browser of the or
     trustedOrigins: ['http://localhost:3000'],
     rateLimit: false,
   });
-  const realtime = createBrowserRealtime({ db, auth, eventBus, engine: {} as never });
+  const realtime = createBrowserRealtime({
+    db,
+    auth,
+    eventBus,
+    engine: {} as never,
+  });
   await realtime.ready;
   const frames: string[] = [];
   const socket = { send: (frame: string) => frames.push(frame), close() {} };

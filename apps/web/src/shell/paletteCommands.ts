@@ -46,8 +46,12 @@ export function paletteCommands({
   return [
     ...approvals.map((a) =>
       action(`review-${a.id}`, t('paletteActionReview', { title: a.title }), {
-        hint: t('paletteReviewHint', { agent: a.agent.name }),
-        href: `/channels/${a.channelId}`,
+        hint: t('paletteReviewHint', {
+          agent: a.agent?.name ?? a.workflow?.name ?? '',
+        }),
+        href: a.workflow
+          ? `/workflows/${a.workflow.id}`
+          : `/channels/${a.channelId}`,
       }),
     ),
     ...(isOwner

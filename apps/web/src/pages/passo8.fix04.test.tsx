@@ -305,18 +305,19 @@ describe('CLIs: erro em agents não prende o skeleton', () => {
   });
 });
 
+const Live = ({ api, qc }: { api: ChatApi; qc: QueryClient }) => {
+  void qc;
+  const agents = useQuery({
+    queryKey: agentsKey('o1'),
+    queryFn: () => api.agents('o1'),
+  });
+  const agent = agents.data?.find((a) => a.id === 'a1');
+  return agent ? (
+    <AgentConnectionsTab api={api} orgId="o1" agent={agent} isOwner />
+  ) : null;
+};
+
 describe('AgentConnectionsTab', () => {
-  const Live = ({ api, qc }: { api: ChatApi; qc: QueryClient }) => {
-    void qc;
-    const agents = useQuery({
-      queryKey: agentsKey('o1'),
-      queryFn: () => api.agents('o1'),
-    });
-    const agent = agents.data?.find((a) => a.id === 'a1');
-    return agent ? (
-      <AgentConnectionsTab api={api} orgId="o1" agent={agent} isOwner />
-    ) : null;
-  };
   const mountLive = (api: ChatApi) => {
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false } },

@@ -54,29 +54,25 @@ async function fixture(embedder?: Embedder) {
   await db
     .insert(schema.channelMembers)
     .values({ id: newId(), orgId, channelId, memberId });
-  await db
-    .insert(schema.agents)
-    .values({
-      id: agentId,
-      orgId,
-      name: 'Yardie',
-      handle: 'yardie',
-      instructions: '',
-      brain: 'claude_code',
-    });
+  await db.insert(schema.agents).values({
+    id: agentId,
+    orgId,
+    name: 'Yardie',
+    handle: 'yardie',
+    instructions: '',
+    brain: 'claude_code',
+  });
   const insertMessage = async (body: string, channel: string) => {
     const id = newId();
-    await db
-      .insert(schema.messages)
-      .values({
-        id,
-        orgId,
-        channelId: channel,
-        authorKind: 'member',
-        authorMemberId: memberId,
-        body,
-        hop: 0,
-      });
+    await db.insert(schema.messages).values({
+      id,
+      orgId,
+      channelId: channel,
+      authorKind: 'member',
+      authorMemberId: memberId,
+      body,
+      hop: 0,
+    });
     return id;
   };
   return {
@@ -105,15 +101,13 @@ it('A9: a rota valida q, recusa quem não é da org e devolve só o que a pessoa
     f.secretChannelId,
   );
   const ruleId = newId();
-  await f.db
-    .insert(schema.agentRules)
-    .values({
-      id: ruleId,
-      orgId: f.orgId,
-      agentId: f.agentId,
-      text: 'Contratos de fornecedor sempre passam pelo jurídico',
-      source: 'human_message',
-    });
+  await f.db.insert(schema.agentRules).values({
+    id: ruleId,
+    orgId: f.orgId,
+    agentId: f.agentId,
+    text: 'Contratos de fornecedor sempre passam pelo jurídico',
+    source: 'human_message',
+  });
   const base = `/api/orgs/${f.orgId}/search/semantic`;
 
   expect((await get(f.app, `${base}?q=a`, f.owner.cookie)).status).toBe(400);

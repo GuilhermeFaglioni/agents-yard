@@ -1,3 +1,4 @@
+import type { WhatsappServerEvent } from '../whatsapp/types';
 export type RunErrorCode =
   | 'machine_offline'
   | 'cli_missing'
@@ -11,7 +12,8 @@ export type RunErrorCode =
   | 'empty_reply'
   | 'unknown'
   | 'stale'
-  | 'help_timeout';
+  | 'help_timeout'
+  | 'budget_exceeded';
 
 import type { ScreenServerEvent } from '../screen/types';
 
@@ -156,6 +158,8 @@ export type AgentDTO = {
   /** Passo 10 R1. */
   browserEnabled?: boolean;
   desktopEnabled?: boolean;
+  /** Passo 12 · 20: pausado pelo orçamento no mês corrente. */
+  budgetPaused?: boolean;
 };
 
 /** GUI-24: detalhe do que o agente faz agora (ausente em servidor anterior). */
@@ -510,6 +514,12 @@ export type TeamEvent =
   | { type: 'agent.updated'; agent: AgentDTO }
   | { type: 'agent.deleted'; agentId: string }
   | { type: 'agent.activity'; agentId: string; activity: AgentActivity }
+  /** Passo 12 · 20: o motor pausou o agente por orçamento. */
+  | {
+      type: 'agent.budget_paused';
+      agentId: string;
+      scope: 'agent' | 'run' | 'org';
+    }
   | { type: 'team.updated'; team: TeamDTO }
   | { type: 'team.deleted'; teamId: string };
 
@@ -844,13 +854,17 @@ export type ServerEvent =
   | RoutineEvent
   | TaskOverdueEvent
   | ConnectionEvent
-  | ScreenServerEvent;
+  | ScreenServerEvent
+  | WhatsappServerEvent;
 
 export const isSkillEvent = (e: ServerEvent): e is SkillEvent =>
   e.type.startsWith('skill.');
 
 export const isRuleEvent = (e: ServerEvent): e is RuleEvent =>
   e.type === 'agent.rule.updated';
+
+export const isWhatsappEvent = (e: ServerEvent): e is WhatsappServerEvent =>
+  e.type === 'whatsapp.updated';
 
 export const isGoalEvent = (e: ServerEvent): e is GoalEvent =>
   e.type === 'agent.goal.updated';

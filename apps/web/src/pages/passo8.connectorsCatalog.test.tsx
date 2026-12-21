@@ -80,6 +80,7 @@ describe('rotas e abas', () => {
       'workspace',
       'skills',
       'connectors',
+      'mcp',
     ]);
   });
   it('tab=mcps|clis abrem Conectores filtrados; inválido cai no padrão', () => {

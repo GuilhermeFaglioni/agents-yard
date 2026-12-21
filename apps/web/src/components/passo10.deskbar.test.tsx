@@ -257,19 +257,44 @@ describe('A39 · host da barra (carga inicial e eventos)', () => {
     } as unknown as ChatApi;
     render(
       <Harness shell={false}>
-        <DesktopBarHost api={api} realtime={kit.realtime} orgId="o1" isOwner agents={agents} />
+        <DesktopBarHost
+          api={api}
+          realtime={kit.realtime}
+          orgId="o1"
+          isOwner
+          agents={agents}
+        />
       </Harness>,
     );
     await waitFor(() => expect(api.browserDesktop).toHaveBeenCalled());
     act(() =>
-      kit.emit({ type: 'desktop.session.ended', runId: 'r1', agentId: 'a3', sessionId: 's-d', endReason: 'stopped_by_user' } as never),
+      kit.emit({
+        type: 'desktop.session.ended',
+        runId: 'r1',
+        agentId: 'a3',
+        sessionId: 's-d',
+        endReason: 'stopped_by_user',
+      } as never),
     );
     await act(async () => {
       release({
-        settings: { browserEnabled: false, desktopEnabled: true, browserProfileResetAt: null },
+        settings: {
+          browserEnabled: false,
+          desktopEnabled: true,
+          browserProfileResetAt: null,
+        },
         domains: [],
         apps: [],
-        runner: { online: true, browser: { installed: true }, desktop: { platform: 'darwin', supported: true, accessibility: 'granted', screenRecording: 'granted' } },
+        runner: {
+          online: true,
+          browser: { installed: true },
+          desktop: {
+            platform: 'darwin',
+            supported: true,
+            accessibility: 'granted',
+            screenRecording: 'granted',
+          },
+        },
         activeSessions: [{ kind: 'desktop', sessionId: 's-d', runId: 'r1' }],
       });
     });

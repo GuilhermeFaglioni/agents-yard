@@ -1877,6 +1877,7 @@ export function ConnectorsSection({
         <>
           <div className="ay-cat-tools">
             <div className="ay-search">
+              <Search size={16} aria-hidden="true" className="ay-search-ico" />
               <input
                 className="ay-field"
                 type="search"

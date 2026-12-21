@@ -35,8 +35,10 @@ Esta é a fatia 1 de 5 (ver "Fatias seguintes").
 - **R2** Participantes precisam ser agentes ativos e membros do canal; o chamador não pode ser o único
   participante. Erro de validação não cria nada.
 - **R3** Ao iniciar: cria `conversations` (`active`, `round = 0`), o turno 1 do primeiro participante
-  listado que não é o chamador, o run `conversation` desse agente (gatilho = mensagem que disparou o run
-  do chamador) e enfileira o job.
+  listado que não é o chamador, uma mensagem de sistema de abertura no canal ("@chamador iniciou uma conversa com …: tema"), o run
+  `conversation` desse agente (gatilho = a mensagem de abertura, para não colidir com o índice único
+  `(trigger_message_id, agent_id)` quando a pessoa mencionou os dois agentes) e enfileira o job. O turno do
+  chamador termina em silêncio (passo `silent`), sem `empty_reply`.
 - **R4** Quando o run de um turno conclui **com mensagem**: grava `message_id` e a decisão no turno,
   avança `round`, liga o turno ao anterior (`responds_to`) e escolhe o próximo.
 - **R5** Próximo a falar (regras): se a fala @menciona exatamente um outro participante, é ele; senão,
@@ -52,7 +54,7 @@ Esta é a fatia 1 de 5 (ver "Fatias seguintes").
 
 ## Contratos
 
-### Tabelas (migração 0048, escrita à mão)
+### Tabelas (migração 0057, escrita à mão)
 
 ```
 conversations(
