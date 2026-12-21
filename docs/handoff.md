@@ -666,6 +666,12 @@ GUI-68 (Decidir com IA, Ferramenta, Aprovação humana, Mensagem), branch `claud
   db 56, web 1372, engine 462, server 324, `e2e/lib` 25, Go ok (o A12 instável não apareceu). Nenhuma falha de
   tempo desta vez.
 - Pendente opcional: a ferramenta "disparar workflow" do servidor MCP (adiada no #29 até o #24 entrar).
+- CI da base (run 50705119078): `e2e` verde; `check` vermelho só pelo teste Go A12 (falhou nas duas tentativas;
+  passa localmente). Antes ele ficava escondido porque o CI parava nos testes de banco lentos. Aberta a
+  **GUI-69** (Backlog, label claude) com o diagnóstico.
+- PRs #28, #30 e #31 apontavam para branches empilhadas; o conteúdo está todo na base, então foram fechados
+  (o GitHub não deixa retargetá-los sem commits novos). Linear: GUI-40/41/42/45/46/49/51/52/60/68 e a mãe
+  GUI-43 em Done.
 
-Próxima: WhatsApp (GUI-54/55/56 sobre o #23 rebaseado), depois a fase "Próximo" (GUI-53, 61, 62) e o resto
+Próxima: GUI-69 (A12 no CI), WhatsApp (GUI-54/55/56 sobre o #23 rebaseado), depois a fase "Próximo" (GUI-53, 61, 62) e o resto
 do backlog que dependia dos workflows.
