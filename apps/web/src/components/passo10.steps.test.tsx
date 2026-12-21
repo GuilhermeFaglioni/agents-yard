@@ -2,11 +2,13 @@ import '../testDom';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { agentStateFor } from '../chat/runState';
 import type { RunDTO, StepDTO } from '../chat/types';
-import { Harness, T } from '../testShell';
 import { liveRunOf } from '../tasks/taskFeed';
+import { Harness, T } from '../testShell';
 import { EvidenceProvider, StepsList } from './StepsList';
 
-const { cleanup, fireEvent, render, within } = await import('@testing-library/react');
+const { cleanup, fireEvent, render, within } = await import(
+  '@testing-library/react'
+);
 const screen = within(document.body);
 beforeEach(() => localStorage.clear());
 afterEach(cleanup);
@@ -37,7 +39,9 @@ const mount = (steps: StepDTO[], canSeeDesktop?: boolean) =>
 describe('A41 · evidência nos passos', () => {
   it('A41: captura do navegador mostra a miniatura da rota de evidência', () => {
     mount([step()]);
-    const img = screen.getByAltText(T('evidenceAlt_browser')) as HTMLImageElement;
+    const img = screen.getByAltText(
+      T('evidenceAlt_browser'),
+    ) as HTMLImageElement;
     expect(img.getAttribute('src')).toBe('/api/orgs/o1/runs/r1/evidence/e1');
     expect(screen.getByText(T('evidenceLabel_browser'))).toBeTruthy();
   });
@@ -73,12 +77,30 @@ describe('A41 · evidência nos passos', () => {
 
 describe('A44 · waiting_human', () => {
   const run = (status: RunDTO['status']): RunDTO =>
-    ({ id: 'r1', agentId: 'a1', channelId: 'c1', triggerMessageId: 'm', status, errorCode: null, taskId: 't1' }) as RunDTO;
+    ({
+      id: 'r1',
+      agentId: 'a1',
+      channelId: 'c1',
+      triggerMessageId: 'm',
+      status,
+      errorCode: null,
+      taskId: 't1',
+    }) as RunDTO;
   it('A44: o agente fica "aguardando" e a execução continua viva', () => {
-    expect(agentStateFor('waiting_human', false)).toEqual({ state: 'waiting', queued: false });
-    expect(liveRunOf({ t1: { messages: [], runs: { r1: run('waiting_human') } } }, 't1')?.id).toBe('r1');
+    expect(agentStateFor('waiting_human', false)).toEqual({
+      state: 'waiting',
+      queued: false,
+    });
+    expect(
+      liveRunOf(
+        { t1: { messages: [], runs: { r1: run('waiting_human') } } },
+        't1',
+      )?.id,
+    ).toBe('r1');
   });
   it('A44: rótulo da atividade da tarefa existe nos dois idiomas', () => {
-    expect(T('taskActivityRunStatus_waiting_human')).not.toBe('taskActivityRunStatus_waiting_human');
+    expect(T('taskActivityRunStatus_waiting_human')).not.toBe(
+      'taskActivityRunStatus_waiting_human',
+    );
   });
 });

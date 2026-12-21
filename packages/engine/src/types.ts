@@ -9,6 +9,8 @@ import type { JobQueue } from './queue';
 
 export const enginePackage = 'agents-yard-engine';
 export type { BrainErrorCode, BrainEvent, BrainTurnWire };
+/** Códigos de falha da run: os do cérebro mais os do próprio motor (passo 12 · 20: orçamento). */
+export type RunFailureCode = BrainErrorCode | 'budget_exceeded';
 export class EngineError extends Error {
   constructor(
     public readonly code:
@@ -127,6 +129,8 @@ export type AgentDTO = {
   /** Passo 8: ids dos MCPs e CLIs vinculados (somente ids, nunca segredos). */
   mcpServerIds: string[];
   cliToolIds: string[];
+  /** Passo 12 · 20: o motor pausou o agente por orçamento (até alguém retomar ou o mês virar). */
+  budgetPaused?: boolean;
 };
 export type ChannelDTO = {
   id: string;
@@ -246,7 +250,13 @@ export type TaskDTO = {
   dueAt: string | null;
   overdueAt: string | null;
   reminderOffsetMinutes: number;
-  originKind: 'manual' | 'routine' | 'webhook' | 'app_event' | 'agent';
+  originKind:
+    | 'manual'
+    | 'routine'
+    | 'webhook'
+    | 'app_event'
+    | 'agent'
+    | 'workflow';
   followUp: 'live' | 'checkups' | 'result_only';
   followUpInterval: 5 | 15 | 30 | 60;
   channelDisplay: 'running' | 'done' | 'message' | 'hidden';
@@ -281,6 +291,14 @@ export type MemberRef =
     };
 export type EngineEvent =
   | RunStepEvent
+  | { type: 'agent.updated'; orgId: string; agentId: string }
+  | {
+      /** Passo 12 · 20 (R2/R3): o motor pausou o agente por orçamento. */
+      type: 'agent.budget_paused';
+      orgId: string;
+      agentId: string;
+      scope: 'agent' | 'run' | 'org';
+    }
   | {
       type: 'agent.rule.updated';
       orgId: string;
@@ -432,7 +450,7 @@ export type RunDTO = {
     | 'done'
     | 'failed'
     | 'canceled';
-  errorCode: BrainErrorCode | 'stale' | 'help_timeout' | null;
+  errorCode: RunFailureCode | 'stale' | 'help_timeout' | null;
   reason:
     | 'mention'
     | 'chief'
@@ -450,6 +468,17 @@ export type RunDTO = {
 };
 export type TaskRunDTO = RunDTO & { steps: StepDTO[] };
 export type TaskRunsDTO = { rootTaskId: string; runs: TaskRunDTO[] };
+/** Porta de envio externo do nó Mensagem (GUI-68). Quem liga o WhatsApp de verdade é a GUI-54. */
+export type WorkflowMessageSender = {
+  /** `dedupeKey` é o id do passo: a porta não pode enviar duas vezes a mesma chave. */
+  send(message: {
+    orgId: string;
+    channel: 'whatsapp';
+    to: string;
+    text: string;
+    dedupeKey: string;
+  }): Promise<{ status: 'sent'; externalId: string } | { status: 'blocked' }>;
+};
 export type EngineDeps = {
   db: Db;
   queue: JobQueue;
@@ -472,6 +501,8 @@ export type EngineDeps = {
     teamId: string,
     rootTaskId: string,
   ) => Promise<void>;
+  /** Envio externo do nó Mensagem (GUI-68); sem ele o passo falha com `channel_unavailable`. */
+  messaging?: WorkflowMessageSender;
   /** Embedder da busca semântica (GUI-31); padrão: hash local. */
   embedder?: import('@agents-yard/providers').Embedder;
 };

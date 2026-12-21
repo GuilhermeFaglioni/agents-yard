@@ -72,13 +72,24 @@ export const verification = pgTable('verification', {
   createdAt: timestamp('created_at').notNull().defaultNow(),
   updatedAt: timestamp('updated_at').notNull().defaultNow(),
 });
-export const organizations = pgTable('organizations', {
-  id: text('id').primaryKey(),
-  name: text('name').notNull(),
-  slug: text('slug').notNull().unique(),
-  timezone: text('timezone').notNull().default('UTC'),
-  createdAt: timestamp('created_at').notNull().defaultNow(),
-});
+export const organizations = pgTable(
+  'organizations',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    slug: text('slug').notNull().unique(),
+    timezone: text('timezone').notNull().default('UTC'),
+    /** Passo 12 · 20: orçamento mensal da org (USD, mês no fuso da org); `null` = sem limite. */
+    monthlyBudgetUsd: numeric('monthly_budget_usd'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      'organizations_monthly_budget_check',
+      sql`${table.monthlyBudgetUsd} is null or (${table.monthlyBudgetUsd} > 0 and ${table.monthlyBudgetUsd} <= 1000000)`,
+    ),
+  ],
+);
 
 export const members = pgTable(
   'members',
@@ -245,6 +256,12 @@ export const agents = pgTable(
     }),
     monthlyBudgetUsd: numeric('monthly_budget_usd'),
     budgetAlertPercent: integer('budget_alert_percent').notNull().default(80),
+    /** Passo 12 · 20: o que o motor faz ao estourar (`warn` | `pause` | `switch_model`). */
+    budgetMode: text('budget_mode').notNull().default('warn'),
+    budgetFallbackModel: text('budget_fallback_model'),
+    runBudgetUsd: numeric('run_budget_usd'),
+    budgetPausedAt: timestamp('budget_paused_at', { withTimezone: true }),
+    budgetPausedScope: text('budget_paused_scope'),
     createdAt: createdAt(),
   },
   (table) => [
@@ -265,6 +282,18 @@ export const agents = pgTable(
     check(
       'agents_budget_alert_percent_check',
       sql`${table.budgetAlertPercent} between 1 and 100`,
+    ),
+    check(
+      'agents_budget_mode_check',
+      sql`${table.budgetMode} in ('warn', 'pause', 'switch_model')`,
+    ),
+    check(
+      'agents_run_budget_check',
+      sql`${table.runBudgetUsd} is null or (${table.runBudgetUsd} > 0 and ${table.runBudgetUsd} <= 1000000)`,
+    ),
+    check(
+      'agents_budget_paused_scope_check',
+      sql`${table.budgetPausedScope} is null or ${table.budgetPausedScope} in ('agent', 'run', 'org')`,
     ),
     check(
       'agents_name_check',
@@ -878,6 +907,7 @@ export const tasks = pgTable(
     originKind: text('origin_kind').notNull().default('manual'),
     originId: text('origin_id'),
     routineRunId: text('routine_run_id'),
+    workflowStepId: text('workflow_step_id'),
     eventDepth: integer('event_depth').notNull().default(0),
     eventContext: text('event_context'),
   },
@@ -946,9 +976,12 @@ export const tasks = pgTable(
     uniqueIndex('tasks_routine_run_unique')
       .on(table.routineRunId)
       .where(sql`${table.routineRunId} is not null`),
+    uniqueIndex('tasks_workflow_step_unique')
+      .on(table.workflowStepId)
+      .where(sql`${table.workflowStepId} is not null`),
     check(
       'tasks_origin_kind_check',
-      sql`${table.originKind} in ('manual', 'routine', 'webhook', 'app_event', 'agent')`,
+      sql`${table.originKind} in ('manual', 'routine', 'webhook', 'app_event', 'agent', 'workflow')`,
     ),
     check('tasks_event_depth_check', sql`${table.eventDepth} between 0 and 3`),
     check(
@@ -962,55 +995,95 @@ export const tasks = pgTable(
   ],
 );
 
-export const routines = pgTable('routines', {
-  id: text('id').primaryKey(),
-  orgId: text('org_id').notNull().references(() => organizations.id),
-  name: text('name').notNull(),
-  ownerKind: text('owner_kind').notNull(),
-  ownerAgentId: text('owner_agent_id').references(() => agents.id),
-  ownerTeamId: text('owner_team_id').references(() => teams.id),
-  createdByMemberId: text('created_by_member_id').notNull().references(() => members.id),
-  enabled: boolean('enabled').notNull().default(true),
-  timezone: text('timezone').notNull(),
-  scheduleKind: text('schedule_kind').notNull(),
-  cronExpression: text('cron_expression'),
-  destinationChannelId: text('destination_channel_id').references(() => channels.id),
-  taskTitle: text('task_title').notNull(),
-  taskDescription: text('task_description').notNull().default(''),
-  taskCriteria: jsonb('task_criteria').$type<string[]>().notNull(),
-  secretCiphertext: text('secret_ciphertext'),
-  eventFilter: jsonb('event_filter').$type<{
-    events?: string[];
-    teamId?: string;
-    agentId?: string;
-    assigneeId?: string;
-    channelId?: string;
-    keyword?: string;
-  }>().notNull().default({}),
-  assigneeKind: text('assignee_kind').notNull(),
-  assigneeAgentId: text('assignee_agent_id').references(() => agents.id),
-  assigneeTeamId: text('assignee_team_id').references(() => teams.id),
-  followUp: text('follow_up').notNull().default('live'),
-  followUpInterval: integer('follow_up_interval').notNull().default(15),
-  channelDisplay: text('channel_display').notNull().default('hidden'),
-  dailyLimit: integer('daily_limit').notNull().default(24),
-  lastScheduledAt: timestamp('last_scheduled_at', { withTimezone: true }),
-  nextRunAt: timestamp('next_run_at', { withTimezone: true }),
-  deletedAt: timestamp('deleted_at', { withTimezone: true }),
-  createdAt: createdAt(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-}, (table) => [
-  check('routines_owner_check', sql`(${table.ownerKind} = 'agent' and ${table.ownerAgentId} is not null and ${table.ownerTeamId} is null) or (${table.ownerKind} = 'team' and ${table.ownerAgentId} is null and ${table.ownerTeamId} is not null)`),
-  check('routines_schedule_check', sql`(${table.scheduleKind} = 'cron' and ${table.cronExpression} is not null) or (${table.scheduleKind} in ('webhook', 'app_event') and ${table.cronExpression} is null)`),
-  check('routines_daily_limit_check', sql`${table.dailyLimit} between 1 and 1000`),
-  check('routines_assignee_check', sql`(${table.assigneeKind} = 'agent' and ${table.assigneeAgentId} is not null and ${table.assigneeTeamId} is null) or (${table.assigneeKind} = 'team' and ${table.assigneeAgentId} is null and ${table.assigneeTeamId} is not null)`),
-  check('routines_follow_up_check', sql`${table.followUp} in ('live', 'checkups', 'result_only')`),
-  check('routines_follow_up_interval_check', sql`${table.followUpInterval} in (5, 15, 30, 60)`),
-  check('routines_channel_display_check', sql`${table.channelDisplay} in ('running', 'done', 'message', 'hidden')`),
-  index('routines_org_enabled_next_run_index').on(table.orgId, table.enabled, table.nextRunAt),
-  index('routines_org_owner_agent_index').on(table.orgId, table.ownerAgentId),
-  index('routines_org_owner_team_index').on(table.orgId, table.ownerTeamId),
-]);
+export const routines = pgTable(
+  'routines',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    name: text('name').notNull(),
+    ownerKind: text('owner_kind').notNull(),
+    ownerAgentId: text('owner_agent_id').references(() => agents.id),
+    ownerTeamId: text('owner_team_id').references(() => teams.id),
+    createdByMemberId: text('created_by_member_id')
+      .notNull()
+      .references(() => members.id),
+    enabled: boolean('enabled').notNull().default(true),
+    timezone: text('timezone').notNull(),
+    scheduleKind: text('schedule_kind').notNull(),
+    cronExpression: text('cron_expression'),
+    destinationChannelId: text('destination_channel_id').references(
+      () => channels.id,
+    ),
+    taskTitle: text('task_title').notNull(),
+    taskDescription: text('task_description').notNull().default(''),
+    taskCriteria: jsonb('task_criteria').$type<string[]>().notNull(),
+    secretCiphertext: text('secret_ciphertext'),
+    eventFilter: jsonb('event_filter')
+      .$type<{
+        events?: string[];
+        teamId?: string;
+        agentId?: string;
+        assigneeId?: string;
+        channelId?: string;
+        keyword?: string;
+      }>()
+      .notNull()
+      .default({}),
+    assigneeKind: text('assignee_kind').notNull(),
+    assigneeAgentId: text('assignee_agent_id').references(() => agents.id),
+    assigneeTeamId: text('assignee_team_id').references(() => teams.id),
+    followUp: text('follow_up').notNull().default('live'),
+    followUpInterval: integer('follow_up_interval').notNull().default(15),
+    channelDisplay: text('channel_display').notNull().default('hidden'),
+    dailyLimit: integer('daily_limit').notNull().default(24),
+    lastScheduledAt: timestamp('last_scheduled_at', { withTimezone: true }),
+    nextRunAt: timestamp('next_run_at', { withTimezone: true }),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      'routines_owner_check',
+      sql`(${table.ownerKind} = 'agent' and ${table.ownerAgentId} is not null and ${table.ownerTeamId} is null) or (${table.ownerKind} = 'team' and ${table.ownerAgentId} is null and ${table.ownerTeamId} is not null)`,
+    ),
+    check(
+      'routines_schedule_check',
+      sql`(${table.scheduleKind} = 'cron' and ${table.cronExpression} is not null) or (${table.scheduleKind} in ('webhook', 'app_event') and ${table.cronExpression} is null)`,
+    ),
+    check(
+      'routines_daily_limit_check',
+      sql`${table.dailyLimit} between 1 and 1000`,
+    ),
+    check(
+      'routines_assignee_check',
+      sql`(${table.assigneeKind} = 'agent' and ${table.assigneeAgentId} is not null and ${table.assigneeTeamId} is null) or (${table.assigneeKind} = 'team' and ${table.assigneeAgentId} is null and ${table.assigneeTeamId} is not null)`,
+    ),
+    check(
+      'routines_follow_up_check',
+      sql`${table.followUp} in ('live', 'checkups', 'result_only')`,
+    ),
+    check(
+      'routines_follow_up_interval_check',
+      sql`${table.followUpInterval} in (5, 15, 30, 60)`,
+    ),
+    check(
+      'routines_channel_display_check',
+      sql`${table.channelDisplay} in ('running', 'done', 'message', 'hidden')`,
+    ),
+    index('routines_org_enabled_next_run_index').on(
+      table.orgId,
+      table.enabled,
+      table.nextRunAt,
+    ),
+    index('routines_org_owner_agent_index').on(table.orgId, table.ownerAgentId),
+    index('routines_org_owner_team_index').on(table.orgId, table.ownerTeamId),
+  ],
+);
 
 export const routineRuns = pgTable(
   'routine_runs',
@@ -1360,6 +1433,33 @@ export const usageRecords = pgTable(
   ],
 );
 
+/** Passo 12 · 20: reserva de orçamento da run enquanto o turno roda; some no acerto. */
+export const budgetReservations = pgTable(
+  'budget_reservations',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    runId: text('run_id')
+      .notNull()
+      .references(() => agentRuns.id, { onDelete: 'cascade' }),
+    amountUsd: numeric('amount_usd').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('budget_reservations_run_unique').on(table.runId),
+    index('budget_reservations_org_created_index').on(
+      table.orgId,
+      table.createdAt,
+    ),
+    check('budget_reservations_amount_check', sql`${table.amountUsd} >= 0`),
+  ],
+);
+
 export const agentBrowserDomains = pgTable(
   'agent_browser_domains',
   {
@@ -1642,6 +1742,183 @@ export const pushDispatches = pgTable(
   },
   (table) => [index('push_dispatches_created_at_index').on(table.createdAt)],
 );
+
+// Workflows (GUI-49): versões imutáveis, execuções e passos duráveis.
+export const workflows = pgTable(
+  'workflows',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    name: text('name').notNull(),
+    createdByMemberId: text('created_by_member_id')
+      .notNull()
+      .references(() => members.id),
+    publishedVersionId: text('published_version_id'),
+    triggerKind: text('trigger_kind').notNull().default('manual'),
+    cronExpression: text('cron_expression'),
+    timezone: text('timezone').notNull().default('UTC'),
+    nextRunAt: timestamp('next_run_at', { withTimezone: true }),
+    enabled: boolean('enabled').notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('workflows_org_index').on(table.orgId),
+    index('workflows_next_run_index')
+      .on(table.nextRunAt)
+      .where(sql`${table.nextRunAt} is not null`),
+    check(
+      'workflows_trigger_kind_check',
+      sql`${table.triggerKind} in ('manual', 'cron')`,
+    ),
+    check(
+      'workflows_name_length_check',
+      sql`char_length(${table.name}) between 1 and 120`,
+    ),
+  ],
+);
+
+export const workflowVersions = pgTable(
+  'workflow_versions',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    workflowId: text('workflow_id')
+      .notNull()
+      .references(() => workflows.id),
+    version: integer('version').notNull(),
+    definition: jsonb('definition').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex('workflow_versions_workflow_version_unique').on(
+      table.workflowId,
+      table.version,
+    ),
+  ],
+);
+
+export const workflowRuns = pgTable(
+  'workflow_runs',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    workflowId: text('workflow_id')
+      .notNull()
+      .references(() => workflows.id),
+    versionId: text('version_id')
+      .notNull()
+      .references(() => workflowVersions.id),
+    status: text('status').notNull(),
+    triggerKind: text('trigger_kind').notNull(),
+    triggerKey: text('trigger_key'),
+    input: jsonb('input').notNull().default({}),
+    stepCount: integer('step_count').notNull().default(0),
+    errorCode: text('error_code'),
+    // GUI-52: execução filha de um passo Subworkflow ou Para cada.
+    parentStepId: text('parent_step_id'),
+    depth: integer('depth').notNull().default(0),
+    itemIndex: integer('item_index'),
+    createdAt: createdAt(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex('workflow_runs_parent_item_unique')
+      .on(table.parentStepId, table.itemIndex)
+      .where(sql`${table.parentStepId} is not null`),
+    uniqueIndex('workflow_runs_trigger_key_unique')
+      .on(table.workflowId, table.triggerKey)
+      .where(sql`${table.triggerKey} is not null`),
+    index('workflow_runs_org_workflow_created_index').on(
+      table.orgId,
+      table.workflowId,
+      table.createdAt.desc(),
+    ),
+    check(
+      'workflow_runs_status_check',
+      sql`${table.status} in ('running', 'succeeded', 'failed', 'skipped', 'canceled')`,
+    ),
+    check(
+      'workflow_runs_trigger_kind_check',
+      sql`${table.triggerKind} in ('manual', 'schedule', 'subworkflow', 'error')`,
+    ),
+  ],
+);
+
+export const workflowRunSteps = pgTable(
+  'workflow_run_steps',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    runId: text('run_id')
+      .notNull()
+      .references(() => workflowRuns.id),
+    nodeId: text('node_id').notNull(),
+    seq: integer('seq').notNull(),
+    status: text('status').notNull().default('pending'),
+    dedupeKey: text('dedupe_key').notNull(),
+    taskId: text('task_id').references(() => tasks.id),
+    waitUntil: timestamp('wait_until', { withTimezone: true }),
+    waitEvent: text('wait_event'),
+    input: jsonb('input'),
+    output: jsonb('output'),
+    errorCode: text('error_code'),
+    attempt: integer('attempt').notNull().default(1),
+    createdAt: createdAt(),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex('workflow_run_steps_dedupe_unique').on(table.dedupeKey),
+    uniqueIndex('workflow_run_steps_run_seq_unique').on(table.runId, table.seq),
+    index('workflow_run_steps_open_index')
+      .on(table.status, table.waitUntil)
+      .where(sql`${table.status} in ('pending', 'waiting')`),
+    check(
+      'workflow_run_steps_status_check',
+      sql`${table.status} in ('pending', 'waiting', 'succeeded', 'failed', 'skipped')`,
+    ),
+  ],
+);
+/** GUI-46 (spec mcp/01): token pessoal do servidor MCP, por membro, com escopos. Guarda só o hash. */
+export const mcpAccessTokens = pgTable(
+  'mcp_access_tokens',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    memberId: text('member_id').notNull(),
+    name: text('name').notNull(),
+    prefix: text('prefix').notNull(),
+    tokenHash: text('token_hash').notNull(),
+    scopes: text('scopes').array().notNull(),
+    createdAt: createdAt(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  },
+  (table) => [
+    unique('mcp_access_tokens_hash_unique').on(table.tokenHash),
+    foreignKey({
+      name: 'mcp_access_tokens_member_org_fk',
+      columns: [table.memberId, table.orgId],
+      foreignColumns: [members.id, members.orgId],
+    }).onDelete('cascade'),
+    index('mcp_access_tokens_member_index').on(table.memberId),
+  ],
+);
+
 /** WhatsApp · fatia 1 (GUI-50): uma instância do provedor (whatsmiau) por org. */
 export const whatsappInstances = pgTable(
   'whatsapp_instances',

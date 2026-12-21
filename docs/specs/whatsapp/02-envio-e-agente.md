@@ -14,7 +14,7 @@ agente até o dono liberar, uma por uma.
 
 ## Modelo de dados
 
-**R1 — Migração aditiva `whatsapp_agents`.**
+**R1 — Migração aditiva `0054_whatsapp_agents`.**
 
 - `whatsapp_conversations` ganha `owner_kind` (`none | me | agent`, padrão `none`),
   `owner_agent_id` (agente da org, obrigatório só quando `owner_kind = agent`), `agent_access`

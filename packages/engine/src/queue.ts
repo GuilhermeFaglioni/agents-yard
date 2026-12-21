@@ -24,6 +24,13 @@ export type EngineJob =
       maxAttempts?: number;
     }
   | {
+      name: 'workflow.step';
+      payload: { stepId: string };
+      jobKey: string;
+      priority: 0 | 1 | 2;
+      runAt?: Date;
+    }
+  | {
       name: 'task.follow_up.checkup';
       payload: { taskId: string; runId: string; checkpoint: number };
       jobKey: string;

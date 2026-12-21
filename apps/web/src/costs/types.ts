@@ -1,6 +1,9 @@
 /** Passo 12 · 14 (GUI-30): contrato de `GET /api/orgs/:orgId/costs` (espelha `CostReport` do engine). */
 export type CostPeriod = 'month' | 'last_month' | '7d' | '30d';
 export type BudgetStatus = 'none' | 'ok' | 'projected' | 'warning' | 'over';
+/** Passo 12 · 20: o que o motor faz quando o agente estoura um limite. */
+export type BudgetMode = 'warn' | 'pause' | 'switch_model';
+export type BudgetPauseScope = 'agent' | 'run' | 'org';
 
 export type CostTotalsDTO = {
   costUsd: number;
@@ -22,6 +25,20 @@ export type AgentBudgetDTO = {
   projectedUsd: number;
   remainingUsd: number | null;
   usedPercent: number | null;
+  status: BudgetStatus;
+  /** Passo 12 · 20 (R8). */
+  mode: BudgetMode;
+  fallbackModel: string | null;
+  runBudgetUsd: number | null;
+  /** ISO da pausa no mês corrente; `null` quando o agente roda. */
+  pausedAt: string | null;
+  pausedScope: BudgetPauseScope | null;
+};
+
+/** Passo 12 · 20: orçamento mensal da org (gasto de todos os agentes no mês). */
+export type OrgBudgetDTO = {
+  monthlyBudgetUsd: number | null;
+  spentUsd: number;
   status: BudgetStatus;
 };
 
@@ -54,16 +71,25 @@ export type CostReportDTO = {
       remainingUsd: number;
     };
     agents: AgentBudgetDTO[];
+    /** Passo 12 · 20: orçamento mensal da org. */
+    org: OrgBudgetDTO;
   };
   alerts: number;
 };
 
+/** Campos omitidos mantêm o valor gravado; `switch_model` exige `fallbackModel` (400 `invalid_budget`). */
 export type BudgetInput = {
   monthlyBudgetUsd: number | null;
   alertPercent?: number;
+  mode?: BudgetMode;
+  fallbackModel?: string | null;
+  runBudgetUsd?: number | null;
 };
 export type BudgetSettingsDTO = {
   agentId: string;
   monthlyBudgetUsd: number | null;
   alertPercent: number;
+  mode: BudgetMode;
+  fallbackModel: string | null;
+  runBudgetUsd: number | null;
 };

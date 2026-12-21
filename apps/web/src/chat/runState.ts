@@ -55,6 +55,10 @@ const texts: Record<RunErrorCode, Record<Lang, string>> = {
     'pt-BR': 'A execução parou de responder.',
     'en-US': 'The run stopped responding.',
   },
+  budget_exceeded: {
+    'pt-BR': 'O orçamento do agente estourou e ele foi pausado.',
+    'en-US': "The agent's budget ran out and it was paused.",
+  },
 };
 
 export function runErrorText(code: RunErrorCode | null, lang: Lang): string {

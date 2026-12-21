@@ -9,6 +9,7 @@ import {
   type LucideIcon,
   Plug,
   Sparkles,
+  TerminalSquare,
   UserRound,
 } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
@@ -35,6 +36,8 @@ import {
   type ThemePref,
 } from '../lib/theme';
 import { settingsTimezoneErrorKey, timeZoneOptions } from '../lib/timezones';
+import type { McpTokensApi } from '../mcp/api';
+import { McpTokensSection } from '../mcp/McpTokensSection';
 import {
   defaultNotificationsDeps,
   type NotificationsDeps,
@@ -53,6 +56,7 @@ export const SETTINGS_TABS = [
   'workspace',
   'skills',
   'connectors',
+  'mcp',
 ] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 export type ConnectorsKind = 'mcp' | 'cli';
@@ -80,6 +84,7 @@ const TAB_LABEL: Record<SettingsTab, string> = {
   workspace: 'settingsGeneral',
   skills: 'settingsSkills',
   connectors: 'settingsConnectors',
+  mcp: 'mcpTab',
 };
 const TAB_INTRO: Record<'appearance' | 'account' | 'workspace', string> = {
   appearance: 'settingsAppearanceIntro',
@@ -108,7 +113,10 @@ const GROUPS: {
   },
   {
     label: 'settingsGroupConnections',
-    items: [{ id: 'connectors', icon: Plug }],
+    items: [
+      { id: 'connectors', icon: Plug },
+      { id: 'mcp', icon: TerminalSquare },
+    ],
   },
 ];
 
@@ -294,6 +302,7 @@ export function SettingsView({
   onKind,
   onBack,
   push,
+  mcpTokens,
 }: {
   api: ChatApi;
   orgId: string;
@@ -315,6 +324,8 @@ export function SettingsView({
   onBack?: () => void;
   /** Notificações: API, navegador e oferta de instalação (padrão: os reais). */
   push?: NotificationsDeps;
+  /** Servidor MCP (GUI-46): API dos tokens (padrão: a real). */
+  mcpTokens?: McpTokensApi;
 }) {
   const { t } = useTranslation();
   const mobile = useSettingsMobile();
@@ -458,6 +469,12 @@ export function SettingsView({
                         </SettingsRow>
                       </SettingsGroup>
                     </>
+                  )}
+                  {active === 'mcp' && (
+                    <McpTokensSection
+                      orgId={orgId}
+                      {...(mcpTokens ? { api: mcpTokens } : {})}
+                    />
                   )}
                   {active === 'notifications' && (
                     <NotificationsSection

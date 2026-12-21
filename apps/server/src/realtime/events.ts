@@ -120,6 +120,13 @@ export type EventReference =
       orgId: string;
       agentId: string;
     }
+  | {
+      /** Passo 12 · 20: o motor pausou o agente por orçamento (vira push). */
+      type: 'agent.budget_paused';
+      orgId: string;
+      agentId: string;
+      scope: 'agent' | 'run' | 'org';
+    }
   | { type: 'mcp_oauth.updated'; orgId: string; mcpServerId: string }
   | {
       type: 'agent.files_migration_conflict';

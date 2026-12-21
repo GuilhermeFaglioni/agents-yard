@@ -137,7 +137,7 @@ describe('Navegação por teclado', () => {
     const tab = screen.getByRole('tab', { name: T('settingsAccount') });
     fireEvent.keyDown(tab, { key: 'Home' });
     fireEvent.keyDown(tab, { key: 'End' });
-    expect(calls).toEqual(['appearance', 'connectors']);
+    expect(calls).toEqual(['appearance', 'mcp']);
   });
   it('grupos dentro do tablist são role=presentation', () => {
     view();

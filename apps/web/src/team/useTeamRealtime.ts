@@ -102,6 +102,7 @@ export function useTeamRealtime(
           'mcpServers',
           'cliTools',
           'myDay',
+          'costs',
         ])
           void qc.invalidateQueries({ queryKey: [key, orgId] });
       },

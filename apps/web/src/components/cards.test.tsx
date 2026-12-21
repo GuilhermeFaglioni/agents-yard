@@ -39,7 +39,16 @@ const noop = () => {};
 
 describe('passo 2: cartões', () => {
   it('A6: cartão de aprovação mostra Diretório, Motivo e Risco quando existem', () => {
-    const html = render(<ApprovalCard approval={approval({ directory: '/work/agent', reason: 'Comando fora do sandbox.', risk: 'high' })} onDecide={noop} />);
+    const html = render(
+      <ApprovalCard
+        approval={approval({
+          directory: '/work/agent',
+          reason: 'Comando fora do sandbox.',
+          risk: 'high',
+        })}
+        onDecide={noop}
+      />,
+    );
     expect(html).toContain('Diretório');
     expect(html).toContain('/work/agent');
     expect(html).toContain('Motivo');

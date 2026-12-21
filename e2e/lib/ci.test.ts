@@ -14,6 +14,7 @@ type Step = {
   uses?: string;
   if?: string;
   with?: Record<string, string>;
+  'continue-on-error'?: boolean;
 };
 type Job = {
   steps: Step[];
@@ -52,11 +53,13 @@ describe('workflow do CI', () => {
     );
   });
 
-  it('A8: check roda lint do e2e (bloqueante), typecheck e testes unitários', () => {
+  it('A8: check roda o lint completo (bloqueante desde a GUI-41), typecheck e testes unitários', () => {
     const check = workflow.jobs.check as Job;
     const text = runs(check);
     expect(text).toContain('bun install --frozen-lockfile');
-    expect(text).toContain('bunx biome check e2e');
+    const lint = check.steps.find((s) => s.run === 'bun run lint');
+    expect(lint).toBeDefined();
+    expect(lint?.['continue-on-error']).toBeUndefined();
     expect(text).toContain('bun run typecheck');
     expect(text).toContain('bun run test');
     expect(

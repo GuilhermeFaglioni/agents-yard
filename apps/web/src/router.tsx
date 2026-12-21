@@ -28,6 +28,7 @@ import {
   type TasksSearch,
 } from './pages/TasksPage';
 import { WhatsappPage } from './whatsapp/WhatsappPage';
+import { WorkflowDetailPage, WorkflowsPage } from './workflows/WorkflowsPage';
 
 export type SessionInfo = { user: { id: string; name: string; email: string } };
 
@@ -156,6 +157,18 @@ const routineDetailRoute = createRoute({
   component: RoutineDetailPage,
 });
 
+const workflowsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/workflows',
+  component: WorkflowsPage,
+});
+
+const workflowDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/workflows/$workflowId',
+  component: WorkflowDetailPage,
+});
+
 const costsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/costs',
@@ -194,6 +207,8 @@ export const routeTree = rootRoute.addChildren([
     tasksRoute,
     routinesRoute,
     routineDetailRoute,
+    workflowsRoute,
+    workflowDetailRoute,
     filesRoute,
     costsRoute,
     whatsappRoute,

@@ -1,10 +1,14 @@
 import '../testDom';
 import { afterEach, describe, expect, it } from 'bun:test';
+import { QueryClient } from '@tanstack/react-query';
 import { I18nextProvider } from 'react-i18next';
-import type { ChatApi } from '../chat/api';
+import { ApiError, type ChatApi } from '../chat/api';
+import { createFakeCosts } from '../chat/fakeCosts';
+import type { AgentDTO } from '../chat/types';
 import i18n from '../i18n';
 import { passo12costs } from '../i18n/passo12costs';
 import { Sidebar } from '../shell/Sidebar';
+import { applyTeamEvent } from '../team/teamCache';
 import { Harness, T } from '../testShell';
 import { CostsView } from './CostsPage';
 import { alertList, barPercent, formatTokens, formatUsd } from './model';
@@ -44,6 +48,11 @@ const budgetRow = (
   remainingUsd: null,
   usedPercent: null,
   status: 'none',
+  mode: 'warn',
+  fallbackModel: null,
+  runBudgetUsd: null,
+  pausedAt: null,
+  pausedScope: null,
   ...over,
 });
 
@@ -99,15 +108,20 @@ const report = (over: Partial<CostReportDTO> = {}): CostReportDTO => ({
       }),
       budgetRow('a2', 'Bolt'),
     ],
+    org: { monthlyBudgetUsd: null, spentUsd: 12.5, status: 'none' },
   },
   alerts: 1,
   ...over,
 });
 
-function mount(over: Partial<ChatApi> = {}) {
+function mount(over: Partial<ChatApi> = {}, opts: { isOwner?: boolean } = {}) {
   return render(
     <Harness>
-      <CostsView api={over as ChatApi} orgId="o1" />
+      <CostsView
+        api={over as ChatApi}
+        orgId="o1"
+        isOwner={opts.isOwner ?? false}
+      />
     </Harness>,
   );
 }
@@ -226,7 +240,14 @@ describe('passo 12 · 14: página de custos', () => {
         input: unknown,
       ) => {
         saved.push([orgId, agentId, input]);
-        return { agentId, monthlyBudgetUsd: 30, alertPercent: 75 };
+        return {
+          agentId,
+          monthlyBudgetUsd: 30,
+          alertPercent: 75,
+          mode: 'warn' as const,
+          fallbackModel: null,
+          runBudgetUsd: null,
+        };
       },
     } as Partial<ChatApi>);
     fireEvent.click(
@@ -248,7 +269,16 @@ describe('passo 12 · 14: página de custos', () => {
     );
     await waitFor(() =>
       expect(saved).toEqual([
-        ['o1', 'a1', { monthlyBudgetUsd: 30, alertPercent: 75 }],
+        [
+          'o1',
+          'a1',
+          {
+            monthlyBudgetUsd: 30,
+            alertPercent: 75,
+            mode: 'warn',
+            runBudgetUsd: null,
+          },
+        ],
       ]),
     );
     await waitFor(() => expect(calls).toBe(2));
@@ -269,6 +299,9 @@ describe('passo 12 · 14: página de custos', () => {
           agentId,
           monthlyBudgetUsd: input.monthlyBudgetUsd,
           alertPercent: 80,
+          mode: 'warn' as const,
+          fallbackModel: null,
+          runBudgetUsd: null,
         };
       },
     } as Partial<ChatApi>);
@@ -292,7 +325,14 @@ describe('passo 12 · 14: página de custos', () => {
       within(dialog).getByRole('button', { name: T('costsBudgetSave') }),
     );
     await waitFor(() =>
-      expect(saved).toEqual([{ monthlyBudgetUsd: null, alertPercent: 80 }]),
+      expect(saved).toEqual([
+        {
+          monthlyBudgetUsd: null,
+          alertPercent: 80,
+          mode: 'warn',
+          runBudgetUsd: null,
+        },
+      ]),
     );
   });
 
@@ -481,5 +521,396 @@ describe('GUI-37: ícone da tela de Custos no padrão do redesign', () => {
     const link = screen.getByRole('link', { name: T('costsNav') });
     expect(link.textContent).not.toContain('¤');
     expect(link.querySelector('svg.lucide')).not.toBeNull();
+  });
+});
+
+describe('GUI-42: estados de orçamento com ícones lucide', () => {
+  it('A4: o aviso e o estado de cada agente usam ícones lucide, sem ⚠ ✓ ↗ ✕', async () => {
+    mount({
+      costs: async () =>
+        report({
+          budget: {
+            ...report().budget,
+            agents: [
+              budgetRow('a1', 'Yardie', {
+                monthlyBudgetUsd: 20,
+                spentUsd: 17,
+                projectedUsd: 30,
+                remainingUsd: 3,
+                usedPercent: 85,
+                status: 'warning',
+              }),
+              budgetRow('a2', 'Bolt', {
+                monthlyBudgetUsd: 5,
+                spentUsd: 6,
+                projectedUsd: 60,
+                remainingUsd: -1,
+                usedPercent: 120,
+                status: 'over',
+              }),
+              budgetRow('a3', 'Nina', {
+                monthlyBudgetUsd: 50,
+                spentUsd: 1,
+                projectedUsd: 2,
+                remainingUsd: 49,
+                usedPercent: 2,
+                status: 'ok',
+              }),
+            ],
+          },
+          alerts: 2,
+        }),
+    });
+    const banner = await screen.findByRole('region', {
+      name: T('costsAlertsTitle', { count: 2 }),
+    });
+    const icons = [...document.querySelectorAll('.ay-cost-alerts h3, .ico')];
+    expect(icons.length).toBeGreaterThan(3);
+    for (const el of icons)
+      expect(el.querySelector('svg.lucide')).not.toBeNull();
+    for (const glyph of ['⚠', '✓', '↗', '✕'])
+      expect(document.body.textContent).not.toContain(glyph);
+    expect(banner).toBeTruthy();
+  });
+});
+
+describe('passo 12 · 20: orçamento que bloqueia na tela de Custos (R9)', () => {
+  const blocking = () =>
+    report({
+      budget: {
+        ...report().budget,
+        agents: [
+          budgetRow('a1', 'Yardie', {
+            monthlyBudgetUsd: 20,
+            spentUsd: 21,
+            projectedUsd: 60,
+            remainingUsd: -1,
+            usedPercent: 105,
+            status: 'over',
+            mode: 'pause',
+            pausedAt: '2026-03-03T12:00:00.000Z',
+            pausedScope: 'agent',
+          }),
+          budgetRow('a2', 'Bolt', {
+            monthlyBudgetUsd: 5,
+            spentUsd: 1,
+            projectedUsd: 3,
+            remainingUsd: 4,
+            usedPercent: 20,
+            status: 'ok',
+            mode: 'switch_model',
+            fallbackModel: 'claude-haiku-5-5',
+            runBudgetUsd: 0.5,
+          }),
+          budgetRow('a3', 'Rex'),
+        ],
+        org: { monthlyBudgetUsd: 100, spentUsd: 22, status: 'ok' },
+      },
+    });
+  const budgetTable = () =>
+    screen.getByRole('table', {
+      name: T('costsBudgetTitle', { month: 'março de 2026' }),
+    });
+  const rowOf = (name: string) =>
+    within(budgetTable()).getByText(name).closest('tr') as HTMLElement;
+
+  it('A10: cada agente mostra o modo em palavras simples', async () => {
+    mount({ costs: async () => blocking() });
+    await screen.findByText(T('costsModePause'));
+    expect(within(rowOf('Yardie')).getByText(T('costsModePause'))).toBeTruthy();
+    expect(within(rowOf('Bolt')).getByText(T('costsModeSwitch'))).toBeTruthy();
+    expect(within(rowOf('Bolt')).getByText('claude-haiku-5-5')).toBeTruthy();
+    expect(within(rowOf('Rex')).getByText(T('costsModeWarn'))).toBeTruthy();
+    expect(T('costsModeWarn')).toBe('Só avisar');
+    expect(T('costsModePause')).toBe('Pausar ao estourar');
+    expect(T('costsModeSwitch')).toBe('Trocar de modelo');
+  });
+
+  it('A10: agente pausado mostra o selo "Pausado" com ícone lucide; "Retomar" chama a API e recarrega', async () => {
+    let calls = 0;
+    const resumed: string[][] = [];
+    mount({
+      costs: async () => {
+        calls += 1;
+        return blocking();
+      },
+      setAgentBudget: async () => {
+        throw new Error('não usado');
+      },
+      resumeAgentBudget: async (orgId: string, agentId: string) => {
+        resumed.push([orgId, agentId]);
+      },
+    } as Partial<ChatApi>);
+    await screen.findByText(T('costsModePause'));
+    const yardie = rowOf('Yardie');
+    const badge = within(yardie).getByText(T('costsPaused')).closest('.ay-tag');
+    expect(badge).not.toBeNull();
+    expect(badge?.querySelector('svg.lucide')).not.toBeNull();
+    expect(within(rowOf('Bolt')).queryByText(T('costsPaused'))).toBeNull();
+    expect(
+      within(rowOf('Bolt')).queryByRole('button', {
+        name: T('costsResumeAria', { name: 'Bolt' }),
+      }),
+    ).toBeNull();
+    fireEvent.click(
+      within(yardie).getByRole('button', {
+        name: T('costsResumeAria', { name: 'Yardie' }),
+      }),
+    );
+    await waitFor(() => expect(resumed).toEqual([['o1', 'a1']]));
+    await waitFor(() => expect(calls).toBe(2));
+    expect(await screen.findByText(T('costsResumed'))).toBeTruthy();
+  });
+
+  it('A10: sem permissão de gerenciar (API sem retomada), o selo aparece mas "Retomar" não', async () => {
+    mount({ costs: async () => blocking() });
+    await screen.findByText(T('costsModePause'));
+    expect(within(rowOf('Yardie')).getByText(T('costsPaused'))).toBeTruthy();
+    expect(
+      screen.queryByRole('button', {
+        name: T('costsResumeAria', { name: 'Yardie' }),
+      }),
+    ).toBeNull();
+  });
+
+  it('A10: o formulário ganha modo, modelo de reserva (só em "Trocar de modelo") e limite por execução', async () => {
+    const saved: unknown[] = [];
+    mount({
+      costs: async () => blocking(),
+      setAgentBudget: async (
+        _o: string,
+        agentId: string,
+        input: { monthlyBudgetUsd: number | null },
+      ) => {
+        saved.push(input);
+        return {
+          agentId,
+          monthlyBudgetUsd: input.monthlyBudgetUsd,
+          alertPercent: 80,
+          mode: 'switch_model' as const,
+          fallbackModel: 'claude-haiku-5-5',
+          runBudgetUsd: 1.5,
+        };
+      },
+    } as Partial<ChatApi>);
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: T('costsEditBudgetAria', { name: 'Rex' }),
+      }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    const mode = within(dialog).getByLabelText(
+      T('costsModeField'),
+    ) as HTMLSelectElement;
+    expect(mode.value).toBe('warn');
+    expect(within(dialog).queryByLabelText(T('costsFallbackField'))).toBeNull();
+    fireEvent.change(within(dialog).getByLabelText(T('costsBudgetField')), {
+      target: { value: '10' },
+    });
+    fireEvent.change(mode, { target: { value: 'switch_model' } });
+    const fallback = within(dialog).getByLabelText(
+      T('costsFallbackField'),
+    ) as HTMLInputElement;
+    expect(fallback.required).toBe(true);
+    fireEvent.change(within(dialog).getByLabelText(T('costsRunBudgetField')), {
+      target: { value: '1,5' },
+    });
+    // modelo de reserva vazio: não chama a API
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: T('costsBudgetSave') }),
+    );
+    expect(
+      await within(dialog).findByText(T('costsFallbackRequired')),
+    ).toBeTruthy();
+    expect(saved).toEqual([]);
+    fireEvent.change(fallback, { target: { value: ' claude-haiku-5-5 ' } });
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: T('costsBudgetSave') }),
+    );
+    await waitFor(() =>
+      expect(saved).toEqual([
+        {
+          monthlyBudgetUsd: 10,
+          alertPercent: 80,
+          mode: 'switch_model',
+          fallbackModel: 'claude-haiku-5-5',
+          runBudgetUsd: 1.5,
+        },
+      ]),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('A10: o formulário abre com o modo, o modelo e o limite gravados', async () => {
+    mount({
+      costs: async () => blocking(),
+      setAgentBudget: async () => {
+        throw new Error('não usado');
+      },
+    } as Partial<ChatApi>);
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: T('costsEditBudgetAria', { name: 'Bolt' }),
+      }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      (within(dialog).getByLabelText(T('costsModeField')) as HTMLSelectElement)
+        .value,
+    ).toBe('switch_model');
+    expect(
+      (
+        within(dialog).getByLabelText(
+          T('costsFallbackField'),
+        ) as HTMLInputElement
+      ).value,
+    ).toBe('claude-haiku-5-5');
+    expect(
+      (
+        within(dialog).getByLabelText(
+          T('costsRunBudgetField'),
+        ) as HTMLInputElement
+      ).value,
+    ).toBe('0.5');
+  });
+
+  it('A10: o 400 do servidor aparece no formulário, que continua aberto', async () => {
+    mount({
+      costs: async () => blocking(),
+      setAgentBudget: async () => {
+        throw new ApiError(400, 'invalid_budget', 'Invalid budget');
+      },
+    } as Partial<ChatApi>);
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: T('costsEditBudgetAria', { name: 'Yardie' }),
+      }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: T('costsBudgetSave') }),
+    );
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert.textContent).toBe(T('costsBudgetRejected'));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  it('A10: o topo mostra o orçamento da org (gasto, orçamento e situação); só o owner edita', async () => {
+    const saved: unknown[] = [];
+    let calls = 0;
+    mount(
+      {
+        costs: async () => {
+          calls += 1;
+          return blocking();
+        },
+        setOrgBudget: async (
+          orgId: string,
+          monthlyBudgetUsd: number | null,
+        ) => {
+          saved.push([orgId, monthlyBudgetUsd]);
+          return { monthlyBudgetUsd };
+        },
+      } as Partial<ChatApi>,
+      { isOwner: true },
+    );
+    const org = await screen.findByRole('region', {
+      name: T('costsOrgBudgetTitle', { month: 'março de 2026' }),
+    });
+    expect(
+      within(org).getByText(
+        n(
+          T('costsMeterLabel', {
+            spent: formatUsd(22, 'pt-BR'),
+            budget: formatUsd(100, 'pt-BR'),
+            percent: '22%',
+          }),
+        ),
+      ),
+    ).toBeTruthy();
+    expect(within(org).getByText(T('costsStatusOk'))).toBeTruthy();
+    fireEvent.click(
+      within(org).getByRole('button', { name: T('costsOrgBudgetEdit') }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    const field = within(dialog).getByLabelText(
+      T('costsBudgetField'),
+    ) as HTMLInputElement;
+    expect(field.value).toBe('100');
+    fireEvent.change(field, { target: { value: '250' } });
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: T('costsBudgetSave') }),
+    );
+    await waitFor(() => expect(saved).toEqual([['o1', 250]]));
+    await waitFor(() => expect(calls).toBe(2));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('A10: quem não é owner vê o orçamento da org sem botão de editar', async () => {
+    mount({
+      costs: async () => blocking(),
+      setOrgBudget: async () => ({ monthlyBudgetUsd: 1 }),
+    } as Partial<ChatApi>);
+    const org = await screen.findByRole('region', {
+      name: T('costsOrgBudgetTitle', { month: 'março de 2026' }),
+    });
+    expect(within(org).queryByRole('button')).toBeNull();
+  });
+
+  it('A10: org sem orçamento diz isso em palavras', async () => {
+    mount({ costs: async () => report() }, { isOwner: true });
+    const org = await screen.findByRole('region', {
+      name: T('costsOrgBudgetTitle', { month: 'março de 2026' }),
+    });
+    expect(within(org).getByText(T('costsOrgBudgetNone'))).toBeTruthy();
+  });
+
+  it('A10: agent.budget_paused e agent.updated recarregam o relatório de custos', () => {
+    const qc = new QueryClient();
+    qc.setQueryData(['costs', 'o1', 'month'], report());
+    applyTeamEvent(qc, 'o1', {
+      type: 'agent.budget_paused',
+      agentId: 'a1',
+      scope: 'agent',
+    });
+    expect(qc.getQueryState(['costs', 'o1', 'month'])?.isInvalidated).toBe(
+      true,
+    );
+    qc.setQueryData(['costs', 'o1', 'month'], report());
+    applyTeamEvent(qc, 'o1', {
+      type: 'agent.updated',
+      agent: {
+        id: 'a1',
+        handle: 'yardie',
+        name: 'Yardie',
+      } as AgentDTO,
+    });
+    expect(qc.getQueryState(['costs', 'o1', 'month'])?.isInvalidated).toBe(
+      true,
+    );
+  });
+
+  it('A10: o fake de demonstração tem um agente pausado e "Retomar" tira a pausa', async () => {
+    const { api } = createFakeCosts();
+    const before = await api.costs('o1', 'month');
+    const paused = before.budget.agents.filter((a) => a.pausedAt);
+    expect(paused.length).toBe(1);
+    expect(before.budget.org.monthlyBudgetUsd).not.toBeNull();
+    expect(new Set(before.budget.agents.map((a) => a.mode))).toEqual(
+      new Set(['warn', 'pause', 'switch_model']),
+    );
+    await api.resumeAgentBudget('o1', paused[0]?.agentId ?? '');
+    const after = await api.costs('o1', 'month');
+    expect(after.budget.agents.every((a) => a.pausedAt === null)).toBe(true);
+    await expect(
+      api.setAgentBudget('o1', 'a1', {
+        monthlyBudgetUsd: 10,
+        mode: 'switch_model',
+      }),
+    ).rejects.toMatchObject({ status: 400, code: 'invalid_budget' });
+    await api.setOrgBudget('o1', 300);
+    expect((await api.costs('o1', 'month')).budget.org.monthlyBudgetUsd).toBe(
+      300,
+    );
   });
 });

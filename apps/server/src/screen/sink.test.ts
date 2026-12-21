@@ -27,25 +27,44 @@ async function setup() {
     { id: m1, orgId, name: 'a', tokenHash: m1 },
     { id: m2, orgId, name: 'b', tokenHash: m2 },
   ]);
-  await db
-    .insert(schema.agents)
-    .values({
-      id: agentId,
-      orgId,
-      name: 'Y',
-      handle: 'yy',
-      instructions: '',
-      brain: 'claude_code',
-      machineId: m1,
-    });
+  await db.insert(schema.agents).values({
+    id: agentId,
+    orgId,
+    name: 'Y',
+    handle: 'yy',
+    instructions: '',
+    brain: 'claude_code',
+    machineId: m1,
+  });
   await db.insert(schema.channels).values({ id: 'c1', orgId, name: 'geral' });
   const run = async (id: string) => {
-    await db.insert(schema.messages).values({ id: `msg-${id}`, orgId, channelId: 'c1', authorKind: 'system', body: 'x', hop: 0 });
-    await db.insert(schema.agentRuns).values({ id, orgId, agentId, channelId: 'c1', triggerMessageId: `msg-${id}`, status: 'running', hop: 0, turnSeq: 1, transcript: {} });
+    await db.insert(schema.messages).values({
+      id: `msg-${id}`,
+      orgId,
+      channelId: 'c1',
+      authorKind: 'system',
+      body: 'x',
+      hop: 0,
+    });
+    await db.insert(schema.agentRuns).values({
+      id,
+      orgId,
+      agentId,
+      channelId: 'c1',
+      triggerMessageId: `msg-${id}`,
+      status: 'running',
+      hop: 0,
+      turnSeq: 1,
+      transcript: {},
+    });
   };
   await run('runA');
   const registered: Array<[string, string, string]> = [];
-  const published: Array<{ type: string; orgId: string; event: Record<string, unknown> }> = [];
+  const published: Array<{
+    type: string;
+    orgId: string;
+    event: Record<string, unknown>;
+  }> = [];
   const service = createScreenService({
     db,
     evidence: { dir: '/e', write: async () => {} },
@@ -64,9 +83,22 @@ async function setup() {
       sessionEnded() {},
     } as never,
     gateway: { denyScreenApprovals: async () => 0 },
-    publish: async (event) => { published.push(event as never); },
+    publish: async (event) => {
+      published.push(event as never);
+    },
   });
-  return { db, orgId, m1, m2, agentId, run, sink, registered, service, published };
+  return {
+    db,
+    orgId,
+    m1,
+    m2,
+    agentId,
+    run,
+    sink,
+    registered,
+    service,
+    published,
+  };
 }
 
 it('A3b/rev 1: screen.started de outra execução do mesmo agente não registra a sessão alheia', async () => {
@@ -118,7 +150,11 @@ it('rev final: capacidades reavaliadas pelo runner são publicadas para a organi
     {
       type: 'screen.event',
       orgId: f.orgId,
-      event: { type: 'screen.permissions.changed', orgId: f.orgId, machineId: f.m1 },
+      event: {
+        type: 'screen.permissions.changed',
+        orgId: f.orgId,
+        machineId: f.m1,
+      },
     },
   ]);
 });

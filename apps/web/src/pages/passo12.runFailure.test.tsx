@@ -35,7 +35,13 @@ const trigger = {
   hop: 0,
   createdAt: '2026-01-01T10:00:00.000Z',
   clientId: null,
-  author: { kind: 'member', id: 'm1', name: 'Ana', handle: 'ana', avatar: null },
+  author: {
+    kind: 'member',
+    id: 'm1',
+    name: 'Ana',
+    handle: 'ana',
+    avatar: null,
+  },
   runId: null,
 };
 const run = (status: 'failed' | 'done') => ({
@@ -71,7 +77,9 @@ describe('passo 12 · 04: falha de run no canal', () => {
         return {
           errorCode: 'timeout',
           errorMessage: 'slow',
-          steps: [{ seq: 1, code: 'timeout', message: 'slow', retryable: true }],
+          steps: [
+            { seq: 1, code: 'timeout', message: 'slow', retryable: true },
+          ],
         };
       },
     } as Partial<ChatApi>);
@@ -104,7 +112,14 @@ describe('passo 12 · 05: log completo da run (GUI-33)', () => {
             attempt: 1,
             endedAt: '2026-12-17T00:00:00.000Z',
             text: 'Vou listar os arquivos',
-            tools: [{ name: 'Bash', input: '{"command":"ls"}', ok: true, output: 'a.txt' }],
+            tools: [
+              {
+                name: 'Bash',
+                input: '{"command":"ls"}',
+                ok: true,
+                output: 'a.txt',
+              },
+            ],
           },
         ],
       }),

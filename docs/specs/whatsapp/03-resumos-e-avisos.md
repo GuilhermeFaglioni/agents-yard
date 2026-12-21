@@ -8,7 +8,7 @@ precisa dele. Conversas privadas nunca vão ao modelo.
 
 ## Modelo de dados
 
-**R1 — Migração aditiva `whatsapp_digest`.**
+**R1 — Migração aditiva `0055_whatsapp_digest`.**
 
 - `whatsapp_conversations.is_private` (padrão `false`).
 - `whatsapp_messages.attention` (`jsonb`, lista de motivos, padrão `[]`).

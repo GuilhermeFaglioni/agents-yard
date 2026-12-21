@@ -51,11 +51,11 @@ const view = (
   );
 
 describe('navegação lateral agrupada', () => {
-  it('tablist vertical com 6 abas em 3 grupos (Notificações entrou no Pessoal, passo-12/16) e sem controle segmentado', () => {
+  it('tablist vertical com 7 abas em 3 grupos (Notificações no Pessoal, passo-12/16; Servidor MCP em Conexões, GUI-46) e sem controle segmentado', () => {
     const { container } = view();
     const list = screen.getByRole('tablist');
     expect(list.getAttribute('aria-orientation')).toBe('vertical');
-    expect(within(list).getAllByRole('tab')).toHaveLength(6);
+    expect(within(list).getAllByRole('tab')).toHaveLength(7);
     for (const g of [
       'settingsGroupPersonal',
       'settingsGroupWorkspace',
@@ -75,7 +75,7 @@ describe('navegação lateral agrupada', () => {
     fireEvent.keyDown(ap, { key: 'ArrowDown' });
     expect(onTab).toHaveBeenLastCalledWith('account');
     fireEvent.keyDown(ap, { key: 'ArrowUp' });
-    expect(onTab).toHaveBeenLastCalledWith('connectors');
+    expect(onTab).toHaveBeenLastCalledWith('mcp');
   });
   it('cabeçalho de seção: h1 com o nome e a descrição', () => {
     view({ tab: 'account' });

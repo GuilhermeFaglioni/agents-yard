@@ -52,7 +52,7 @@ const stubOpen = () => {
 };
 
 describe('Configurações: abas', () => {
-  it('Conectores (MCP + CLI) é a última aba, depois de Skills', () => {
+  it('Conectores (MCP + CLI) vem depois de Skills; Servidor MCP (GUI-46) fecha o grupo Conexões', () => {
     expect(SETTINGS_TABS).toEqual([
       'appearance',
       'account',
@@ -60,6 +60,7 @@ describe('Configurações: abas', () => {
       'workspace',
       'skills',
       'connectors',
+      'mcp',
     ]);
   });
 });

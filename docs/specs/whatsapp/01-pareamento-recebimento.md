@@ -37,7 +37,7 @@ volume próprio, em SQLite, para que um problema no banco do app não derrube a 
 
 ## Modelo de dados
 
-**R4 — Migração aditiva `0048_whatsapp`.**
+**R4 — Migração aditiva `0053_whatsapp`.**
 
 - `whatsapp_instances`: uma por org (`unique org_id`). `provider`, `instance_name` (único),
   `webhook_secret` cifrado (AES-GCM, AAD com org, tabela, id e campo), `status`

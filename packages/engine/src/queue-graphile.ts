@@ -7,6 +7,7 @@ type EngineTaskHandler = {
   executeRun(runId: string): Promise<void>;
   maintenanceTick?(): Promise<unknown>;
   dispatchWebhookDelivery?(payload: WebhookDispatchPayload): Promise<void>;
+  executeWorkflowStep?(stepId: string): Promise<void>;
   publishTaskCheckup(
     taskId: string,
     runId: string,
@@ -35,10 +36,18 @@ export function graphileTaskList(engine: EngineTaskHandler): TaskList {
       const runId = (payload as { runId: string }).runId;
       await engine.executeRun(runId);
     },
-    'maintenance.tick': async () => { await engine.maintenanceTick?.(); },
+    'maintenance.tick': async () => {
+      await engine.maintenanceTick?.();
+    },
     'webhook.dispatch': async (payload) => {
-      if (!engine.dispatchWebhookDelivery) throw new Error('Webhook dispatcher is unavailable');
+      if (!engine.dispatchWebhookDelivery)
+        throw new Error('Webhook dispatcher is unavailable');
       await engine.dispatchWebhookDelivery(payload as WebhookDispatchPayload);
+    },
+    'workflow.step': async (payload) => {
+      if (!engine.executeWorkflowStep)
+        throw new Error('Workflow engine is unavailable');
+      await engine.executeWorkflowStep((payload as { stepId: string }).stepId);
     },
     'task.follow_up.checkup': async (payload) => {
       const { taskId, runId, checkpoint } = payload as {

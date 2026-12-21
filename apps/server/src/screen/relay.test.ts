@@ -69,7 +69,9 @@ function harness() {
     published,
     timers,
     currentRoles,
-    advance: (ms: number) => { currentTime += ms; },
+    advance: (ms: number) => {
+      currentTime += ms;
+    },
   };
 }
 const frame = (
@@ -202,7 +204,8 @@ it('R8: descarta frame acima de 273068 caracteres, máx. 4 espectadores, watch p
 });
 
 it('R8: uma sessão criada depois da inscrição passa a receber screen.watch', async () => {
-  const toRunner: Array<{ machineId: string; frame: Record<string, unknown> }> = [];
+  const toRunner: Array<{ machineId: string; frame: Record<string, unknown> }> =
+    [];
   const relay = createScreenRelay({
     sendToRunner: (machineId, frame) => {
       toRunner.push({ machineId, frame });
@@ -367,8 +370,22 @@ it('A28: screen.input só com controle e nunca registra, publica nem persiste te
   expect(
     toRunner.filter((x) => x.frame.type === 'screen.input').map((x) => x.frame),
   ).toEqual([
-    { type: 'screen.input', runId: 'r1', sessionKind: 'browser', controlEpoch: 1, kind: 'text', text: SECRET },
-    { type: 'screen.input', runId: 'r1', sessionKind: 'browser', controlEpoch: 1, kind: 'key', key: 'Enter' },
+    {
+      type: 'screen.input',
+      runId: 'r1',
+      sessionKind: 'browser',
+      controlEpoch: 1,
+      kind: 'text',
+      text: SECRET,
+    },
+    {
+      type: 'screen.input',
+      runId: 'r1',
+      sessionKind: 'browser',
+      controlEpoch: 1,
+      kind: 'key',
+      key: 'Enter',
+    },
   ]);
   // outro membro não injeta input
   await expect(
@@ -407,22 +424,59 @@ it('A3: repassa screen.tabs aos viewers e entrega o último ao novo inscrito', a
   currentRoles.late = { canSee: true, isOwner: false, isStarter: false };
   const owner = new Sock();
   const peer = new Sock();
-  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'owner', socket: owner });
-  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'peer', socket: peer });
-  const tabs = { type: 'screen.tabs', runId: 'r1', sessionKind: 'browser' as const, tabs: [{ id: 'tab-1', url: 'https://example.com', title: 'Example', active: true }] };
+  await relay.subscribe({
+    orgId: 'o1',
+    runId: 'r1',
+    memberId: 'owner',
+    socket: owner,
+  });
+  await relay.subscribe({
+    orgId: 'o1',
+    runId: 'r1',
+    memberId: 'peer',
+    socket: peer,
+  });
+  const tabs = {
+    type: 'screen.tabs',
+    runId: 'r1',
+    sessionKind: 'browser' as const,
+    tabs: [
+      {
+        id: 'tab-1',
+        url: 'https://example.com',
+        title: 'Example',
+        active: true,
+      },
+    ],
+  };
   await relay.onTabs(ctx, tabs);
   expect(owner.sent).toContainEqual(tabs);
   expect(peer.sent).toContainEqual(tabs);
   const late = new Sock();
-  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'late', socket: late });
+  await relay.subscribe({
+    orgId: 'o1',
+    runId: 'r1',
+    memberId: 'late',
+    socket: late,
+  });
   expect(late.sent).toContainEqual(tabs);
 });
 
 it('A3: descarta screen.tabs quando a sessão termina durante a resolução', async () => {
   const { relay } = harness();
   const owner = new Sock();
-  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'owner', socket: owner });
-  const tabs = { type: 'screen.tabs', runId: 'r1', sessionKind: 'browser' as const, tabs: [] };
+  await relay.subscribe({
+    orgId: 'o1',
+    runId: 'r1',
+    memberId: 'owner',
+    socket: owner,
+  });
+  const tabs = {
+    type: 'screen.tabs',
+    runId: 'r1',
+    sessionKind: 'browser' as const,
+    tabs: [],
+  };
   const pending = relay.onTabs(ctx, tabs);
   relay.sessionEnded('r1', 'browser');
   await pending;
@@ -431,27 +485,42 @@ it('A3: descarta screen.tabs quando a sessão termina durante a resolução', as
 
 it('A3: uma resolução atrasada não ressuscita nem armazena abas de sessão encerrada', async () => {
   const { currentRoles } = harness();
-  let finishLookup: ((value: { sessionId: string; machineId: string } | null) => void) | undefined;
+  let finishLookup:
+    | ((value: { sessionId: string; machineId: string } | null) => void)
+    | undefined;
   let lookups = 0;
   const delayed = createScreenRelay({
     sendToRunner: () => {},
-    viewer: async (_org, _run, memberId) => currentRoles[memberId] ?? currentRoles.stranger!,
+    viewer: async (_org, _run, memberId) =>
+      currentRoles[memberId] ?? currentRoles.stranger!,
     findSession: async (_org, _run, kind) => {
       if (kind !== 'browser') return null;
       lookups++;
       if (lookups > 1) return null;
-      return new Promise((resolve) => { finishLookup = resolve; });
+      return new Promise((resolve) => {
+        finishLookup = resolve;
+      });
     },
     publish: async () => {},
   });
-  const tabs = { type: 'screen.tabs', runId: 'r1', sessionKind: 'browser' as const, tabs: [] };
+  const tabs = {
+    type: 'screen.tabs',
+    runId: 'r1',
+    sessionKind: 'browser' as const,
+    tabs: [],
+  };
   const pending = delayed.onTabs(ctx, tabs);
   await Promise.resolve();
   delayed.sessionEnded('r1', 'browser');
   finishLookup?.({ sessionId: 'old-session', machineId: 'm1' });
   await pending;
   const late = new Sock();
-  await delayed.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'owner', socket: late });
+  await delayed.subscribe({
+    orgId: 'o1',
+    runId: 'r1',
+    memberId: 'owner',
+    socket: late,
+  });
   expect(late.sent).not.toContainEqual(tabs);
 });
 
@@ -459,74 +528,191 @@ it('A4: nav só entra pelo controlador e screen.nav.result só volta para ele', 
   const { relay, toRunner, logs, published, currentRoles } = harness();
   const owner = new Sock();
   const peer = new Sock();
-  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'owner', socket: owner });
-  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'peer', socket: peer });
+  await relay.subscribe({
+    orgId: 'o1',
+    runId: 'r1',
+    memberId: 'owner',
+    socket: owner,
+  });
+  await relay.subscribe({
+    orgId: 'o1',
+    runId: 'r1',
+    memberId: 'peer',
+    socket: peer,
+  });
   const nav = { kind: 'nav', navAction: 'goto', url: 'https://example.com' };
-  await expect(relay.input({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'peer', input: nav })).rejects.toMatchObject({ code: 'no_control' });
-  await relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner' });
-  await relay.input({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner', input: nav });
+  await expect(
+    relay.input({
+      orgId: 'o1',
+      runId: 'r1',
+      sessionId: 'r1-browser',
+      memberId: 'peer',
+      input: nav,
+    }),
+  ).rejects.toMatchObject({ code: 'no_control' });
+  await relay.take({
+    orgId: 'o1',
+    runId: 'r1',
+    sessionId: 'r1-browser',
+    memberId: 'owner',
+  });
+  await relay.input({
+    orgId: 'o1',
+    runId: 'r1',
+    sessionId: 'r1-browser',
+    memberId: 'owner',
+    input: nav,
+  });
   const sentNav = toRunner.at(-1)?.frame;
   const requestId = sentNav?.requestId as string;
-  expect(sentNav).toMatchObject({ type: 'screen.input', runId: 'r1', sessionKind: 'browser', ...nav, controlEpoch: 1, requestId: expect.any(String) });
-  const result = { type: 'screen.nav.result', runId: 'r1', controlEpoch: 1, requestId, ok: false, code: 'domain_not_allowed' };
+  expect(sentNav).toMatchObject({
+    type: 'screen.input',
+    runId: 'r1',
+    sessionKind: 'browser',
+    ...nav,
+    controlEpoch: 1,
+    requestId: expect.any(String),
+  });
+  const result = {
+    type: 'screen.nav.result',
+    runId: 'r1',
+    controlEpoch: 1,
+    requestId,
+    ok: false,
+    code: 'domain_not_allowed',
+  };
   await relay.onNavResult(ctx, result);
-  expect(owner.sent).toContainEqual({ type: 'screen.nav.result', runId: 'r1', ok: false, code: 'domain_not_allowed' });
+  expect(owner.sent).toContainEqual({
+    type: 'screen.nav.result',
+    runId: 'r1',
+    ok: false,
+    code: 'domain_not_allowed',
+  });
   expect(peer.sent).not.toContainEqual(result);
 
   const secretUrl = 'https://example.com/private?token=nav-secret';
-  await relay.input({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner', input: { ...nav, url: secretUrl } });
+  await relay.input({
+    orgId: 'o1',
+    runId: 'r1',
+    sessionId: 'r1-browser',
+    memberId: 'owner',
+    input: { ...nav, url: secretUrl },
+  });
   const staleRequestId = toRunner.at(-1)?.frame.requestId as string;
   expect(toRunner.some((entry) => entry.frame.url === secretUrl)).toBe(true);
-  await expect(relay.input({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner', input: { ...nav, url: secretUrl, extra: 'not-allowed' } })).rejects.toMatchObject({ code: 'invalid_input' });
+  await expect(
+    relay.input({
+      orgId: 'o1',
+      runId: 'r1',
+      sessionId: 'r1-browser',
+      memberId: 'owner',
+      input: { ...nav, url: secretUrl, extra: 'not-allowed' },
+    }),
+  ).rejects.toMatchObject({ code: 'invalid_input' });
   expect(logs).toHaveLength(1);
   expect(JSON.stringify([logs, published])).not.toContain('nav-secret');
   currentRoles.peer = { canSee: true, isOwner: false, isStarter: true };
   relay.invalidateViewer('o1', 'r1', 'peer');
-  await relay.release({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner' });
-  await relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'peer' });
-  const oldResultCount = peer.sent.filter((item) => item.type === 'screen.nav.result').length;
+  await relay.release({
+    orgId: 'o1',
+    runId: 'r1',
+    sessionId: 'r1-browser',
+    memberId: 'owner',
+  });
+  await relay.take({
+    orgId: 'o1',
+    runId: 'r1',
+    sessionId: 'r1-browser',
+    memberId: 'peer',
+  });
+  const oldResultCount = peer.sent.filter(
+    (item) => item.type === 'screen.nav.result',
+  ).length;
   await relay.onNavResult(ctx, { ...result, requestId: staleRequestId });
-  expect(peer.sent.filter((item) => item.type === 'screen.nav.result')).toHaveLength(oldResultCount);
+  expect(
+    peer.sent.filter((item) => item.type === 'screen.nav.result'),
+  ).toHaveLength(oldResultCount);
 });
 
 it('rev final: revalida o acesso ao entregar frames e encerra inscrição sem acesso', async () => {
   const { relay, currentRoles, advance } = harness();
   const owner = new Sock();
-  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'owner', socket: owner });
-  await relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-desktop', memberId: 'owner' });
+  await relay.subscribe({
+    orgId: 'o1',
+    runId: 'r1',
+    memberId: 'owner',
+    socket: owner,
+  });
+  await relay.take({
+    orgId: 'o1',
+    runId: 'r1',
+    sessionId: 'r1-desktop',
+    memberId: 'owner',
+  });
 
   advance(5_001);
   currentRoles.owner = { canSee: false, isOwner: false, isStarter: false };
   await relay.onFrame(ctx, frame('browser'));
 
-  expect(owner.sent.filter((entry) => entry.type === 'screen.frame')).toHaveLength(0);
+  expect(
+    owner.sent.filter((entry) => entry.type === 'screen.frame'),
+  ).toHaveLength(0);
   expect(relay.controllerOf('r1-desktop')).toBeNull();
 });
 
 it('rev final: membro que perde papel de dono não conserva controle nem envia input', async () => {
   const { relay, currentRoles, advance, toRunner } = harness();
   const owner = new Sock();
-  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'owner', socket: owner });
-  await relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-desktop', memberId: 'owner' });
+  await relay.subscribe({
+    orgId: 'o1',
+    runId: 'r1',
+    memberId: 'owner',
+    socket: owner,
+  });
+  await relay.take({
+    orgId: 'o1',
+    runId: 'r1',
+    sessionId: 'r1-desktop',
+    memberId: 'owner',
+  });
 
   advance(5_001);
   currentRoles.owner = { canSee: true, isOwner: false, isStarter: false };
-  await expect(relay.input({
-    orgId: 'o1', runId: 'r1', sessionId: 'r1-desktop', memberId: 'owner',
-    input: { kind: 'text', text: 'não deve passar' },
-  })).rejects.toMatchObject({ code: 'no_control' });
+  await expect(
+    relay.input({
+      orgId: 'o1',
+      runId: 'r1',
+      sessionId: 'r1-desktop',
+      memberId: 'owner',
+      input: { kind: 'text', text: 'não deve passar' },
+    }),
+  ).rejects.toMatchObject({ code: 'no_control' });
 
   await relay.onFrame(ctx, frame('desktop'));
-  expect(owner.sent.filter((entry) => entry.type === 'screen.frame')).toHaveLength(0);
+  expect(
+    owner.sent.filter((entry) => entry.type === 'screen.frame'),
+  ).toHaveLength(0);
   expect(relay.controllerOf('r1-desktop')).toBeNull();
-  expect(toRunner.some((item) => item.frame.type === 'screen.input')).toBe(false);
+  expect(toRunner.some((item) => item.frame.type === 'screen.input')).toBe(
+    false,
+  );
 });
 
 it('rev final: channel.members invalida o cache e encerra acesso revogado sem esperar o TTL', async () => {
   const { relay, currentRoles } = harness();
   const owner = new Sock();
-  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'owner', socket: owner });
-  await relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-desktop', memberId: 'owner' });
+  await relay.subscribe({
+    orgId: 'o1',
+    runId: 'r1',
+    memberId: 'owner',
+    socket: owner,
+  });
+  await relay.take({
+    orgId: 'o1',
+    runId: 'r1',
+    sessionId: 'r1-desktop',
+    memberId: 'owner',
+  });
 
   currentRoles.owner = { canSee: false, isOwner: false, isStarter: false };
   await relay.invalidateOrganization('o1');
@@ -643,42 +829,74 @@ it('rev 21: o log de entrada inválida só leva tipos conhecidos', async () => {
 
 it('N2: reconectar limpa o timer de devolução pendente do membro', async () => {
   const { relay, timers } = harness();
-  await relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'starter' });
+  await relay.take({
+    orgId: 'o1',
+    runId: 'r1',
+    sessionId: 'r1-browser',
+    memberId: 'starter',
+  });
   expect(timers[0]?.cancelled).toBeFalsy();
-  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'starter', socket: new Sock() });
+  await relay.subscribe({
+    orgId: 'o1',
+    runId: 'r1',
+    memberId: 'starter',
+    socket: new Sock(),
+  });
   expect(timers[0]?.cancelled).toBe(true);
 });
 
 it('não inscreve socket que fecha enquanto a sessão é resolvida', async () => {
-  let release!: (value: { sessionId: string; machineId: string } | null) => void;
+  let release!: (
+    value: { sessionId: string; machineId: string } | null,
+  ) => void;
   let started!: () => void;
-  const finding = new Promise<void>((resolve) => { started = resolve; });
+  const finding = new Promise<void>((resolve) => {
+    started = resolve;
+  });
   const toRunner: Array<Record<string, unknown>> = [];
   const relay = createScreenRelay({
-    sendToRunner: (_machineId, frame) => { toRunner.push(frame); },
+    sendToRunner: (_machineId, frame) => {
+      toRunner.push(frame);
+    },
     viewer: async () => ({ canSee: true, isOwner: true, isStarter: false }),
     findSession: async (_orgId, _runId, kind) =>
       kind === 'browser'
-        ? await new Promise((resolve) => { release = resolve; started(); })
+        ? await new Promise((resolve) => {
+            release = resolve;
+            started();
+          })
         : null,
     publish: () => {},
   });
   const socket = new Sock();
-  const subscribing = relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'owner', socket });
+  const subscribing = relay.subscribe({
+    orgId: 'o1',
+    runId: 'r1',
+    memberId: 'owner',
+    socket,
+  });
   await finding;
   relay.socketClosed(socket);
   release({ sessionId: 'r1-browser', machineId: 'm1' });
   await subscribing;
   await relay.onFrame(ctx, frame('browser'));
-  expect(socket.sent.filter((item) => item.type === 'screen.frame')).toHaveLength(0);
-  expect(toRunner.some((item) => item.type === 'screen.watch' && item.watching === true)).toBe(false);
+  expect(
+    socket.sent.filter((item) => item.type === 'screen.frame'),
+  ).toHaveLength(0);
+  expect(
+    toRunner.some(
+      (item) => item.type === 'screen.watch' && item.watching === true,
+    ),
+  ).toBe(false);
 });
 
 it('envia screen.watch ao registrar sessão já resolvida no cache', async () => {
   let sessionAvailable = false;
   const toRunner: Array<Record<string, unknown>> = [];
   const relay = createScreenRelay({
-    sendToRunner: (_machineId, frame) => { toRunner.push(frame); },
+    sendToRunner: (_machineId, frame) => {
+      toRunner.push(frame);
+    },
     viewer: async () => ({ canSee: true, isOwner: true, isStarter: false }),
     findSession: async (_orgId, runId, kind) =>
       sessionAvailable && kind === 'browser'
@@ -686,12 +904,30 @@ it('envia screen.watch ao registrar sessão já resolvida no cache', async () =>
         : null,
     publish: () => {},
   });
-  await relay.subscribe({ orgId: 'o1', runId: 'r1', memberId: 'owner', socket: new Sock() });
+  await relay.subscribe({
+    orgId: 'o1',
+    runId: 'r1',
+    memberId: 'owner',
+    socket: new Sock(),
+  });
   sessionAvailable = true;
-  await relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner' });
+  await relay.take({
+    orgId: 'o1',
+    runId: 'r1',
+    sessionId: 'r1-browser',
+    memberId: 'owner',
+  });
   toRunner.length = 0;
-  relay.registerSession('o1', 'r1', 'browser', { sessionId: 'r1-browser', machineId: 'm1' });
-  expect(toRunner).toContainEqual({ type: 'screen.watch', runId: 'r1', sessionKind: 'browser', watching: true });
+  relay.registerSession('o1', 'r1', 'browser', {
+    sessionId: 'r1-browser',
+    machineId: 'm1',
+  });
+  expect(toRunner).toContainEqual({
+    type: 'screen.watch',
+    runId: 'r1',
+    sessionKind: 'browser',
+    watching: true,
+  });
 });
 
 it('não assume controle quando o runner está indisponível', async () => {
@@ -699,11 +935,22 @@ it('não assume controle quando o runner está indisponível', async () => {
   const relay = createScreenRelay({
     sendToRunner: () => false,
     viewer: async () => ({ canSee: true, isOwner: true, isStarter: false }),
-    findSession: async (_orgId, runId, kind) => ({ sessionId: `${runId}-${kind}`, machineId: 'm1' }),
-    publish: (event) => { published.push(event); },
+    findSession: async (_orgId, runId, kind) => ({
+      sessionId: `${runId}-${kind}`,
+      machineId: 'm1',
+    }),
+    publish: (event) => {
+      published.push(event);
+    },
   });
-  await expect(relay.take({ orgId: 'o1', runId: 'r1', sessionId: 'r1-browser', memberId: 'owner' }))
-    .rejects.toMatchObject({ code: 'screen_runner_unavailable' });
+  await expect(
+    relay.take({
+      orgId: 'o1',
+      runId: 'r1',
+      sessionId: 'r1-browser',
+      memberId: 'owner',
+    }),
+  ).rejects.toMatchObject({ code: 'screen_runner_unavailable' });
   expect(relay.controllerOf('r1-browser')).toBeNull();
   expect(published).toHaveLength(0);
 });
@@ -715,6 +962,15 @@ it('inscrição repetida do mesmo socket para a execução é idempotente', asyn
   await relay.subscribe(input);
   await relay.subscribe(input);
   await relay.onFrame(ctx, frame('browser'));
-  expect(socket.sent.filter((item) => item.type === 'screen.frame')).toHaveLength(1);
-  expect(toRunner.filter((item) => item.frame.type === 'screen.watch' && item.frame.sessionKind === 'browser' && item.frame.watching === true)).toHaveLength(1);
+  expect(
+    socket.sent.filter((item) => item.type === 'screen.frame'),
+  ).toHaveLength(1);
+  expect(
+    toRunner.filter(
+      (item) =>
+        item.frame.type === 'screen.watch' &&
+        item.frame.sessionKind === 'browser' &&
+        item.frame.watching === true,
+    ),
+  ).toHaveLength(1);
 });
