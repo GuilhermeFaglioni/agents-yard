@@ -30,6 +30,7 @@ import {
 } from '@agents-yard/protocol';
 import { and, asc, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import type { Tx } from './queue';
+import { recordRehearsalWrite, rootWorkflowRunId } from './rehearsal';
 import { nextCronOccurrence } from './routines';
 import { cancelTask, createTask } from './tasks';
 import type { EngineDeps } from './types';
@@ -66,6 +67,8 @@ export type WorkflowRunStart = {
   input?: Record<string, unknown>;
   triggerKind?: 'manual' | 'schedule';
   triggerKey?: string;
+  /** Modo ensaio (GUI-53): nada sai; as escritas vão para o relatório. */
+  rehearsal?: boolean;
 };
 /** Início interno: execuções filhas (GUI-52) e de erro. */
 type RunStartTx = Omit<WorkflowRunStart, 'triggerKind'> & {
@@ -396,6 +399,7 @@ async function startRunTx(
       parentStepId: input.parentStepId ?? null,
       depth: input.depth ?? 0,
       itemIndex: input.itemIndex ?? null,
+      rehearsal: input.rehearsal === true,
       createdAt: now,
       finishedAt: overLimit ? now : null,
     })
@@ -474,6 +478,7 @@ async function onRunEnded(
         orgId: run.orgId,
         workflowId: definition.errorWorkflowId,
         triggerKind: 'error',
+        rehearsal: run.rehearsal,
         input: {
           workflowId: run.workflowId,
           runId: run.id,
@@ -921,6 +926,7 @@ async function startAgentStep(
             originKind: 'workflow',
             originId: run.id,
             workflowStepId: step.id,
+            rehearsal: run.rehearsal,
           },
         )
       ).id;
@@ -945,20 +951,24 @@ async function startAgentStep(
 
 async function runWaitStep(
   deps: Deps,
+  run: RunRow,
   step: StepRow,
   node: Extract<WorkflowNode, { type: 'wait' }>,
   now: Date,
 ) {
   let current = step;
   if (current.status === 'pending') {
+    // Ensaio (GUI-53, R4): esperas por tempo terminam na hora.
     const waitUntil =
-      node.mode === 'duration'
-        ? new Date(now.getTime() + node.seconds * 1000)
-        : node.mode === 'until'
-          ? new Date(node.at)
-          : node.timeoutSeconds
-            ? new Date(now.getTime() + node.timeoutSeconds * 1000)
-            : null;
+      run.rehearsal && node.mode !== 'event'
+        ? now
+        : node.mode === 'duration'
+          ? new Date(now.getTime() + node.seconds * 1000)
+          : node.mode === 'until'
+            ? new Date(node.at)
+            : node.timeoutSeconds
+              ? new Date(now.getTime() + node.timeoutSeconds * 1000)
+              : null;
     const [updated] = await deps.db.transaction(async (tx) => {
       const rows = await tx
         .update(schema.workflowRunSteps)
@@ -1080,7 +1090,7 @@ export async function executeWorkflowStep(
     );
     return;
   }
-  if (node.type === 'wait') return runWaitStep(deps, step, node, now);
+  if (node.type === 'wait') return runWaitStep(deps, run, step, node, now);
   if (node.type === 'join') {
     await runJoinStep(deps, run, step, node, definition, now);
     return;
@@ -1628,6 +1638,7 @@ async function startChild(
       parentStepId: step.id,
       depth: run.depth + 1,
       itemIndex: index,
+      rehearsal: run.rehearsal,
     },
     now,
   );
@@ -1649,6 +1660,20 @@ async function runApprovalStep(
   node: WorkflowApprovalNode,
   now: Date,
 ) {
+  if (run.rehearsal && (step.status === 'pending' || step.status === 'waiting'))
+    return rehearseStep(
+      deps,
+      run,
+      step,
+      {
+        tool: 'approval',
+        summary: `Pediria aprovação: ${node.title}`,
+        input: { title: node.title },
+        output: { rehearsal: true, decision: 'approved' },
+        branch: 'approved',
+      },
+      now,
+    );
   if (step.status === 'pending') {
     let detail: string | null = null;
     try {
@@ -1882,6 +1907,36 @@ async function runMessageStep(
 ) {
   const fail = (errorCode: string, from: StepStatus[] = ['pending']) =>
     completeStep(deps, step.id, from, { status: 'failed', errorCode }, now);
+  if (run.rehearsal) {
+    // Ensaio (GUI-53, R4): nada sai, nem na retomada.
+    let text = '';
+    try {
+      text = renderWorkflowTemplate(node.text, {
+        ...(await runData(deps.db, run)),
+        step: { input: step.input },
+      });
+    } catch {
+      if (step.status === 'pending')
+        return void (await fail('expression_error'));
+    }
+    if (!text.trim() && step.status === 'pending')
+      return void (await fail('empty_message'));
+    return rehearseStep(
+      deps,
+      run,
+      step,
+      {
+        tool: `message:${node.channel}`,
+        summary:
+          node.channel === 'whatsapp'
+            ? `Enviaria no WhatsApp para ${node.to}: ${clipText(text)}`
+            : `Enviaria no canal ${node.to}: ${clipText(text)}`,
+        input: { channel: node.channel, to: node.to, text },
+        output: { rehearsal: true, channel: node.channel, to: node.to, text },
+      },
+      now,
+    );
+  }
   if (step.status === 'waiting') {
     // Retomada: o canal interno já gravou a mensagem; o WhatsApp reenvia com a mesma chave.
     const saved = step.output as { messageId?: string } | null;
@@ -2020,6 +2075,61 @@ async function sendExternal(
         to: node.to,
         externalId: result.externalId,
       },
+    },
+    now,
+  );
+}
+
+const clipText = (text: string, max = 160) =>
+  text.length > max ? `${text.slice(0, max - 1)}…` : text;
+
+/** Passo em ensaio (GUI-53, R4): grava a escrita uma vez e segue com a saída simulada. */
+async function rehearseStep(
+  deps: Deps,
+  run: RunRow,
+  step: StepRow,
+  write: {
+    tool: string;
+    summary: string;
+    input: unknown;
+    output: unknown;
+    branch?: string;
+  },
+  now: Date,
+) {
+  if (step.status === 'pending') {
+    const claimed = await deps.db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(schema.workflowRunSteps)
+        .set({ status: 'waiting', startedAt: now, waitUntil: now })
+        .where(
+          and(
+            eq(schema.workflowRunSteps.id, step.id),
+            eq(schema.workflowRunSteps.status, 'pending'),
+          ),
+        )
+        .returning({ id: schema.workflowRunSteps.id });
+      if (!row) return false;
+      await recordRehearsalWrite(tx, {
+        orgId: run.orgId,
+        source: 'workflow_node',
+        tool: write.tool,
+        summary: write.summary,
+        input: write.input,
+        workflowRunId: await rootWorkflowRunId(tx, run.id),
+      });
+      return true;
+    });
+    if (!claimed) return;
+  }
+  await completeStep(
+    deps,
+    step.id,
+    ['waiting'],
+    {
+      status: 'succeeded',
+      output: write.output,
+      ...(write.branch ? { branch: write.branch } : {}),
     },
     now,
   );

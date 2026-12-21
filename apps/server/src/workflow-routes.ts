@@ -21,6 +21,7 @@ export type WorkflowEngine = Pick<
   | 'listPendingWorkflowApprovals'
   | 'isWorkflowApproval'
   | 'decideWorkflowApproval'
+  | 'getRehearsalReport'
 >;
 type Kit = {
   engine: WorkflowEngine;
@@ -40,7 +41,10 @@ const createInput = z
   .strict();
 const versionInput = z.object({ definition: z.unknown() }).strict();
 const runInput = z
-  .object({ input: z.record(z.string(), z.unknown()).optional() })
+  .object({
+    input: z.record(z.string(), z.unknown()).optional(),
+    rehearsal: z.boolean().optional(),
+  })
   .strict();
 const eventInput = z
   .object({
@@ -126,6 +130,7 @@ export function registerWorkflowRoutes(app: Hono<any>, kit: Kit) {
       orgId,
       workflowId: c.req.param('workflowId'),
       ...(input.input ? { input: input.input } : {}),
+      ...(input.rehearsal ? { rehearsal: true } : {}),
     });
     return c.json({ run }, 202);
   });
@@ -144,6 +149,17 @@ export function registerWorkflowRoutes(app: Hono<any>, kit: Kit) {
     const found = await engine.getWorkflowRun(orgId, c.req.param('runId'));
     if (!found) throw new HttpError(404, 'not_found', 'Workflow run not found');
     return c.json(found);
+  });
+  app.get('/api/orgs/:orgId/workflow-runs/:runId/rehearsal', async (c) => {
+    const orgId = c.req.param('orgId');
+    await requireOrg(orgId, userOf(c));
+    const found = await engine.getWorkflowRun(orgId, c.req.param('runId'));
+    if (!found) throw new HttpError(404, 'not_found', 'Workflow run not found');
+    return c.json({
+      writes: await engine.getRehearsalReport(orgId, {
+        workflowRunId: found.run.id,
+      }),
+    });
   });
   app.post('/api/orgs/:orgId/workflow-runs/:runId/events', async (c) => {
     const orgId = c.req.param('orgId');

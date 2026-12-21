@@ -18,11 +18,17 @@ import {
   removeChannelMember,
   updateChannel,
 } from './channels';
+import {
+  listConversations,
+  loadConversation,
+  stopConversation,
+} from './conversations';
 import { loadMessage, loadRun } from './dto';
 import { createRunHandlers } from './execute-run';
 import { createPostMessage } from './post-message';
 import type { Tx } from './queue';
 import { deleteRecordById, listCollections, listRecords } from './records';
+import { getRehearsalReport } from './rehearsal';
 import type { WebhookDispatchPayload } from './routines';
 import {
   createRoutine,
@@ -63,11 +69,6 @@ import {
   removeTeamMember,
   updateTeam,
 } from './teams';
-import {
-  listConversations,
-  loadConversation,
-  stopConversation,
-} from './conversations';
 import type { EngineDeps } from './types';
 import {
   createWorkflow,
@@ -256,6 +257,10 @@ export function createEngine(deps: EngineDeps) {
       getWorkflowRun(deps.db, orgId, runId),
     startWorkflowRun: (input: WorkflowRunStart, now?: Date) =>
       startWorkflowRun(deps, input, now ?? deps.clock?.()),
+    getRehearsalReport: (
+      orgId: string,
+      target: { workflowRunId: string } | { taskId: string },
+    ) => getRehearsalReport(deps.db, orgId, target),
     executeWorkflowStep: (stepId: string, now?: Date) =>
       executeWorkflowStep(deps, stepId, now ?? deps.clock?.()),
     retryWorkflowStep: (
@@ -352,6 +357,8 @@ export {
   connectorCategories,
   presetSetup,
 } from './connectors/catalog';
+export type { ConversationDTO } from './conversations';
+export { loadConversation } from './conversations';
 export type {
   AgentBudgetRow,
   AgentBudgetSettings,
@@ -384,6 +391,7 @@ export {
 export { actionHash } from './gateway/hash';
 export type { Decision, Evaluation } from './gateway/policy';
 export { evaluate } from './gateway/policy';
+export * from './inference';
 export {
   createAuthorizationUrl,
   discoverOAuth,
@@ -396,6 +404,11 @@ export {
 export type { EngineJob, JobQueue, Tx } from './queue';
 export { MemoryJobQueue } from './queue';
 export { createGraphileQueue, graphileTaskList } from './queue-graphile';
+export {
+  classifyRehearsalTool,
+  getRehearsalReport,
+  type RehearsalWriteDTO,
+} from './rehearsal';
 export type {
   RoutineCreate,
   RoutineEventFilter,
@@ -491,7 +504,6 @@ export type {
   WorkflowMessageSender,
 } from './types';
 export { EngineError, enginePackage, TOOL_NAMES } from './types';
-export * from './inference';
 export * from './whatsapp';
 export type {
   PendingWorkflowApproval,
@@ -499,5 +511,3 @@ export type {
   WorkflowCreate,
   WorkflowRunStart,
 } from './workflows';
-export { loadConversation } from './conversations';
-export type { ConversationDTO } from './conversations';

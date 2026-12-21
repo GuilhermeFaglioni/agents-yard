@@ -257,6 +257,8 @@ export type TaskDTO = {
     | 'app_event'
     | 'agent'
     | 'workflow';
+  /** Modo ensaio (GUI-53). */
+  rehearsal?: boolean;
   followUp: 'live' | 'checkups' | 'result_only';
   followUpInterval: 5 | 15 | 30 | 60;
   channelDisplay: 'running' | 'done' | 'message' | 'hidden';
