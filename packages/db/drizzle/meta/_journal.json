@@ -358,6 +358,13 @@
       "when": 1797700200000,
       "tag": "0050_workflow_advanced_nodes",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1797700300000,
+      "tag": "0051_budget_enforcement",
+      "breakpoints": true
     }
   ]
 }

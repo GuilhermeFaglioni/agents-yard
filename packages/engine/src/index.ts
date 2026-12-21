@@ -299,6 +299,21 @@ export {
 } from './agent-goals';
 export type { AgentInput, AgentPatch } from './agents';
 export { listAgents, loadAgent, redactActivity } from './agents';
+export type { BudgetMode, BudgetScope, BudgetSnapshot } from './budget';
+export {
+  BUDGET_MODES,
+  budgetReservationAmount,
+  checkRunBudget,
+  DEFAULT_TURN_RESERVE_USD,
+  exceededBudgetScope,
+  loadBudgetSnapshot,
+  pauseAgentForBudget,
+  pausedInMonth,
+  RESERVATION_TTL_MS,
+  reserveRunBudget,
+  resumeAgentBudget,
+  settleRunBudget,
+} from './budget';
 export type { ChannelInput, ChannelPatch } from './channels';
 export {
   addChannelMember,
@@ -340,6 +355,7 @@ export {
   loadCostReport,
   projectMonthlySpend,
   setAgentBudget,
+  setOrgBudget,
 } from './costs';
 export { formatStepSummary } from './execute-run';
 export type {
@@ -449,6 +465,7 @@ export type {
   MemberRef,
   MessageDTO,
   RunDTO,
+  RunFailureCode,
   RunStepEvent,
   StepDTO,
   TaskDTO,

@@ -77,8 +77,15 @@ export const organizations = pgTable('organizations', {
   name: text('name').notNull(),
   slug: text('slug').notNull().unique(),
   timezone: text('timezone').notNull().default('UTC'),
+  /** Passo 12 · 20: orçamento mensal da org (USD, mês no fuso da org); `null` = sem limite. */
+  monthlyBudgetUsd: numeric('monthly_budget_usd'),
   createdAt: timestamp('created_at').notNull().defaultNow(),
-});
+}, (table) => [
+  check(
+    'organizations_monthly_budget_check',
+    sql`${table.monthlyBudgetUsd} is null or (${table.monthlyBudgetUsd} > 0 and ${table.monthlyBudgetUsd} <= 1000000)`,
+  ),
+]);
 
 export const members = pgTable(
   'members',
@@ -245,6 +252,12 @@ export const agents = pgTable(
     }),
     monthlyBudgetUsd: numeric('monthly_budget_usd'),
     budgetAlertPercent: integer('budget_alert_percent').notNull().default(80),
+    /** Passo 12 · 20: o que o motor faz ao estourar (`warn` | `pause` | `switch_model`). */
+    budgetMode: text('budget_mode').notNull().default('warn'),
+    budgetFallbackModel: text('budget_fallback_model'),
+    runBudgetUsd: numeric('run_budget_usd'),
+    budgetPausedAt: timestamp('budget_paused_at', { withTimezone: true }),
+    budgetPausedScope: text('budget_paused_scope'),
     createdAt: createdAt(),
   },
   (table) => [
@@ -265,6 +278,18 @@ export const agents = pgTable(
     check(
       'agents_budget_alert_percent_check',
       sql`${table.budgetAlertPercent} between 1 and 100`,
+    ),
+    check(
+      'agents_budget_mode_check',
+      sql`${table.budgetMode} in ('warn', 'pause', 'switch_model')`,
+    ),
+    check(
+      'agents_run_budget_check',
+      sql`${table.runBudgetUsd} is null or (${table.runBudgetUsd} > 0 and ${table.runBudgetUsd} <= 1000000)`,
+    ),
+    check(
+      'agents_budget_paused_scope_check',
+      sql`${table.budgetPausedScope} is null or ${table.budgetPausedScope} in ('agent', 'run', 'org')`,
     ),
     check(
       'agents_name_check',
@@ -1400,6 +1425,36 @@ export const usageRecords = pgTable(
     check(
       'usage_records_source_check',
       sql`${table.source} in ('plan', 'api')`,
+    ),
+  ],
+);
+
+/** Passo 12 · 20: reserva de orçamento da run enquanto o turno roda; some no acerto. */
+export const budgetReservations = pgTable(
+  'budget_reservations',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    runId: text('run_id')
+      .notNull()
+      .references(() => agentRuns.id, { onDelete: 'cascade' }),
+    amountUsd: numeric('amount_usd').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('budget_reservations_run_unique').on(table.runId),
+    index('budget_reservations_org_created_index').on(
+      table.orgId,
+      table.createdAt,
+    ),
+    check(
+      'budget_reservations_amount_check',
+      sql`${table.amountUsd} >= 0`,
     ),
   ],
 );

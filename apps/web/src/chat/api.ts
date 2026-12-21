@@ -653,6 +653,13 @@ export interface ChatApi {
     agentId: string,
     input: BudgetInput,
   ): Promise<BudgetSettingsDTO>;
+  /** Passo 12 · 20: tira a pausa do orçamento (quem gerencia o agente); 204. */
+  resumeAgentBudget?(orgId: string, agentId: string): Promise<void>;
+  /** Passo 12 · 20: orçamento mensal da org (`null` remove); só owner, 400 `invalid_budget`. */
+  setOrgBudget?(
+    orgId: string,
+    monthlyBudgetUsd: number | null,
+  ): Promise<{ monthlyBudgetUsd: number | null }>;
 }
 
 const rootQuery = (r: FileRoot) =>
@@ -1337,6 +1344,20 @@ export const fetchApi: ChatApi = {
       await getJson(
         `/api/orgs/${orgId}/agents/${agentId}/budget`,
         send('PATCH', input),
+      ),
+      'budget',
+    ),
+  resumeAgentBudget: async (orgId, agentId) => {
+    await getJson(
+      `/api/orgs/${orgId}/agents/${agentId}/budget/resume`,
+      send('POST'),
+    );
+  },
+  setOrgBudget: async (orgId, monthlyBudgetUsd) =>
+    unwrap<{ monthlyBudgetUsd: number | null }>(
+      await getJson(
+        `/api/orgs/${orgId}/budget`,
+        send('PATCH', { monthlyBudgetUsd }),
       ),
       'budget',
     ),
