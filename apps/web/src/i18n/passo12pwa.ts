@@ -21,7 +21,8 @@ export const passo12pwa = {
     pushWhatsappBodyTitle: '{{title}}',
     pushWhatsappBodyPlain: 'Uma mensagem no WhatsApp precisa de você.',
     pushPrefWhatsapp: 'WhatsApp',
-    pushPrefWhatsappHint: 'Pergunta, reclamação, prazo ou pedido de orçamento de um contato.',
+    pushPrefWhatsappHint:
+      'Pergunta, reclamação, prazo ou pedido de orçamento de um contato.',
     pushTestTitle: 'Notificações ligadas',
     pushTestBody: 'Este dispositivo vai receber os avisos do Agents Yard.',
     pushGenericTitle: 'Agents Yard',
@@ -82,7 +83,8 @@ export const passo12pwa = {
     pushWhatsappBodyTitle: '{{title}}',
     pushWhatsappBodyPlain: 'A WhatsApp message needs you.',
     pushPrefWhatsapp: 'WhatsApp',
-    pushPrefWhatsappHint: 'A question, complaint, deadline or quote request from a contact.',
+    pushPrefWhatsappHint:
+      'A question, complaint, deadline or quote request from a contact.',
     pushTestTitle: 'Notifications on',
     pushTestBody: 'This device will receive Agents Yard alerts.',
     pushGenericTitle: 'Agents Yard',

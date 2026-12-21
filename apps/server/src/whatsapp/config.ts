@@ -47,7 +47,15 @@ export function whatsappLimitsFromEnv(input: {
     return value && Number.isInteger(n) && n >= 1 && n <= max ? n : fallback;
   };
   return {
-    perMinute: read(input.WHATSAPP_SEND_PER_MINUTE, DEFAULT_WHATSAPP_SEND_LIMITS.perMinute, 60),
-    perDay: read(input.WHATSAPP_SEND_PER_DAY, DEFAULT_WHATSAPP_SEND_LIMITS.perDay, 5000),
+    perMinute: read(
+      input.WHATSAPP_SEND_PER_MINUTE,
+      DEFAULT_WHATSAPP_SEND_LIMITS.perMinute,
+      60,
+    ),
+    perDay: read(
+      input.WHATSAPP_SEND_PER_DAY,
+      DEFAULT_WHATSAPP_SEND_LIMITS.perDay,
+      5000,
+    ),
   };
 }

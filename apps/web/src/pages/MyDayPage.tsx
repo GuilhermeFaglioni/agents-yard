@@ -1,6 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useRouter } from '@tanstack/react-router';
-import { WhatsappDigestCard } from '../whatsapp/DigestCard';
 import {
   CircleAlert,
   CircleCheck,
@@ -29,6 +28,7 @@ import { panelTabKey, writeString } from '../shell/prefs';
 import { Button } from '../ui/Button';
 import { Tag } from '../ui/Tag';
 import { useToast } from '../ui/Toast';
+import { WhatsappDigestCard } from '../whatsapp/DigestCard';
 
 // Passo 12 · 13 (GUI-28): "Meu dia". Spec: docs/specs/passo-12/13-meu-dia.md.
 

@@ -52,7 +52,12 @@ export type WhatsappDigestDTO = {
   timeZone: string;
   digestHour: number;
   ready: boolean;
-  totals: { conversations: number; received: number; sent: number; needsYou: number };
+  totals: {
+    conversations: number;
+    received: number;
+    sent: number;
+    needsYou: number;
+  };
   conversations: {
     id: string;
     title: string;
@@ -61,7 +66,12 @@ export type WhatsappDigestDTO = {
     sent: number;
     unanswered: boolean;
     lastAt: string;
-    attention: { messageId: string; reasons: WhatsappAttention[]; preview: string; at: string }[];
+    attention: {
+      messageId: string;
+      reasons: WhatsappAttention[];
+      preview: string;
+      at: string;
+    }[];
   }[];
 };
 export type WhatsappOwnerKind = 'none' | 'me' | 'agent';

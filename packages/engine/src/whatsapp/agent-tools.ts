@@ -4,7 +4,18 @@
  */
 import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
-import { and, desc, eq, gte, ilike, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import {
+  and,
+  desc,
+  eq,
+  gte,
+  ilike,
+  isNull,
+  lte,
+  ne,
+  or,
+  sql,
+} from 'drizzle-orm';
 import {
   cleanWhatsappText,
   queueWhatsappMessage,
@@ -46,7 +57,10 @@ export const WHATSAPP_TOOL_DEFS: {
       type: 'object',
       additionalProperties: false,
       required: ['text'],
-      properties: { ...target, text: { type: 'string', minLength: 1, maxLength: 4096 } },
+      properties: {
+        ...target,
+        text: { type: 'string', minLength: 1, maxLength: 4096 },
+      },
     },
   },
   {
@@ -91,7 +105,9 @@ export async function orgHasWhatsappAgentAccess(db: Db, orgId: string) {
   const [row] = await db
     .select({ id: c.id })
     .from(c)
-    .where(and(eq(c.orgId, orgId), ne(c.agentAccess, 'none'), whereNotPrivate(c)))
+    .where(
+      and(eq(c.orgId, orgId), ne(c.agentAccess, 'none'), whereNotPrivate(c)),
+    )
     .limit(1);
   return Boolean(row);
 }
@@ -113,7 +129,10 @@ function whereNotPrivate(c: typeof schema.whatsappConversations) {
 }
 
 const titleOf = (c: Conversation) => c.title ?? c.jid.split('@')[0] ?? c.jid;
-const error = (content: string): WhatsappToolResult => ({ content, isError: true });
+const error = (content: string): WhatsappToolResult => ({
+  content,
+  isError: true,
+});
 
 async function resolveConversation(
   db: Db,
@@ -192,7 +211,9 @@ export async function runWhatsappTool(
   options: {
     limits?: WhatsappSendLimits;
     now?: Date;
-    requestApproval(request: WhatsappApprovalRequest): Promise<{ approvalId: string } | WhatsappToolResult>;
+    requestApproval(
+      request: WhatsappApprovalRequest,
+    ): Promise<{ approvalId: string } | WhatsappToolResult>;
     /** GUI-55 (R3): o dono da org pediu nesta execução; leitura alcança conversas sem acesso. */
     ownerAsked?: boolean;
   },
@@ -201,7 +222,8 @@ export async function runWhatsappTool(
     value && typeof value === 'object' && !Array.isArray(value)
       ? (value as Record<string, unknown>)
       : {};
-  const ownerRead = name === 'whatsapp_read_conversation' && options.ownerAsked === true;
+  const ownerRead =
+    name === 'whatsapp_read_conversation' && options.ownerAsked === true;
   const found = await resolveConversation(db, ctx.orgId, input, ownerRead);
   if ('result' in found) return found.result;
   const { conversation } = found;
@@ -212,7 +234,8 @@ export async function runWhatsappTool(
   if (name === 'whatsapp_read_conversation') {
     const since = parseDate(input.since);
     const until = parseDate(input.until);
-    if (since === null || until === null) return error('Datas inválidas; use ISO 8601.');
+    if (since === null || until === null)
+      return error('Datas inválidas; use ISO 8601.');
     const limit =
       typeof input.limit === 'number' && Number.isInteger(input.limit)
         ? Math.min(Math.max(input.limit, 1), 100)
@@ -232,7 +255,11 @@ export async function runWhatsappTool(
         .orderBy(desc(m.sentAt))
         .limit(limit)
     ).reverse();
-    if (!rows.length) return { content: `Nenhuma mensagem com ${title} no período.`, isError: false };
+    if (!rows.length)
+      return {
+        content: `Nenhuma mensagem com ${title} no período.`,
+        isError: false,
+      };
     const lines = rows.map((r) => {
       const who = r.fromMe ? 'Dono' : (r.senderName ?? title);
       const body = r.deletedAt ? '[apagada]' : r.body || `[${r.kind}]`;
@@ -255,14 +282,19 @@ export async function runWhatsappTool(
       .update(schema.whatsappConversations)
       .set({ unreadCount: 0 })
       .where(eq(schema.whatsappConversations.id, conversation.id));
-    return { content: `Conversa com ${title} marcada como lida.`, isError: false };
+    return {
+      content: `Conversa com ${title} marcada como lida.`,
+      isError: false,
+    };
   }
 
   let text: string;
   try {
     text = cleanWhatsappText(input.text);
   } catch (e) {
-    return error(e instanceof WhatsappOutboxError ? e.message : 'Texto inválido.');
+    return error(
+      e instanceof WhatsappOutboxError ? e.message : 'Texto inválido.',
+    );
   }
   const now = options.now ?? new Date();
   const limits = options.limits ?? DEFAULT_WHATSAPP_SEND_LIMITS;
@@ -270,7 +302,13 @@ export async function runWhatsappTool(
   const [prior] = await db
     .select({ id: m.id })
     .from(m)
-    .where(and(eq(m.conversationId, conversation.id), eq(m.fromMe, true), isNull(m.deletedAt)))
+    .where(
+      and(
+        eq(m.conversationId, conversation.id),
+        eq(m.fromMe, true),
+        isNull(m.deletedAt),
+      ),
+    )
     .limit(1);
   const decision = whatsappSendPolicy({
     conversation: {
@@ -325,13 +363,18 @@ export async function runWhatsappTool(
     runId: ctx.runId,
     now,
   });
-  return { content: `Mensagem para ${title} na fila de envio.`, isError: false };
+  return {
+    content: `Mensagem para ${title} na fila de envio.`,
+    isError: false,
+  };
 }
 
-export const WHATSAPP_APPROVAL_REASONS: Record<WhatsappApprovalRequest['code'], string> = {
+export const WHATSAPP_APPROVAL_REASONS: Record<
+  WhatsappApprovalRequest['code'],
+  string
+> = {
   first_contact: 'Primeira mensagem para este contato.',
   sensitive: 'Assunto sensível: confira antes de sair em seu nome.',
   group: 'Mensagem em grupo.',
   approval: 'Esta conversa pede sua aprovação a cada envio.',
 };
-

@@ -3,33 +3,33 @@
  * webhook do provedor com token na URL (R6). O número é pessoal: tudo é só do dono da org.
  */
 import { type Db, schema } from '@agents-yard/db';
-import { eq } from 'drizzle-orm';
 import {
   applyWhatsappEvents,
   buildWhatsappDigest,
-  isValidTimeZone,
-  localDateAndHour,
+  cancelWhatsappOutbox,
   deleteWhatsappInstance,
   ensureWhatsappInstance,
   findWhatsappInstanceByWebhook,
   getWhatsappConversation,
   getWhatsappInstance,
+  isValidTimeZone,
   listWhatsappConversations,
   listWhatsappMessages,
+  listWhatsappOutbox,
+  localDateAndHour,
   markWhatsappConversationRead,
   normalizeWhatsappWebhook,
-  setWhatsappInstanceStatus,
-  cancelWhatsappOutbox,
-  listWhatsappOutbox,
   queueWhatsappMessage,
+  setWhatsappInstanceStatus,
   updateWhatsappConversationSettings,
-  whatsappConversationDTO,
-  whatsappContactNotesFor,
   WhatsappOutboxError,
   type WhatsappProvider,
   WhatsappProviderError,
   type WhatsappSendLimits,
+  whatsappContactNotesFor,
+  whatsappConversationDTO,
 } from '@agents-yard/engine';
+import { eq } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { EventReference } from '../realtime/events';
@@ -212,8 +212,14 @@ export function registerWhatsappRoutes(
       // GUI-55 (R5): mensagens que precisam do dono viram push (só ids).
       for (const item of result.attention.slice(0, MAX_CONVERSATION_EVENTS))
         await kit
-          .publish({ type: 'whatsapp.attention', orgId: instance.orgId, ...item })
-          .catch((error) => console.error('whatsapp attention publish failed', error));
+          .publish({
+            type: 'whatsapp.attention',
+            orgId: instance.orgId,
+            ...item,
+          })
+          .catch((error) =>
+            console.error('whatsapp attention publish failed', error),
+          );
       return c.json({ ok: true });
     },
   );
@@ -363,7 +369,13 @@ export function registerWhatsappRoutes(
       > | null;
       if (!body || typeof body !== 'object' || Array.isArray(body))
         throw new HttpError(400, 'invalid_body', 'Body must be an object');
-      const allowed = ['ownerKind', 'ownerAgentId', 'agentAccess', 'contactNotes', 'isPrivate'];
+      const allowed = [
+        'ownerKind',
+        'ownerAgentId',
+        'agentAccess',
+        'contactNotes',
+        'isPrivate',
+      ];
       if (body.isPrivate !== undefined && typeof body.isPrivate !== 'boolean')
         throw new HttpError(400, 'invalid_body', 'Invalid isPrivate');
       if (Object.keys(body).some((key) => !allowed.includes(key)))
@@ -386,15 +398,28 @@ export function registerWhatsappRoutes(
       )
         throw new HttpError(400, 'invalid_body', 'Invalid ownerAgentId');
       const ownerKind = pick('ownerKind', ['none', 'me', 'agent'] as const);
-      const agentAccess = pick('agentAccess', ['none', 'approval', 'auto'] as const);
+      const agentAccess = pick('agentAccess', [
+        'none',
+        'approval',
+        'auto',
+      ] as const);
       const updated = await outboxCall(() =>
-        updateWhatsappConversationSettings(db, orgId, c.req.param('conversationId'), {
-          ...(ownerKind ? { ownerKind } : {}),
-          ...(ownerAgentId !== undefined ? { ownerAgentId } : {}),
-          ...(agentAccess ? { agentAccess } : {}),
-          ...(notes !== undefined ? { contactNotes: notes as string | null } : {}),
-          ...(typeof body.isPrivate === 'boolean' ? { isPrivate: body.isPrivate } : {}),
-        }),
+        updateWhatsappConversationSettings(
+          db,
+          orgId,
+          c.req.param('conversationId'),
+          {
+            ...(ownerKind ? { ownerKind } : {}),
+            ...(ownerAgentId !== undefined ? { ownerAgentId } : {}),
+            ...(agentAccess ? { agentAccess } : {}),
+            ...(notes !== undefined
+              ? { contactNotes: notes as string | null }
+              : {}),
+            ...(typeof body.isPrivate === 'boolean'
+              ? { isPrivate: body.isPrivate }
+              : {}),
+          },
+        ),
       );
       await announce(orgId, [updated.id], false);
       return c.json({ conversation: whatsappConversationDTO(updated) });
@@ -442,7 +467,11 @@ export function registerWhatsappRoutes(
     async (c) => {
       const orgId = await owner(c);
       return c.json({
-        outbox: await listWhatsappOutbox(db, orgId, c.req.param('conversationId')),
+        outbox: await listWhatsappOutbox(
+          db,
+          orgId,
+          c.req.param('conversationId'),
+        ),
       });
     },
   );
@@ -462,14 +491,19 @@ export function registerWhatsappRoutes(
       .select({ timezone: schema.organizations.timezone })
       .from(schema.organizations)
       .where(eq(schema.organizations.id, orgId));
-    return org?.timezone && isValidTimeZone(org.timezone) ? org.timezone : 'UTC';
+    return org?.timezone && isValidTimeZone(org.timezone)
+      ? org.timezone
+      : 'UTC';
   };
   app.get('/api/orgs/:orgId/whatsapp/digest', async (c) => {
     const orgId = await owner(c);
     const timeZone = await orgTimeZone(orgId);
     const now = localDateAndHour(new Date(), timeZone);
     const date = c.req.query('date') ?? now.date;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`)))
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      Number.isNaN(Date.parse(`${date}T00:00:00Z`))
+    )
       throw new HttpError(400, 'invalid_date', 'Date must be YYYY-MM-DD');
     const instance = await getWhatsappInstance(db, orgId);
     const digestHour = instance?.digestHour ?? 20;
@@ -483,16 +517,24 @@ export function registerWhatsappRoutes(
 
   app.patch('/api/orgs/:orgId/whatsapp/settings', async (c) => {
     const orgId = await owner(c);
-    const body = (await c.req.json().catch(() => null)) as { digestHour?: unknown } | null;
+    const body = (await c.req.json().catch(() => null)) as {
+      digestHour?: unknown;
+    } | null;
     const hour = body?.digestHour;
-    if (typeof hour !== 'number' || !Number.isInteger(hour) || hour < 0 || hour > 23)
+    if (
+      typeof hour !== 'number' ||
+      !Number.isInteger(hour) ||
+      hour < 0 ||
+      hour > 23
+    )
       throw new HttpError(400, 'invalid_body', 'digestHour must be 0 to 23');
     const [updated] = await db
       .update(schema.whatsappInstances)
       .set({ digestHour: hour, updatedAt: new Date() })
       .where(eq(schema.whatsappInstances.orgId, orgId))
       .returning({ digestHour: schema.whatsappInstances.digestHour });
-    if (!updated) throw new HttpError(404, 'not_found', 'WhatsApp is not connected');
+    if (!updated)
+      throw new HttpError(404, 'not_found', 'WhatsApp is not connected');
     return c.json(updated);
   });
 }

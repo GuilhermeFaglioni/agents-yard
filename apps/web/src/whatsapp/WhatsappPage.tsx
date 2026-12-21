@@ -405,6 +405,8 @@ function Thread({
   );
 }
 
+const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
+
 /** GUI-55 (R8): hora em que o resumo do dia aparece no "Meu dia". */
 function DigestHour({ api, orgId }: { api: WhatsappApi; orgId: string }) {
   const { t } = useTranslation();
@@ -427,7 +429,7 @@ function DigestHour({ api, orgId }: { api: WhatsappApi; orgId: string }) {
         disabled={save.isPending}
         onChange={(e) => save.mutate(Number(e.target.value))}
       >
-        {Array.from({ length: 24 }, (_, hour) => (
+        {HOURS.map((hour) => (
           <option key={hour} value={hour}>
             {`${String(hour).padStart(2, '0')}:00`}
           </option>
@@ -458,7 +460,9 @@ function OwnerControls({
     mutationFn: (patch: WhatsappConversationPatch) =>
       api.updateConversation(orgId, conversation.id, patch),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: whatsappKeys.conversations(orgId) });
+      void qc.invalidateQueries({
+        queryKey: whatsappKeys.conversations(orgId),
+      });
       void qc.invalidateQueries({
         queryKey: whatsappKeys.messages(orgId, conversation.id),
       });

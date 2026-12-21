@@ -210,7 +210,9 @@ describe('whatsmiau provider · envio (GUI-54)', () => {
       jid: '5511@s.whatsapp.net',
       ids: ['A', 'B'],
     });
-    expect(calls.map((c) => [c.method, new URL(c.url).pathname, c.headers.apikey])).toEqual([
+    expect(
+      calls.map((c) => [c.method, new URL(c.url).pathname, c.headers.apikey]),
+    ).toEqual([
       ['POST', '/v1/message/sendText/ay-x', 'k'],
       ['POST', '/v1/chat/markMessageAsRead/ay-x', 'k'],
     ]);

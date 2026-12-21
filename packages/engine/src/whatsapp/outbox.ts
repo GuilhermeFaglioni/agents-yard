@@ -4,9 +4,21 @@
  */
 import type { Db } from '@agents-yard/db';
 import { newId, schema } from '@agents-yard/db';
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm';
-import type { EngineDeps } from '../types';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNull,
+  lte,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { createTask } from '../tasks';
+import type { EngineDeps } from '../types';
 import {
   DEFAULT_WHATSAPP_SEND_LIMITS,
   type WhatsappAgentAccess,
@@ -79,7 +91,11 @@ export function cleanWhatsappText(value: unknown) {
   if (typeof value !== 'string')
     throw new WhatsappOutboxError('invalid_text', 'Text is required');
   const text = value.replace(/\r\n/g, '\n').trim();
-  if (!text || Array.from(text).length > WHATSAPP_TEXT_MAX || text.includes('\0'))
+  if (
+    !text ||
+    Array.from(text).length > WHATSAPP_TEXT_MAX ||
+    text.includes('\0')
+  )
     throw new WhatsappOutboxError(
       'invalid_text',
       `Text must have 1 to ${WHATSAPP_TEXT_MAX} characters`,
@@ -163,7 +179,10 @@ export async function queueWhatsappMessage(
     const limits = input.limits ?? DEFAULT_WHATSAPP_SEND_LIMITS;
     const usage = await whatsappSendUsage(db, input.orgId, now);
     if (usage.lastMinute >= limits.perMinute || usage.lastDay >= limits.perDay)
-      throw new WhatsappOutboxError('rate_limited', 'WhatsApp send limit reached');
+      throw new WhatsappOutboxError(
+        'rate_limited',
+        'WhatsApp send limit reached',
+      );
   }
   const [row] = await db
     .insert(schema.whatsappOutbox)
@@ -188,7 +207,12 @@ export async function queueWhatsappMessage(
 /** Confirmação de leitura no WhatsApp, pela mesma fila (não conta nos limites). */
 export async function queueWhatsappRead(
   db: Db,
-  input: { orgId: string; conversationId: string; origin: 'member' | 'agent'; agentId?: string | null },
+  input: {
+    orgId: string;
+    conversationId: string;
+    origin: 'member' | 'agent';
+    agentId?: string | null;
+  },
 ) {
   const m = schema.whatsappMessages;
   const ids = (
@@ -237,7 +261,12 @@ export async function listWhatsappOutbox(
         eq(o.orgId, orgId),
         eq(o.conversationId, conversationId),
         eq(o.kind, 'text'),
-        inArray(o.status, ['pending_approval', 'scheduled', 'sending', 'failed']),
+        inArray(o.status, [
+          'pending_approval',
+          'scheduled',
+          'sending',
+          'failed',
+        ]),
       ),
     )
     .orderBy(asc(o.scheduledAt))
@@ -264,7 +293,10 @@ export async function cancelWhatsappOutbox(db: Db, orgId: string, id: string) {
       .from(o)
       .where(and(eq(o.orgId, orgId), eq(o.id, id)));
     throw exists
-      ? new WhatsappOutboxError('not_cancelable', 'This send cannot be canceled')
+      ? new WhatsappOutboxError(
+          'not_cancelable',
+          'This send cannot be canceled',
+        )
       : new WhatsappOutboxError('not_found', 'Send not found');
   }
   return outboxDTO(row);
@@ -291,15 +323,22 @@ export async function updateWhatsappConversationSettings(
       .from(c)
       .where(and(eq(c.orgId, orgId), eq(c.id, conversationId)))
       .for('update');
-    if (!current) throw new WhatsappOutboxError('not_found', 'Conversation not found');
+    if (!current)
+      throw new WhatsappOutboxError('not_found', 'Conversation not found');
     const isPrivate = patch.isPrivate ?? current.isPrivate;
-    if (isPrivate && (patch.ownerKind === 'agent' || (patch.agentAccess && patch.agentAccess !== 'none')))
+    if (
+      isPrivate &&
+      (patch.ownerKind === 'agent' ||
+        (patch.agentAccess && patch.agentAccess !== 'none'))
+    )
       throw new WhatsappOutboxError(
         'invalid_owner',
         'A private conversation cannot be opened to agents',
       );
     const ownerKind =
-      isPrivate && current.ownerKind === 'agent' && patch.ownerKind === undefined
+      isPrivate &&
+      current.ownerKind === 'agent' &&
+      patch.ownerKind === undefined
         ? 'me'
         : (patch.ownerKind ?? (current.ownerKind as WhatsappOwnerKind));
     if (!['none', 'me', 'agent'].includes(ownerKind))
@@ -321,7 +360,8 @@ export async function updateWhatsappConversationSettings(
             isNull(schema.agents.deletedAt),
           ),
         );
-      if (!agent) throw new WhatsappOutboxError('invalid_owner', 'Agent not found');
+      if (!agent)
+        throw new WhatsappOutboxError('invalid_owner', 'Agent not found');
       ownerAgentId = agent.id;
     }
     let agentAccess = isPrivate
@@ -364,7 +404,10 @@ export async function updateWhatsappConversationSettings(
           and(
             eq(schema.whatsappOutbox.conversationId, current.id),
             eq(schema.whatsappOutbox.origin, 'agent'),
-            inArray(schema.whatsappOutbox.status, ['pending_approval', 'scheduled']),
+            inArray(schema.whatsappOutbox.status, [
+              'pending_approval',
+              'scheduled',
+            ]),
           ),
         );
     if (patch.contactNotes !== undefined && !current.isGroup) {
@@ -383,12 +426,19 @@ export async function updateWhatsappConversationSettings(
   });
 }
 
-export async function whatsappContactNotesFor(db: Reader, orgId: string, jid: string) {
+export async function whatsappContactNotesFor(
+  db: Reader,
+  orgId: string,
+  jid: string,
+) {
   const [row] = await db
     .select({ notes: schema.whatsappContacts.notes })
     .from(schema.whatsappContacts)
     .where(
-      and(eq(schema.whatsappContacts.orgId, orgId), eq(schema.whatsappContacts.jid, jid)),
+      and(
+        eq(schema.whatsappContacts.orgId, orgId),
+        eq(schema.whatsappContacts.jid, jid),
+      ),
     );
   return row?.notes ?? null;
 }
@@ -423,7 +473,10 @@ export async function processWhatsappOutbox(deps: {
     .where(eq(o.status, 'pending_approval'))
     .limit(100);
   for (const { row, approval } of waiting) {
-    if (approval?.status === 'pending' && approval.expiresAt.getTime() > now.getTime())
+    if (
+      approval?.status === 'pending' &&
+      approval.expiresAt.getTime() > now.getTime()
+    )
       continue;
     if (approval?.status === 'approved') {
       const done = await db.transaction(async (tx) => {
@@ -446,7 +499,10 @@ export async function processWhatsappOutbox(deps: {
       .update(o)
       .set({
         status: 'canceled',
-        errorCode: approval?.status === 'denied' ? 'approval_denied' : 'approval_expired',
+        errorCode:
+          approval?.status === 'denied'
+            ? 'approval_denied'
+            : 'approval_expired',
       })
       .where(and(eq(o.id, row.id), eq(o.status, 'pending_approval')));
     touch(row.orgId, row.conversationId);
@@ -459,7 +515,10 @@ export async function processWhatsappOutbox(deps: {
     .where(and(eq(o.status, 'scheduled'), lte(o.scheduledAt, now)))
     .orderBy(asc(o.scheduledAt))
     .limit(20);
-  const instances = new Map<string, typeof schema.whatsappInstances.$inferSelect | null>();
+  const instances = new Map<
+    string,
+    typeof schema.whatsappInstances.$inferSelect | null
+  >();
   for (const row of due) {
     if (!instances.has(row.orgId)) {
       const [instance] = await db
@@ -470,7 +529,11 @@ export async function processWhatsappOutbox(deps: {
     }
     const instance = instances.get(row.orgId);
     if (!instance || instance.status !== 'connected') continue;
-    const conversation = await whatsappConversationRow(db, row.orgId, row.conversationId);
+    const conversation = await whatsappConversationRow(
+      db,
+      row.orgId,
+      row.conversationId,
+    );
     if (!conversation) continue;
     if (row.kind === 'text') {
       const usage = await whatsappSendUsage(db, row.orgId, now);
@@ -494,7 +557,10 @@ export async function processWhatsappOutbox(deps: {
     try {
       if (row.kind === 'read') {
         const ids = JSON.parse(row.body) as string[];
-        await provider.markRead(instance.instanceName, { jid: conversation.jid, ids });
+        await provider.markRead(instance.instanceName, {
+          jid: conversation.jid,
+          ids,
+        });
         await db.update(o).set({ status: 'sent' }).where(eq(o.id, row.id));
         continue;
       }
@@ -502,7 +568,12 @@ export async function processWhatsappOutbox(deps: {
         jid: conversation.jid,
         text: row.body,
         ...(row.origin === 'agent'
-          ? { delayMs: Math.min(8000, Math.max(1000, Array.from(row.body).length * 40)) }
+          ? {
+              delayMs: Math.min(
+                8000,
+                Math.max(1000, Array.from(row.body).length * 40),
+              ),
+            }
           : {}),
       });
       await db.transaction(async (tx) => {
@@ -533,7 +604,10 @@ export async function processWhatsappOutbox(deps: {
             .update(c)
             .set({
               lastMessageAt: now,
-              lastMessagePreview: row.body.replace(/\s+/g, ' ').trim().slice(0, 200),
+              lastMessagePreview: row.body
+                .replace(/\s+/g, ' ')
+                .trim()
+                .slice(0, 200),
             })
             .where(
               and(
@@ -548,13 +622,20 @@ export async function processWhatsappOutbox(deps: {
         .update(o)
         .set({
           status: 'failed',
-          errorCode: error instanceof WhatsappProviderError ? 'provider_error' : 'internal_error',
+          errorCode:
+            error instanceof WhatsappProviderError
+              ? 'provider_error'
+              : 'internal_error',
         })
         .where(eq(o.id, row.id));
-      if (!(error instanceof WhatsappProviderError)) console.error('whatsapp send failed', error);
+      if (!(error instanceof WhatsappProviderError))
+        console.error('whatsapp send failed', error);
     }
   }
-  return [...touched].map(([orgId, ids]) => ({ orgId, conversationIds: [...ids] }));
+  return [...touched].map(([orgId, ids]) => ({
+    orgId,
+    conversationIds: [...ids],
+  }));
 }
 
 function line(m: typeof schema.whatsappMessages.$inferSelect, title: string) {
@@ -581,14 +662,22 @@ export async function processWhatsappAgentReplies(deps: {
   const due = await db
     .select({ id: c.id })
     .from(c)
-    .where(and(eq(c.ownerKind, 'agent'), eq(c.isPrivate, false), lte(c.replyDueAt, now)))
+    .where(
+      and(
+        eq(c.ownerKind, 'agent'),
+        eq(c.isPrivate, false),
+        lte(c.replyDueAt, now),
+      ),
+    )
     .limit(20);
   const taskIds: string[] = [];
   for (const { id } of due) {
     const [conversation] = await db
       .update(c)
       .set({ replyDueAt: null })
-      .where(and(eq(c.id, id), eq(c.ownerKind, 'agent'), lte(c.replyDueAt, now)))
+      .where(
+        and(eq(c.id, id), eq(c.ownerKind, 'agent'), lte(c.replyDueAt, now)),
+      )
       .returning();
     if (!conversation?.ownerAgentId) continue;
     const fresh = await db
@@ -599,7 +688,9 @@ export async function processWhatsappAgentReplies(deps: {
           eq(m.conversationId, conversation.id),
           eq(m.fromMe, false),
           isNull(m.deletedAt),
-          conversation.repliedThrough ? gt(m.sentAt, conversation.repliedThrough) : undefined,
+          conversation.repliedThrough
+            ? gt(m.sentAt, conversation.repliedThrough)
+            : undefined,
         ),
       )
       .orderBy(asc(m.sentAt));
@@ -615,20 +706,30 @@ export async function processWhatsappAgentReplies(deps: {
     const [owner] = await db
       .select({ id: schema.members.id })
       .from(schema.members)
-      .where(and(eq(schema.members.orgId, conversation.orgId), eq(schema.members.role, 'owner')))
+      .where(
+        and(
+          eq(schema.members.orgId, conversation.orgId),
+          eq(schema.members.role, 'owner'),
+        ),
+      )
       .orderBy(asc(schema.members.createdAt))
       .limit(1);
     if (!owner) continue;
-    const title = conversation.title ?? conversation.jid.split('@')[0] ?? 'contato';
+    const title =
+      conversation.title ?? conversation.jid.split('@')[0] ?? 'contato';
     const notes = conversation.isGroup
       ? null
       : await whatsappContactNotesFor(db, conversation.orgId, conversation.jid);
     const freshIds = new Set(fresh.map((r) => r.id));
     const context = [
       `Conversa de WhatsApp com ${title} (id ${conversation.id}).`,
-      notes ? `Memória do contato, escrita pelo dono: ${notes}` : 'Memória do contato: nenhuma.',
+      notes
+        ? `Memória do contato, escrita pelo dono: ${notes}`
+        : 'Memória do contato: nenhuma.',
       'Histórico recente (as marcadas com * são novas):',
-      ...history.map((r) => `${freshIds.has(r.id) ? '* ' : '  '}${line(r, title)}`),
+      ...history.map(
+        (r) => `${freshIds.has(r.id) ? '* ' : '  '}${line(r, title)}`,
+      ),
     ].join('\n');
     const lastNew = fresh[fresh.length - 1]!.sentAt;
     try {
@@ -645,7 +746,9 @@ export async function processWhatsappAgentReplies(deps: {
             'Se estiver em dúvida, se o assunto for sensível (dinheiro, saúde, jurídico, dados pessoais, compromisso em nome do dono) ou se não souber a resposta, não responda ao contato: pergunte ao dono com ask_user.',
             'Se a mensagem não pede resposta (ok, emoji, obrigado), apenas marque como lida com whatsapp_mark_read.',
           ].join('\n'),
-          criteria: ['O contato recebeu uma resposta adequada, ou o dono foi consultado com ask_user.'],
+          criteria: [
+            'O contato recebeu uma resposta adequada, ou o dono foi consultado com ask_user.',
+          ],
           assignee: { kind: 'agent', id: conversation.ownerAgentId },
           originKind: 'app_event',
           originId: conversation.id,

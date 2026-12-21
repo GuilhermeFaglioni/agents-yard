@@ -98,7 +98,9 @@ function conversationDTO(
     isPrivate: row.isPrivate,
   };
 }
+
 export { conversationDTO as whatsappConversationDTO };
+
 function messageDTO(
   row: typeof schema.whatsappMessages.$inferSelect,
 ): WhatsappMessageDTO {
@@ -386,7 +388,10 @@ export async function applyWhatsappEvents(
         if (!inserted) continue;
         const counts = live;
         if (reasons.length && !message.isGroup)
-          attention.push({ conversationId: conversation.id, messageId: inserted.id });
+          attention.push({
+            conversationId: conversation.id,
+            messageId: inserted.id,
+          });
         const c = schema.whatsappConversations;
         const isNewer = sql`(${c.lastMessageAt} is null or ${c.lastMessageAt} <= ${message.sentAt})`;
         await tx
@@ -397,11 +402,17 @@ export async function applyWhatsappEvents(
             lastMessagePreview: sql`case when ${isNewer} then ${previewOf(message)} else ${c.lastMessagePreview} end`,
           })
           .where(eq(c.id, conversation.id));
-        if (counts && conversation.ownerKind === 'agent' && !conversation.isPrivate)
+        if (
+          counts &&
+          conversation.ownerKind === 'agent' &&
+          !conversation.isPrivate
+        )
           // GUI-54 (R8): mensagens seguidas do contato esperam a janela fechar.
           await tx
             .update(c)
-            .set({ replyDueAt: new Date(Date.now() + WHATSAPP_REPLY_WINDOW_MS) })
+            .set({
+              replyDueAt: new Date(Date.now() + WHATSAPP_REPLY_WINDOW_MS),
+            })
             .where(and(eq(c.id, conversation.id), eq(c.ownerKind, 'agent')));
         if (counts && !conversation.isPrivate) {
           listens ??= await someRoutineListens(tx, orgId);
@@ -502,7 +513,11 @@ export async function applyWhatsappEvents(
       }
     }
   });
-  return { conversationIds: [...conversationIds], connectionChanged, attention };
+  return {
+    conversationIds: [...conversationIds],
+    connectionChanged,
+    attention,
+  };
 }
 
 export async function listWhatsappConversations(

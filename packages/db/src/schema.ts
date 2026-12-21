@@ -2118,15 +2118,9 @@ export const whatsappOutbox = pgTable(
     createdAt: createdAt(),
   },
   (table) => [
-    index('whatsapp_outbox_due_index').on(
-      table.status,
-      table.scheduledAt,
-    ),
+    index('whatsapp_outbox_due_index').on(table.status, table.scheduledAt),
     index('whatsapp_outbox_sent_index').on(table.orgId, table.sentAt),
-    check(
-      'whatsapp_outbox_kind_check',
-      sql`${table.kind} in ('text', 'read')`,
-    ),
+    check('whatsapp_outbox_kind_check', sql`${table.kind} in ('text', 'read')`),
     check(
       'whatsapp_outbox_status_check',
       sql`${table.status} in ('pending_approval', 'scheduled', 'sending', 'sent', 'failed', 'canceled')`,

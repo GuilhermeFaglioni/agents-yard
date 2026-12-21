@@ -33,9 +33,15 @@ it('R3: limites vêm do ambiente e valores inválidos caem no padrão', async ()
   const { whatsappLimitsFromEnv } = await import('./config');
   expect(whatsappLimitsFromEnv({})).toEqual({ perMinute: 6, perDay: 200 });
   expect(
-    whatsappLimitsFromEnv({ WHATSAPP_SEND_PER_MINUTE: '3', WHATSAPP_SEND_PER_DAY: '50' }),
+    whatsappLimitsFromEnv({
+      WHATSAPP_SEND_PER_MINUTE: '3',
+      WHATSAPP_SEND_PER_DAY: '50',
+    }),
   ).toEqual({ perMinute: 3, perDay: 50 });
   expect(
-    whatsappLimitsFromEnv({ WHATSAPP_SEND_PER_MINUTE: '0', WHATSAPP_SEND_PER_DAY: 'muitos' }),
+    whatsappLimitsFromEnv({
+      WHATSAPP_SEND_PER_MINUTE: '0',
+      WHATSAPP_SEND_PER_DAY: 'muitos',
+    }),
   ).toEqual({ perMinute: 6, perDay: 200 });
 });

@@ -41,7 +41,9 @@ export async function runWhatsappTick(deps: WhatsappWorkerDeps) {
     for (const conversationId of conversationIds.slice(0, 20))
       await deps
         .publish({ type: 'whatsapp.updated', orgId, conversationId })
-        .catch((error) => console.error('whatsapp realtime publish failed', error));
+        .catch((error) =>
+          console.error('whatsapp realtime publish failed', error),
+        );
   return { tasks, touched };
 }
 

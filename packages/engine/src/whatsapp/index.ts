@@ -1,4 +1,17 @@
+export type { WhatsappAttention } from './attention';
+export {
+  classifyWhatsappAttention,
+  WHATSAPP_ATTENTION_KINDS,
+} from './attention';
+export type { WhatsappDigestConversation, WhatsappDigestDTO } from './digest';
+export {
+  buildWhatsappDigest,
+  isValidTimeZone,
+  localDateAndHour,
+  startOfDayIn,
+} from './digest';
 export { normalizeWhatsappWebhook, WHATSAPP_BODY_MAX } from './normalize';
+export type { WhatsappOutboxDTO, WhatsappOutboxStatus } from './outbox';
 export {
   cancelWhatsappOutbox,
   cleanWhatsappText,
@@ -15,32 +28,19 @@ export {
   whatsappConversationRow,
   whatsappSendUsage,
 } from './outbox';
-export type { WhatsappOutboxDTO, WhatsappOutboxStatus } from './outbox';
-export {
-  DEFAULT_WHATSAPP_SEND_LIMITS,
-  isSensitiveWhatsappText,
-  whatsappSendPolicy,
-  whatsappTypingDelayMs,
-} from './policy';
 export type {
   WhatsappAgentAccess,
   WhatsappOwnerKind,
   WhatsappSendDecision,
   WhatsappSendLimits,
 } from './policy';
+export {
+  DEFAULT_WHATSAPP_SEND_LIMITS,
+  isSensitiveWhatsappText,
+  whatsappSendPolicy,
+  whatsappTypingDelayMs,
+} from './policy';
 export { createFakeWhatsappProvider } from './provider-fake';
-export {
-  classifyWhatsappAttention,
-  WHATSAPP_ATTENTION_KINDS,
-} from './attention';
-export type { WhatsappAttention } from './attention';
-export {
-  buildWhatsappDigest,
-  isValidTimeZone,
-  localDateAndHour,
-  startOfDayIn,
-} from './digest';
-export type { WhatsappDigestConversation, WhatsappDigestDTO } from './digest';
 export {
   createWhatsmiauProvider,
   WHATSAPP_WEBHOOK_EVENTS,
@@ -50,7 +50,6 @@ export type {
   WhatsappInstanceDTO,
   WhatsappMessageDTO,
 } from './store';
-export { whatsappConversationDTO } from './store';
 export {
   applyWhatsappEvents,
   deleteWhatsappInstance,
@@ -63,6 +62,7 @@ export {
   markWhatsappConversationRead,
   setWhatsappInstanceStatus,
   WHATSAPP_MESSAGE_EVENT,
+  whatsappConversationDTO,
 } from './store';
 export type {
   WhatsappConnectionState,

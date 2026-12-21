@@ -1,12 +1,12 @@
 import '../testDom';
 import { afterEach, describe, expect, it, mock } from 'bun:test';
 import { Harness, T } from '../testShell';
-import { previewLabel } from './model';
 import { WhatsappDigestCard } from './DigestCard';
+import { previewLabel } from './model';
 import type {
-  WhatsappDigestDTO,
   WhatsappApi,
   WhatsappConversationDTO,
+  WhatsappDigestDTO,
   WhatsappMessageDTO,
 } from './types';
 import { WhatsappView } from './WhatsappPage';
@@ -51,7 +51,9 @@ const message = (
   deletedAt: null,
   ...over,
 });
-const digestOf = (over: Partial<WhatsappDigestDTO> = {}): WhatsappDigestDTO => ({
+const digestOf = (
+  over: Partial<WhatsappDigestDTO> = {},
+): WhatsappDigestDTO => ({
   date: '2026-12-18',
   timeZone: 'America/Sao_Paulo',
   digestHour: 20,
@@ -67,7 +69,12 @@ const digestOf = (over: Partial<WhatsappDigestDTO> = {}): WhatsappDigestDTO => (
       unanswered: true,
       lastAt: '2026-12-18T15:00:00.000Z',
       attention: [
-        { messageId: 'm9', reasons: ['quote'], preview: 'Pode mandar o orçamento?', at: '2026-12-18T15:00:00.000Z' },
+        {
+          messageId: 'm9',
+          reasons: ['quote'],
+          preview: 'Pode mandar o orçamento?',
+          at: '2026-12-18T15:00:00.000Z',
+        },
       ],
     },
   ],
@@ -115,10 +122,11 @@ function api(over: Partial<WhatsappApi> = {}): WhatsappApi {
       ],
     }),
     markRead: async () => {},
-    updateConversation: async (_o, id, patch) => ({
-      ...conversation({ id }),
-      ...patch,
-    }) as WhatsappConversationDTO,
+    updateConversation: async (_o, id, patch) =>
+      ({
+        ...conversation({ id }),
+        ...patch,
+      }) as WhatsappConversationDTO,
     send: async (_o, conversationId, input) => ({
       id: 'x1',
       conversationId,
@@ -263,19 +271,30 @@ describe('WhatsApp · fatia 2 · tela (GUI-54)', () => {
       throw Object.assign(new Error('limit'), { code: 'rate_limited' });
     });
     const box = await open(api({ send }));
-    fireEvent.click(screen.getByRole('button', { name: T('whatsappSchedule') }));
+    fireEvent.click(
+      screen.getByRole('button', { name: T('whatsappSchedule') }),
+    );
     const when = screen.getByLabelText(T('whatsappScheduleAt'));
     const future = new Date(Date.now() + 86_400_000);
-    const local = new Date(future.getTime() - future.getTimezoneOffset() * 60_000)
+    const local = new Date(
+      future.getTime() - future.getTimezoneOffset() * 60_000,
+    )
       .toISOString()
       .slice(0, 16);
     fireEvent.change(when, { target: { value: local } });
     fireEvent.change(box, { target: { value: 'lembrete' } });
-    fireEvent.click(screen.getByRole('button', { name: T('whatsappScheduleSend') }));
+    fireEvent.click(
+      screen.getByRole('button', { name: T('whatsappScheduleSend') }),
+    );
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     expect(
-      (send.mock.calls[0] as unknown as [string, string, { scheduledAt?: string }])[2]
-        .scheduledAt,
+      (
+        send.mock.calls[0] as unknown as [
+          string,
+          string,
+          { scheduledAt?: string },
+        ]
+      )[2].scheduledAt,
     ).toMatch(/^\d{4}-/);
     expect(await screen.findByText(T('whatsappRateLimited'))).toBeTruthy();
   });
@@ -312,19 +331,31 @@ describe('WhatsApp · fatia 2 · tela (GUI-54)', () => {
         ],
       }),
     );
-    expect(await screen.findByText(T('whatsappAgentAnswers', { name: 'Yardie' }))).toBeTruthy();
-    expect(screen.getByText(new RegExp(T('whatsappOutbox_pending_approval')))).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: T('whatsappCancelSend') }));
+    expect(
+      await screen.findByText(T('whatsappAgentAnswers', { name: 'Yardie' })),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(new RegExp(T('whatsappOutbox_pending_approval'))),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole('button', { name: T('whatsappCancelSend') }),
+    );
     await waitFor(() => expect(cancelOutbox).toHaveBeenCalledWith('o1', 'x9'));
     fireEvent.change(screen.getByLabelText(T('whatsappAccess')), {
       target: { value: 'auto' },
     });
     await waitFor(() =>
-      expect(updateConversation).toHaveBeenCalledWith('o1', 'c1', { agentAccess: 'auto' }),
+      expect(updateConversation).toHaveBeenCalledWith('o1', 'c1', {
+        agentAccess: 'auto',
+      }),
     );
-    fireEvent.click(screen.getByRole('button', { name: T('whatsappTakeOver') }));
+    fireEvent.click(
+      screen.getByRole('button', { name: T('whatsappTakeOver') }),
+    );
     await waitFor(() =>
-      expect(updateConversation).toHaveBeenCalledWith('o1', 'c1', { ownerKind: 'me' }),
+      expect(updateConversation).toHaveBeenCalledWith('o1', 'c1', {
+        ownerKind: 'me',
+      }),
     );
     fireEvent.change(screen.getByLabelText(T('whatsappOwner')), {
       target: { value: 'agent:a1' },
@@ -348,7 +379,12 @@ describe('WhatsApp · fatia 3 · tela (GUI-55)', () => {
         setDigestHour,
         messages: async () => ({
           conversation: conversation(),
-          messages: [message('m1', { body: 'Quanto custa?', attention: ['question', 'quote'] })],
+          messages: [
+            message('m1', {
+              body: 'Quanto custa?',
+              attention: ['question', 'quote'],
+            }),
+          ],
         }),
       }),
     );
@@ -359,7 +395,9 @@ describe('WhatsApp · fatia 3 · tela (GUI-55)', () => {
     expect(await screen.findByText(T('whatsappAttention_quote'))).toBeTruthy();
     fireEvent.click(screen.getByLabelText(T('whatsappPrivate')));
     await waitFor(() =>
-      expect(updateConversation).toHaveBeenCalledWith('o1', 'c1', { isPrivate: true }),
+      expect(updateConversation).toHaveBeenCalledWith('o1', 'c1', {
+        isPrivate: true,
+      }),
     );
   });
 

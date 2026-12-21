@@ -3,7 +3,10 @@ import { schema } from '@agents-yard/db';
 import { eq } from 'drizzle-orm';
 import { createEngineFixture } from '../test-utils';
 import { buildWhatsappDigest, localDateAndHour, startOfDayIn } from './digest';
-import { processWhatsappAgentReplies, updateWhatsappConversationSettings } from './outbox';
+import {
+  processWhatsappAgentReplies,
+  updateWhatsappConversationSettings,
+} from './outbox';
 import { applyWhatsappEvents, listWhatsappConversations } from './store';
 import type { WhatsappIncomingMessage } from './types';
 
@@ -13,7 +16,13 @@ afterEach(async () => {
   for (const f of fixtures.splice(0)) await f.close();
 });
 const jid = (n: number) => `55319999900${n}@s.whatsapp.net`;
-const msg = (n: number, id: string, body: string, at: string, extra: Partial<WhatsappIncomingMessage> = {}) => ({
+const msg = (
+  n: number,
+  id: string,
+  body: string,
+  at: string,
+  extra: Partial<WhatsappIncomingMessage> = {},
+) => ({
   type: 'message' as const,
   history: false,
   message: {
@@ -36,7 +45,9 @@ describe('resumo e avisos', () => {
     expect(startOfDayIn('2026-12-20', 'America/Sao_Paulo').toISOString()).toBe(
       '2026-12-20T03:00:00.000Z',
     );
-    expect(localDateAndHour(new Date('2026-12-21T01:30:00Z'), 'America/Sao_Paulo')).toEqual({
+    expect(
+      localDateAndHour(new Date('2026-12-21T01:30:00Z'), 'America/Sao_Paulo'),
+    ).toEqual({
       date: '2026-12-20',
       hour: 22,
     });
@@ -47,7 +58,12 @@ describe('resumo e avisos', () => {
     fixtures.push(f);
     const first = await applyWhatsappEvents(f.db, f.orgId, [
       msg(1, 'A1', 'Bom dia', '2026-12-20T12:00:00Z'),
-      msg(1, 'A2', 'Você pode me mandar o orçamento hoje?', '2026-12-20T12:01:00Z'),
+      msg(
+        1,
+        'A2',
+        'Você pode me mandar o orçamento hoje?',
+        '2026-12-20T12:01:00Z',
+      ),
     ]);
     expect(first.attention).toHaveLength(1);
     const [conversation] = await listWhatsappConversations(f.db, f.orgId);
@@ -55,10 +71,19 @@ describe('resumo e avisos', () => {
       ownerKind: 'agent',
       ownerAgentId: f.yardieId,
     });
-    const priv = await updateWhatsappConversationSettings(f.db, f.orgId, conversation!.id, {
+    const priv = await updateWhatsappConversationSettings(
+      f.db,
+      f.orgId,
+      conversation!.id,
+      {
+        isPrivate: true,
+      },
+    );
+    expect(priv).toMatchObject({
       isPrivate: true,
+      agentAccess: 'none',
+      ownerKind: 'me',
     });
-    expect(priv).toMatchObject({ isPrivate: true, agentAccess: 'none', ownerKind: 'me' });
     const second = await applyWhatsappEvents(f.db, f.orgId, [
       msg(1, 'A3', 'Consegue responder até amanhã?', '2026-12-20T12:02:00Z'),
     ]);
@@ -97,18 +122,35 @@ describe('resumo e avisos', () => {
     ]);
     const conversations = await listWhatsappConversations(f.db, f.orgId);
     const third = conversations.find((c) => c.jid === jid(3))!;
-    await updateWhatsappConversationSettings(f.db, f.orgId, third.id, { isPrivate: true });
+    await updateWhatsappConversationSettings(f.db, f.orgId, third.id, {
+      isPrivate: true,
+    });
     const digest = await buildWhatsappDigest(f.db, f.orgId, {
       date: '2026-12-20',
       timeZone: 'America/Sao_Paulo',
     });
-    expect(digest.totals).toEqual({ conversations: 2, received: 3, sent: 1, needsYou: 1 });
-    expect(digest.conversations.map((c) => [c.title, c.received, c.sent, c.unanswered])).toEqual([
+    expect(digest.totals).toEqual({
+      conversations: 2,
+      received: 3,
+      sent: 1,
+      needsYou: 1,
+    });
+    expect(
+      digest.conversations.map((c) => [
+        c.title,
+        c.received,
+        c.sent,
+        c.unanswered,
+      ]),
+    ).toEqual([
       ['Contato 1', 2, 0, true],
       ['Contato 2', 1, 1, false],
     ]);
     expect(digest.conversations[0]!.attention).toEqual([
-      expect.objectContaining({ reasons: ['question', 'quote'], preview: 'Quanto custa a revisão?' }),
+      expect.objectContaining({
+        reasons: ['question', 'quote'],
+        preview: 'Quanto custa a revisão?',
+      }),
     ]);
   });
 });

@@ -495,13 +495,40 @@ describe('whatsapp.attention', () => {
     const f = await fixture();
     await f.db.insert(schema.whatsappConversations).values([
       { id: 'wc1', orgId: ORG, jid: '5531@s.whatsapp.net', title: 'Ana Souza' },
-      { id: 'wc2', orgId: ORG, jid: '5532@s.whatsapp.net', title: 'Sigilo', isPrivate: true },
+      {
+        id: 'wc2',
+        orgId: ORG,
+        jid: '5532@s.whatsapp.net',
+        title: 'Sigilo',
+        isPrivate: true,
+      },
     ]);
     await f.db.insert(schema.whatsappMessages).values([
-      { id: 'wm1', orgId: ORG, conversationId: 'wc1', providerMessageId: 'P1', fromMe: false, kind: 'text', body: 'Pode me mandar o orçamento?', sentAt: new Date() },
-      { id: 'wm2', orgId: ORG, conversationId: 'wc2', providerMessageId: 'P2', fromMe: false, kind: 'text', body: 'Segredo?', sentAt: new Date() },
+      {
+        id: 'wm1',
+        orgId: ORG,
+        conversationId: 'wc1',
+        providerMessageId: 'P1',
+        fromMe: false,
+        kind: 'text',
+        body: 'Pode me mandar o orçamento?',
+        sentAt: new Date(),
+      },
+      {
+        id: 'wm2',
+        orgId: ORG,
+        conversationId: 'wc2',
+        providerMessageId: 'P2',
+        fromMe: false,
+        kind: 'text',
+        body: 'Segredo?',
+        sentAt: new Date(),
+      },
     ]);
-    const ref = (conversationId: string, messageId: string): EventReference => ({
+    const ref = (
+      conversationId: string,
+      messageId: string,
+    ): EventReference => ({
       type: 'whatsapp.attention',
       orgId: ORG,
       conversationId,
@@ -528,9 +555,25 @@ describe('whatsapp.attention', () => {
       .update(schema.pushSubscriptions)
       .set({ notifyWhatsapp: false })
       .where(eq(schema.pushSubscriptions.memberId, 'owner'));
-    await f.db.insert(schema.whatsappConversations).values({ id: 'wc1', orgId: ORG, jid: '5531@s.whatsapp.net' });
-    await f.db.insert(schema.whatsappMessages).values({ id: 'wm1', orgId: ORG, conversationId: 'wc1', providerMessageId: 'P1', fromMe: false, kind: 'text', body: 'Oi?', sentAt: new Date() });
-    await f.dispatcher.handle({ type: 'whatsapp.attention', orgId: ORG, conversationId: 'wc1', messageId: 'wm1' });
+    await f.db
+      .insert(schema.whatsappConversations)
+      .values({ id: 'wc1', orgId: ORG, jid: '5531@s.whatsapp.net' });
+    await f.db.insert(schema.whatsappMessages).values({
+      id: 'wm1',
+      orgId: ORG,
+      conversationId: 'wc1',
+      providerMessageId: 'P1',
+      fromMe: false,
+      kind: 'text',
+      body: 'Oi?',
+      sentAt: new Date(),
+    });
+    await f.dispatcher.handle({
+      type: 'whatsapp.attention',
+      orgId: ORG,
+      conversationId: 'wc1',
+      messageId: 'wm1',
+    });
     expect(f.sent).toEqual([]);
   });
 });

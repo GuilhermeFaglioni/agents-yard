@@ -16,12 +16,22 @@ export type WhatsappDigestConversation = {
   /** A última mensagem do dia é do contato. */
   unanswered: boolean;
   lastAt: string;
-  attention: { messageId: string; reasons: WhatsappAttention[]; preview: string; at: string }[];
+  attention: {
+    messageId: string;
+    reasons: WhatsappAttention[];
+    preview: string;
+    at: string;
+  }[];
 };
 export type WhatsappDigestDTO = {
   date: string;
   timeZone: string;
-  totals: { conversations: number; received: number; sent: number; needsYou: number };
+  totals: {
+    conversations: number;
+    received: number;
+    sent: number;
+    needsYou: number;
+  };
   conversations: WhatsappDigestConversation[];
 };
 
@@ -40,8 +50,16 @@ export function startOfDayIn(date: string, timeZone: string) {
       minute: '2-digit',
       second: '2-digit',
     }).formatToParts(new Date(at));
-    const get = (type: string) => Number(parts.find((p) => p.type === type)?.value);
-    const local = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
+    const get = (type: string) =>
+      Number(parts.find((p) => p.type === type)?.value);
+    const local = Date.UTC(
+      get('year'),
+      get('month') - 1,
+      get('day'),
+      get('hour'),
+      get('minute'),
+      get('second'),
+    );
     return local - at;
   };
   let at = guess - offset(guess);
@@ -60,7 +78,10 @@ export function localDateAndHour(at: Date, timeZone: string) {
     hour: '2-digit',
   }).formatToParts(at);
   const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
-  return { date: `${get('year')}-${get('month')}-${get('day')}`, hour: Number(get('hour')) };
+  return {
+    date: `${get('year')}-${get('month')}-${get('day')}`,
+    hour: Number(get('hour')),
+  };
 }
 
 export function isValidTimeZone(timeZone: string) {
@@ -109,21 +130,22 @@ export async function buildWhatsappDigest(
     )
     .orderBy(asc(m.sentAt))
     .limit(5000);
-  const byConversation = new Map<string, WhatsappDigestConversation & { lastFromMe: boolean }>();
+  const byConversation = new Map<
+    string,
+    WhatsappDigestConversation & { lastFromMe: boolean }
+  >();
   for (const row of rows) {
-    const entry =
-      byConversation.get(row.conversationId) ??
-      {
-        id: row.conversationId,
-        title: row.title ?? row.jid.split('@')[0] ?? row.jid,
-        isGroup: row.isGroup,
-        received: 0,
-        sent: 0,
-        unanswered: false,
-        lastAt: row.sentAt.toISOString(),
-        attention: [],
-        lastFromMe: false,
-      };
+    const entry = byConversation.get(row.conversationId) ?? {
+      id: row.conversationId,
+      title: row.title ?? row.jid.split('@')[0] ?? row.jid,
+      isGroup: row.isGroup,
+      received: 0,
+      sent: 0,
+      unanswered: false,
+      lastAt: row.sentAt.toISOString(),
+      attention: [],
+      lastFromMe: false,
+    };
     if (row.fromMe) entry.sent += 1;
     else entry.received += 1;
     entry.lastFromMe = row.fromMe;
@@ -133,7 +155,10 @@ export async function buildWhatsappDigest(
       entry.attention.push({
         messageId: row.id,
         reasons,
-        preview: (row.body || `[${row.kind}]`).replace(/\s+/g, ' ').trim().slice(0, 140),
+        preview: (row.body || `[${row.kind}]`)
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 140),
         at: row.sentAt.toISOString(),
       });
     byConversation.set(row.conversationId, entry);
@@ -155,7 +180,9 @@ export async function buildWhatsappDigest(
       conversations: conversations.length,
       received: conversations.reduce((n, x) => n + x.received, 0),
       sent: conversations.reduce((n, x) => n + x.sent, 0),
-      needsYou: conversations.filter((x) => x.attention.length || (x.unanswered && !x.isGroup)).length,
+      needsYou: conversations.filter(
+        (x) => x.attention.length || (x.unanswered && !x.isGroup),
+      ).length,
     },
     conversations,
   };

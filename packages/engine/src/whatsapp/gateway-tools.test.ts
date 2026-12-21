@@ -13,7 +13,10 @@ afterEach(async () => {
   for (const f of fixtures.splice(0)) await f.close();
 });
 const ana = '5531999990000@s.whatsapp.net';
-const msg = (id: string, extra: Partial<WhatsappIncomingMessage> = {}): WhatsappIncomingMessage => ({
+const msg = (
+  id: string,
+  extra: Partial<WhatsappIncomingMessage> = {},
+): WhatsappIncomingMessage => ({
   jid: ana,
   id,
   fromMe: false,
@@ -31,7 +34,11 @@ async function setup() {
   const f = await createEngineFixture();
   fixtures.push(f);
   await applyWhatsappEvents(f.db, f.orgId, [
-    { type: 'message', history: false, message: msg('IN1', { body: 'Oi! Sábado está de pé?' }) },
+    {
+      type: 'message',
+      history: false,
+      message: msg('IN1', { body: 'Oi! Sábado está de pé?' }),
+    },
   ]);
   const [conversation] = await listWhatsappConversations(f.db, f.orgId);
   const messageId = newId();
@@ -85,7 +92,11 @@ describe('ferramentas do WhatsApp', () => {
       agentAccess: 'approval',
     });
     expect(await names(s)).toEqual(
-      expect.arrayContaining(['whatsapp_send_text', 'whatsapp_mark_read', 'whatsapp_read_conversation']),
+      expect.arrayContaining([
+        'whatsapp_send_text',
+        'whatsapp_mark_read',
+        'whatsapp_read_conversation',
+      ]),
     );
   });
 
@@ -123,13 +134,19 @@ describe('ferramentas do WhatsApp', () => {
     expect((await outbox(s)).map((r) => [r.status, r.approvalId])).toEqual([
       ['pending_approval', approval!.id],
     ]);
-    expect(s.published).toContainEqual(expect.objectContaining({ type: 'approval.updated' }));
+    expect(s.published).toContainEqual(
+      expect.objectContaining({ type: 'approval.updated' }),
+    );
   });
 
   it('A4: conversa do agente, acesso automático e contato conhecido: envia direto', async () => {
     const s = await setup();
     await applyWhatsappEvents(s.db, s.orgId, [
-      { type: 'message', history: false, message: msg('OUT1', { fromMe: true, body: 'Oi Ana' }) },
+      {
+        type: 'message',
+        history: false,
+        message: msg('OUT1', { fromMe: true, body: 'Oi Ana' }),
+      },
     ]);
     await updateWhatsappConversationSettings(s.db, s.orgId, s.conversationId, {
       ownerKind: 'agent',
@@ -141,7 +158,10 @@ describe('ferramentas do WhatsApp', () => {
         name: 'whatsapp_send_text',
         input: { conversationId: s.conversationId, text: 'Está sim!' },
       }),
-    ).toMatchObject({ isError: false, content: 'Mensagem para Ana Souza na fila de envio.' });
+    ).toMatchObject({
+      isError: false,
+      content: 'Mensagem para Ana Souza na fila de envio.',
+    });
     expect((await outbox(s)).map((r) => r.status)).toEqual(['scheduled']);
     // Assunto sensível volta a pedir aprovação.
     await s.gateway.call(s.ctx, {
@@ -190,7 +210,9 @@ describe('ferramentas do WhatsApp', () => {
       name: 'whatsapp_mark_read',
       input: { conversationId: s.conversationId },
     });
-    expect((await outbox(s)).map((r) => [r.kind, r.status])).toEqual([['read', 'scheduled']]);
+    expect((await outbox(s)).map((r) => [r.kind, r.status])).toEqual([
+      ['read', 'scheduled'],
+    ]);
     const [conversation] = await s.db
       .select()
       .from(schema.whatsappConversations)
@@ -203,7 +225,9 @@ describe('ferramentas do WhatsApp', () => {
 describe('leitura a pedido do dono (GUI-55)', () => {
   it('A5: o dono pediu: lê conversa sem acesso, mas não a privada nem envia', async () => {
     const s = await setup();
-    expect(await names(s)).toEqual(expect.arrayContaining(['whatsapp_read_conversation']));
+    expect(await names(s)).toEqual(
+      expect.arrayContaining(['whatsapp_read_conversation']),
+    );
     expect(await names(s)).not.toContain('whatsapp_send_text');
     const read = await s.gateway.call(s.ctx, {
       name: 'whatsapp_read_conversation',
@@ -217,7 +241,9 @@ describe('leitura a pedido do dono (GUI-55)', () => {
         input: { conversationId: s.conversationId, text: 'oi' },
       }),
     ).toMatchObject({ isError: true });
-    await updateWhatsappConversationSettings(s.db, s.orgId, s.conversationId, { isPrivate: true });
+    await updateWhatsappConversationSettings(s.db, s.orgId, s.conversationId, {
+      isPrivate: true,
+    });
     expect(await names(s)).not.toContain('whatsapp_read_conversation');
     expect(
       await s.gateway.call(s.ctx, {

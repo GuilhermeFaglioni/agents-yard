@@ -308,7 +308,7 @@
   color: var(--ay-fg-muted);
   white-space: nowrap;
 }
-.wa-outbox li[data-status='failed'] .wa-outbox-state {
+.wa-outbox li[data-status="failed"] .wa-outbox-state {
   color: var(--ay-danger, #c0392b);
 }
 .wa-outbox-body {
