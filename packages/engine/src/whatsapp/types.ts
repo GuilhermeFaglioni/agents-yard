@@ -35,7 +35,19 @@ export type WhatsappIncomingMessage = {
   body: string;
   sentAt: Date;
   status: WhatsappMessageStatus | null;
+  /** GUI-56: a mensagem traz um arquivo que o servidor baixa depois pelo provedor. */
+  media?: WhatsappMediaMeta | null;
 };
+
+/** GUI-56: dados do arquivo como o webhook descreve (o conteúdo vem de `downloadMedia`). */
+export type WhatsappMediaMeta = {
+  mime: string | null;
+  fileName: string | null;
+  size: number | null;
+  /** Nota de voz (PTT): ganha transcrição. */
+  voice: boolean;
+};
+export type WhatsappMediaKind = 'image' | 'video' | 'audio' | 'document';
 
 export type WhatsappEvent =
   | { type: 'message'; history: boolean; message: WhatsappIncomingMessage }
@@ -77,6 +89,27 @@ export interface WhatsappProvider {
     instanceName: string,
     input: { jid: string; ids: string[] },
   ): Promise<void>;
+  /** GUI-56 (R2): baixa o arquivo de uma mensagem recebida ou enviada. */
+  downloadMedia(
+    instanceName: string,
+    input: { jid: string; id: string; fromMe: boolean },
+  ): Promise<{
+    data: Uint8Array;
+    mime: string | null;
+    fileName: string | null;
+  }>;
+  /** GUI-56 (R5): envia um arquivo (imagem, vídeo, áudio ou documento). Devolve o id do WhatsApp. */
+  sendMedia(
+    instanceName: string,
+    input: {
+      jid: string;
+      kind: WhatsappMediaKind;
+      mime: string;
+      fileName: string;
+      data: Uint8Array;
+      caption?: string;
+    },
+  ): Promise<{ id: string }>;
 }
 
 export class WhatsappProviderError extends Error {

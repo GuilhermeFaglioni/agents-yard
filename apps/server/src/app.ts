@@ -6842,7 +6842,13 @@ export function createApp({
     registerPushRoutes(app as never, { db, requireOrg, HttpError }, push);
   registerWhatsappRoutes(
     app as never,
-    { db, requireOwner, HttpError, publish: publishTeamEvent },
+    {
+      db,
+      requireOwner,
+      HttpError,
+      publish: publishTeamEvent,
+      embedder: semanticEmbedder,
+    },
     whatsapp,
   );
   registerWorkflowRoutes(app, { engine, requireOrg, requireOwner, HttpError });

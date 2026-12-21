@@ -10,6 +10,18 @@ export {
   localDateAndHour,
   startOfDayIn,
 } from './digest';
+export type { WhatsappMediaStore, WhatsappTranscriber } from './media';
+export {
+  createFakeWhatsappTranscriber,
+  createLocalWhatsappMediaStore,
+  createMemoryWhatsappMediaStore,
+  createWhisperCppTranscriber,
+  isWhatsappMediaKind,
+  processWhatsappMedia,
+  WHATSAPP_MEDIA_MAX_BYTES,
+  whatsappMediaKey,
+  whatsappMediaKindOf,
+} from './media';
 export { normalizeWhatsappWebhook, WHATSAPP_BODY_MAX } from './normalize';
 export type { WhatsappOutboxDTO, WhatsappOutboxStatus } from './outbox';
 export {
@@ -45,9 +57,16 @@ export {
   createWhatsmiauProvider,
   WHATSAPP_WEBHOOK_EVENTS,
 } from './provider-whatsmiau';
+export type { WhatsappSearchHit } from './search';
+export {
+  forgetWhatsappConversationIndex,
+  searchWhatsappMessages,
+  syncWhatsappSemanticIndex,
+} from './search';
 export type {
   WhatsappConversationDTO,
   WhatsappInstanceDTO,
+  WhatsappMediaStatus,
   WhatsappMessageDTO,
 } from './store';
 export {
@@ -69,6 +88,8 @@ export type {
   WhatsappConnectResult,
   WhatsappEvent,
   WhatsappIncomingMessage,
+  WhatsappMediaKind,
+  WhatsappMediaMeta,
   WhatsappMessageKind,
   WhatsappMessageStatus,
   WhatsappProvider,

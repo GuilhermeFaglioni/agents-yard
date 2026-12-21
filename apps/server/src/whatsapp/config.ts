@@ -1,5 +1,7 @@
 import {
+  createLocalWhatsappMediaStore,
   createWhatsmiauProvider,
+  createWhisperCppTranscriber,
   DEFAULT_WHATSAPP_SEND_LIMITS,
   type WhatsappSendLimits,
 } from '@agents-yard/engine';
@@ -15,6 +17,11 @@ export function whatsappDepsFromEnv(input: {
   WHATSAPP_WEBHOOK_BASE_URL?: string | undefined;
   WHATSAPP_SEND_PER_MINUTE?: string | undefined;
   WHATSAPP_SEND_PER_DAY?: string | undefined;
+  WHATSAPP_MEDIA_DIR?: string | undefined;
+  WHISPER_MODEL?: string | undefined;
+  WHISPER_BIN?: string | undefined;
+  WHISPER_LANGUAGE?: string | undefined;
+  FFMPEG_BIN?: string | undefined;
   BETTER_AUTH_URL: string;
 }): { deps: WhatsappRouteDeps | undefined; warning: string | null } {
   if (!input.WHATSMIAU_URL) return { deps: undefined, warning: null };
@@ -32,6 +39,20 @@ export function whatsappDepsFromEnv(input: {
       }),
       webhookBaseUrl: input.WHATSAPP_WEBHOOK_BASE_URL ?? input.BETTER_AUTH_URL,
       limits: whatsappLimitsFromEnv(input),
+      // GUI-56 (R2, R3): arquivos num volume local; transcrição só com um modelo do whisper.cpp.
+      media: createLocalWhatsappMediaStore(
+        input.WHATSAPP_MEDIA_DIR || './data/whatsapp-media',
+      ),
+      transcriber: input.WHISPER_MODEL
+        ? createWhisperCppTranscriber({
+            model: input.WHISPER_MODEL,
+            ...(input.WHISPER_BIN ? { bin: input.WHISPER_BIN } : {}),
+            ...(input.FFMPEG_BIN ? { ffmpeg: input.FFMPEG_BIN } : {}),
+            ...(input.WHISPER_LANGUAGE
+              ? { language: input.WHISPER_LANGUAGE }
+              : {}),
+          })
+        : null,
     },
     warning: null,
   };

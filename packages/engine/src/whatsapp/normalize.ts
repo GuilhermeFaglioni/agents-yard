@@ -1,6 +1,7 @@
 import type {
   WhatsappEvent,
   WhatsappIncomingMessage,
+  WhatsappMediaMeta,
   WhatsappMessageKind,
   WhatsappMessageStatus,
 } from './types';
@@ -66,8 +67,47 @@ const clip = (text: string) => text.slice(0, WHATSAPP_BODY_MAX);
 export function readContent(raw: unknown): {
   kind: WhatsappMessageKind;
   body: string;
+  media?: WhatsappMediaMeta;
 } {
   if (!isObj(raw)) return { kind: 'other', body: '' };
+  const content = readKindAndBody(raw);
+  const key = MEDIA_KEYS[content.kind];
+  if (key && isObj(raw[key]))
+    content.media = readMedia(raw[key] as Obj, content.kind);
+  return content;
+}
+
+const MEDIA_KEYS: Partial<Record<WhatsappMessageKind, string>> = {
+  image: 'imageMessage',
+  video: 'videoMessage',
+  audio: 'audioMessage',
+  document: 'documentMessage',
+  sticker: 'stickerMessage',
+};
+const num = (value: unknown) => {
+  const n =
+    typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+  if (typeof n === 'number' && Number.isFinite(n) && n >= 0)
+    return Math.round(n);
+  if (isObj(n) && typeof n.low === 'number') return n.low >>> 0;
+  return null;
+};
+/** GUI-56 (R1): tipo, nome e tamanho do arquivo; nunca o conteúdo nem a URL cifrada. */
+function readMedia(node: Obj, kind: WhatsappMessageKind): WhatsappMediaMeta {
+  const mime = strOrNull(node.mimetype);
+  return {
+    mime: mime ? mime.split(';')[0]!.trim().toLowerCase().slice(0, 120) : null,
+    fileName: strOrNull(node.fileName)?.slice(0, 200) ?? null,
+    size: num(node.fileLength),
+    voice: kind === 'audio' && node.ptt === true,
+  };
+}
+
+function readKindAndBody(raw: Obj): {
+  kind: WhatsappMessageKind;
+  body: string;
+  media?: WhatsappMediaMeta;
+} {
   if (typeof raw.conversation === 'string')
     return { kind: 'text', body: clip(raw.conversation) };
   const ext = raw.extendedTextMessage;
@@ -123,7 +163,7 @@ function readMessage(
   if (!sentAt) return null;
   const isGroup = jid.endsWith('@g.us');
   const fromMe = key.fromMe === true;
-  const { kind, body } = readContent(data.message);
+  const { kind, body, media } = readContent(data.message);
   return {
     jid,
     id,
@@ -135,6 +175,7 @@ function readMessage(
     body,
     sentAt,
     status: mapStatus(data.status),
+    ...(media ? { media } : {}),
   };
 }
 

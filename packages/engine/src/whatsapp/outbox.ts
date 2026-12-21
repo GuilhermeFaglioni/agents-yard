@@ -19,13 +19,15 @@ import {
 } from 'drizzle-orm';
 import { createTask } from '../tasks';
 import type { EngineDeps } from '../types';
+import type { WhatsappMediaStore } from './media';
 import {
   DEFAULT_WHATSAPP_SEND_LIMITS,
   type WhatsappAgentAccess,
   type WhatsappOwnerKind,
   type WhatsappSendLimits,
 } from './policy';
-import type { WhatsappProvider } from './types';
+import { forgetWhatsappConversationIndex } from './search';
+import type { WhatsappMediaKind, WhatsappProvider } from './types';
 import { WhatsappProviderError } from './types';
 
 export const WHATSAPP_REPLY_WINDOW_MS = 8_000;
@@ -42,8 +44,15 @@ export type WhatsappOutboxStatus =
 export type WhatsappOutboxDTO = {
   id: string;
   conversationId: string;
-  kind: 'text' | 'read';
+  kind: 'text' | 'read' | 'media';
   body: string;
+  /** GUI-56: arquivo do envio de mídia. */
+  media: {
+    kind: WhatsappMediaKind;
+    mime: string;
+    fileName: string;
+    size: number;
+  } | null;
   status: WhatsappOutboxStatus;
   origin: 'member' | 'agent';
   agentId: string | null;
@@ -62,7 +71,8 @@ export class WhatsappOutboxError extends Error {
       | 'invalid_schedule'
       | 'rate_limited'
       | 'invalid_owner'
-      | 'not_cancelable',
+      | 'not_cancelable'
+      | 'invalid_media',
     message: string,
   ) {
     super(message);
@@ -74,8 +84,17 @@ function outboxDTO(row: Row): WhatsappOutboxDTO {
   return {
     id: row.id,
     conversationId: row.conversationId,
-    kind: row.kind as 'text' | 'read',
+    kind: row.kind as WhatsappOutboxDTO['kind'],
     body: row.kind === 'read' ? '' : row.body,
+    media:
+      row.kind === 'media' && row.mediaKind
+        ? {
+            kind: row.mediaKind as WhatsappMediaKind,
+            mime: row.mediaMime ?? 'application/octet-stream',
+            fileName: row.mediaFileName ?? 'arquivo',
+            size: row.mediaSize ?? 0,
+          }
+        : null,
     status: row.status as WhatsappOutboxStatus,
     origin: row.origin as 'member' | 'agent',
     agentId: row.agentId,
@@ -118,7 +137,7 @@ export async function whatsappSendUsage(db: Reader, orgId: string, now: Date) {
     .where(
       and(
         eq(o.orgId, orgId),
-        eq(o.kind, 'text'),
+        inArray(o.kind, ['text', 'media']),
         inArray(o.status, ['sending', 'sent']),
         gte(o.sentAt, since(86_400_000)),
       ),
@@ -155,10 +174,24 @@ export async function queueWhatsappMessage(
     scheduledAt?: Date;
     now?: Date;
     limits?: WhatsappSendLimits;
+    /** GUI-56: arquivo já guardado no disco do servidor; `text` vira legenda (pode ficar vazio). */
+    media?: {
+      key: string;
+      kind: WhatsappMediaKind;
+      mime: string;
+      fileName: string;
+      size: number;
+    };
   },
 ) {
   const now = input.now ?? new Date();
-  const text = cleanWhatsappText(input.text);
+  const text =
+    input.media &&
+    (input.text === undefined || input.text === null || input.text === '')
+      ? ''
+      : cleanWhatsappText(input.text);
+  if (input.media && (!input.media.key || input.media.size <= 0))
+    throw new WhatsappOutboxError('invalid_media', 'Invalid media');
   const conversation = await whatsappConversationRow(
     db,
     input.orgId,
@@ -190,8 +223,17 @@ export async function queueWhatsappMessage(
       id: newId(),
       orgId: input.orgId,
       conversationId: conversation.id,
-      kind: 'text',
+      kind: input.media ? 'media' : 'text',
       body: text,
+      ...(input.media
+        ? {
+            mediaKey: input.media.key,
+            mediaKind: input.media.kind,
+            mediaMime: input.media.mime,
+            mediaFileName: input.media.fileName,
+            mediaSize: input.media.size,
+          }
+        : {}),
       status: input.status ?? 'scheduled',
       origin: input.origin,
       memberId: input.memberId ?? null,
@@ -396,6 +438,9 @@ export async function updateWhatsappConversationSettings(
       })
       .where(eq(c.id, current.id))
       .returning();
+    // GUI-56 (R7): conversa privada sai do índice de busca na hora.
+    if (isPrivate && !current.isPrivate)
+      await forgetWhatsappConversationIndex(tx as unknown as Db, current.id);
     if (takenBack || agentAccess === 'none')
       await tx
         .update(schema.whatsappOutbox)
@@ -450,6 +495,8 @@ export async function whatsappContactNotesFor(
 export async function processWhatsappOutbox(deps: {
   db: Db;
   provider: WhatsappProvider;
+  /** GUI-56: de onde sai o arquivo dos envios de mídia. */
+  media?: WhatsappMediaStore | null;
   limits?: WhatsappSendLimits;
   now?: Date;
 }) {
@@ -535,7 +582,7 @@ export async function processWhatsappOutbox(deps: {
       row.conversationId,
     );
     if (!conversation) continue;
-    if (row.kind === 'text') {
+    if (row.kind !== 'read') {
       const usage = await whatsappSendUsage(db, row.orgId, now);
       if (usage.lastDay >= limits.perDay) {
         await db
@@ -564,18 +611,41 @@ export async function processWhatsappOutbox(deps: {
         await db.update(o).set({ status: 'sent' }).where(eq(o.id, row.id));
         continue;
       }
-      const sent = await provider.sendText(instance.instanceName, {
-        jid: conversation.jid,
-        text: row.body,
-        ...(row.origin === 'agent'
-          ? {
-              delayMs: Math.min(
-                8000,
-                Math.max(1000, Array.from(row.body).length * 40),
-              ),
-            }
-          : {}),
-      });
+      let sent: { id: string };
+      if (row.kind === 'media') {
+        const data =
+          row.mediaKey && deps.media
+            ? await deps.media.get(row.mediaKey)
+            : null;
+        if (!data || !row.mediaKind) {
+          await db
+            .update(o)
+            .set({ status: 'failed', errorCode: 'media_missing' })
+            .where(eq(o.id, row.id));
+          continue;
+        }
+        sent = await provider.sendMedia(instance.instanceName, {
+          jid: conversation.jid,
+          kind: row.mediaKind as WhatsappMediaKind,
+          mime: row.mediaMime ?? 'application/octet-stream',
+          fileName: row.mediaFileName ?? 'arquivo',
+          data,
+          ...(row.body ? { caption: row.body } : {}),
+        });
+      } else {
+        sent = await provider.sendText(instance.instanceName, {
+          jid: conversation.jid,
+          text: row.body,
+          ...(row.origin === 'agent'
+            ? {
+                delayMs: Math.min(
+                  8000,
+                  Math.max(1000, Array.from(row.body).length * 40),
+                ),
+              }
+            : {}),
+        });
+      }
       await db.transaction(async (tx) => {
         await tx
           .update(o)
@@ -591,9 +661,18 @@ export async function processWhatsappOutbox(deps: {
             fromMe: true,
             senderJid: instance.phoneJid,
             senderName: row.origin === 'agent' ? null : instance.profileName,
-            kind: 'text',
+            kind: row.kind === 'media' ? (row.mediaKind ?? 'document') : 'text',
             body: row.body,
             status: 'sent',
+            ...(row.kind === 'media'
+              ? {
+                  mediaStatus: 'stored',
+                  mediaKey: row.mediaKey,
+                  mediaMime: row.mediaMime,
+                  mediaFileName: row.mediaFileName,
+                  mediaSize: row.mediaSize,
+                }
+              : {}),
             sentAt: now,
           })
           .onConflictDoNothing()
@@ -604,10 +683,10 @@ export async function processWhatsappOutbox(deps: {
             .update(c)
             .set({
               lastMessageAt: now,
-              lastMessagePreview: row.body
-                .replace(/\s+/g, ' ')
-                .trim()
-                .slice(0, 200),
+              lastMessagePreview: (
+                row.body.replace(/\s+/g, ' ').trim() ||
+                `[${row.mediaKind ?? row.kind}]`
+              ).slice(0, 200),
             })
             .where(
               and(
@@ -638,11 +717,23 @@ export async function processWhatsappOutbox(deps: {
   }));
 }
 
+/** GUI-56 (R4): o agente lê o texto do áudio no lugar de `[audio]`. */
+export function whatsappLineBody(
+  m: typeof schema.whatsappMessages.$inferSelect,
+) {
+  if (m.deletedAt) return '[apagada]';
+  const file = m.mediaFileName ? ` ${m.mediaFileName}` : '';
+  const tag =
+    m.kind === 'text'
+      ? ''
+      : `[${m.kind}${file}${m.mediaStatus === 'stored' ? `, id ${m.id}` : ''}]`;
+  const said = m.transcript ? `(áudio transcrito) ${m.transcript}` : '';
+  return [tag, m.body, said].filter(Boolean).join(' ') || `[${m.kind}]`;
+}
 function line(m: typeof schema.whatsappMessages.$inferSelect, title: string) {
   const who = m.fromMe ? 'Você' : (m.senderName ?? title);
   const time = m.sentAt.toISOString().slice(0, 16).replace('T', ' ');
-  const body = m.deletedAt ? '[apagada]' : m.body || `[${m.kind}]`;
-  return `[${time} UTC] ${who}: ${body}`;
+  return `[${time} UTC] ${who}: ${whatsappLineBody(m)}`;
 }
 
 /**
@@ -667,6 +758,9 @@ export async function processWhatsappAgentReplies(deps: {
         eq(c.ownerKind, 'agent'),
         eq(c.isPrivate, false),
         lte(c.replyDueAt, now),
+        // GUI-56 (R4): espera a transcrição do áudio novo (até 2 min), para o agente ler o que foi dito.
+        sql`not exists (select 1 from whatsapp_messages wm where wm.conversation_id = ${c.id}
+          and wm.transcript_status = 'pending' and wm.created_at > ${new Date(now.getTime() - 120_000)})`,
       ),
     )
     .limit(20);

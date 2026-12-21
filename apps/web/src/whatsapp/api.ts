@@ -2,6 +2,7 @@ import type {
   WhatsappApi,
   WhatsappConversationDTO,
   WhatsappOutboxDTO,
+  WhatsappSearchHit,
 } from './types';
 
 class WhatsappHttpError extends Error {
@@ -99,6 +100,22 @@ export const fetchWhatsappApi: WhatsappApi = {
         `/api/orgs/${encodeURIComponent(orgId)}/agents`,
       )
     ).agents.map(({ id, name }) => ({ id, name })),
+  sendMedia: async (orgId, conversationId, input) =>
+    (
+      await request<{ outbox: WhatsappOutboxDTO }>(
+        `${base(orgId)}/conversations/${encodeURIComponent(conversationId)}/media`,
+        'POST',
+        input,
+      )
+    ).outbox,
+  search: async (orgId, query) =>
+    (
+      await request<{ results: WhatsappSearchHit[] }>(
+        `${base(orgId)}/search?q=${encodeURIComponent(query)}`,
+      )
+    ).results,
+  mediaUrl: (orgId, messageId) =>
+    `${base(orgId)}/messages/${encodeURIComponent(messageId)}/media`,
   digest: (orgId, date) =>
     request(
       `${base(orgId)}/digest${date ? `?date=${encodeURIComponent(date)}` : ''}`,

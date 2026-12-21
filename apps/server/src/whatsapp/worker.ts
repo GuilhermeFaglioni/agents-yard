@@ -6,9 +6,12 @@ import type { Db } from '@agents-yard/db';
 import {
   type EngineDeps,
   processWhatsappAgentReplies,
+  processWhatsappMedia,
   processWhatsappOutbox,
+  type WhatsappMediaStore,
   type WhatsappProvider,
   type WhatsappSendLimits,
+  type WhatsappTranscriber,
 } from '@agents-yard/engine';
 import type { EventReference } from '../realtime/events';
 
@@ -16,6 +19,9 @@ export type WhatsappWorkerDeps = {
   db: Db;
   provider: WhatsappProvider;
   limits?: WhatsappSendLimits;
+  /** GUI-56: disco dos arquivos e transcritor local (opcional). */
+  media?: WhatsappMediaStore;
+  transcriber?: WhatsappTranscriber | null;
   queue: EngineDeps['queue'];
   events: Parameters<typeof processWhatsappAgentReplies>[0]['events'];
   publish(event: EventReference): Promise<void>;
@@ -25,6 +31,15 @@ export type WhatsappWorkerDeps = {
 /** Uma volta do ciclo. Exportada para os testes e para o `kick` das rotas. */
 export async function runWhatsappTick(deps: WhatsappWorkerDeps) {
   const now = deps.now?.() ?? new Date();
+  // GUI-56 (R2, R3): baixa e transcreve antes, para o agente já ler o texto do áudio.
+  const media = deps.media
+    ? await processWhatsappMedia({
+        db: deps.db,
+        provider: deps.provider,
+        store: deps.media,
+        transcriber: deps.transcriber ?? null,
+      })
+    : { touched: [], attention: [] };
   const tasks = await processWhatsappAgentReplies({
     db: deps.db,
     queue: deps.queue,
@@ -35,16 +50,23 @@ export async function runWhatsappTick(deps: WhatsappWorkerDeps) {
     db: deps.db,
     provider: deps.provider,
     ...(deps.limits ? { limits: deps.limits } : {}),
+    ...(deps.media ? { media: deps.media } : {}),
     now,
   });
-  for (const { orgId, conversationIds } of touched)
+  for (const item of media.attention.slice(0, 20))
+    await deps
+      .publish({ type: 'whatsapp.attention', ...item })
+      .catch((error) =>
+        console.error('whatsapp attention publish failed', error),
+      );
+  for (const { orgId, conversationIds } of [...media.touched, ...touched])
     for (const conversationId of conversationIds.slice(0, 20))
       await deps
         .publish({ type: 'whatsapp.updated', orgId, conversationId })
         .catch((error) =>
           console.error('whatsapp realtime publish failed', error),
         );
-  return { tasks, touched };
+  return { tasks, touched, media };
 }
 
 export function startWhatsappWorker(

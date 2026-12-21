@@ -6,21 +6,30 @@ import {
   Check,
   CheckCheck,
   Clock,
+  FileText,
   MessageCircle,
+  Mic,
+  Paperclip,
+  Search,
   SendHorizontal,
   TriangleAlert,
+  X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/Button';
 import { Skeleton } from '../ui/Skeleton';
 import { Tag } from '../ui/Tag';
 import {
   conversationName,
+  fileToBase64,
+  formatBytes,
   formatPhone,
   formatWhen,
   previewLabel,
   scheduleToIso,
+  WHATSAPP_UPLOAD_ACCEPT,
+  WHATSAPP_UPLOAD_MAX,
   whatsappKeys,
 } from './model';
 import type {
@@ -242,12 +251,73 @@ function Conversations({
     queryFn: () => api.conversations(orgId),
   });
   const conversations = list.data ?? [];
+  const [query, setQuery] = useState('');
+  const term = useDebounced(query.trim(), 300);
+  const search = useQuery({
+    queryKey: whatsappKeys.search(orgId, term),
+    queryFn: () => api.search(orgId, term),
+    enabled: term.length >= 2,
+  });
   return (
     <div className="wa-layout" data-view={selected ? 'thread' : 'list'}>
       <aside className="wa-list">
         <p className="wa-me">{label}</p>
         <DigestHour api={api} orgId={orgId} />
-        {list.isPending ? (
+        <label className="wa-search">
+          <Search size={16} aria-hidden="true" />
+          <input
+            type="search"
+            aria-label={t('whatsappSearch')}
+            placeholder={t('whatsappSearchPlaceholder')}
+            value={query}
+            maxLength={200}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+        {term.length >= 2 ? (
+          search.isPending ? (
+            <Skeleton className="wa-skel" />
+          ) : search.isError ? (
+            <div className="ay-banner danger" role="alert">
+              {t('whatsappLoadFailed')}
+            </div>
+          ) : (search.data ?? []).length === 0 ? (
+            <p className="wa-search-empty">
+              {t('whatsappSearchEmpty', { query: term })}
+            </p>
+          ) : (
+            <ul className="wa-results" aria-label={t('whatsappSearchResults')}>
+              {(search.data ?? []).map((hit) => (
+                <li key={hit.messageId}>
+                  <button
+                    type="button"
+                    className="wa-result"
+                    aria-current={
+                      hit.conversationId === selected ? 'true' : undefined
+                    }
+                    onClick={() => setSelected(hit.conversationId)}
+                  >
+                    <span className="wa-result-head">
+                      <strong>{hit.conversationTitle}</strong>
+                      <time dateTime={hit.sentAt}>
+                        {formatWhen(hit.sentAt, i18n.language)}
+                      </time>
+                    </span>
+                    <span className="wa-result-snippet">
+                      {hit.fromTranscript && (
+                        <Tag tone="info">
+                          <Mic size={12} aria-hidden="true" />{' '}
+                          {t('whatsappFromVoice')}
+                        </Tag>
+                      )}{' '}
+                      {hit.snippet}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )
+        ) : list.isPending ? (
           <Skeleton className="wa-skel" />
         ) : conversations.length === 0 ? (
           <div className="ay-state">
@@ -392,6 +462,7 @@ function Thread({
               <MessageBubble
                 key={m.id}
                 message={m}
+                mediaUrl={api.mediaUrl(orgId, m.id)}
                 group={conversation?.isGroup ?? false}
                 lang={i18n.language}
               />
@@ -594,7 +665,15 @@ function Outbox({
               : t(`whatsappOutbox_${row.status}`)}
             {row.origin === 'agent' && ` · ${t('whatsappByAgent')}`}
           </span>
-          <span className="wa-outbox-body">{row.body}</span>
+          <span className="wa-outbox-body">
+            {row.media && (
+              <>
+                <Paperclip size={14} aria-hidden="true" /> {row.media.fileName}
+                {row.body ? ' · ' : ''}
+              </>
+            )}
+            {row.body}
+          </span>
           <Button
             size="sm"
             variant="ghost"
@@ -619,13 +698,24 @@ function Composer({
   orgId: string;
   conversationId: string;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const qc = useQueryClient();
   const [text, setText] = useState('');
   const [when, setWhen] = useState('');
   const [scheduling, setScheduling] = useState(false);
+  // GUI-56 (R5): um arquivo por envio; o texto vira a legenda.
+  const [file, setFile] = useState<File | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
   const send = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
+      if (file)
+        return api.sendMedia(orgId, conversationId, {
+          fileName: file.name,
+          mime: file.type || 'application/octet-stream',
+          data: await fileToBase64(file),
+          ...(text.trim() ? { caption: text.trim() } : {}),
+        });
       const scheduledAt = scheduling ? scheduleToIso(when) : undefined;
       return api.send(orgId, conversationId, {
         text,
@@ -636,6 +726,7 @@ function Composer({
       setText('');
       setWhen('');
       setScheduling(false);
+      setFile(null);
       void qc.invalidateQueries({
         queryKey: whatsappKeys.outbox(orgId, conversationId),
       });
@@ -645,19 +736,42 @@ function Composer({
     },
   });
   const code = (send.error as { code?: string } | null)?.code;
+  const ready = Boolean(file) || Boolean(text.trim());
   return (
     <form
       className="wa-composer"
       onSubmit={(e) => {
         e.preventDefault();
-        if (text.trim() && !send.isPending) send.mutate();
+        if (ready && !send.isPending) send.mutate();
       }}
     >
-      {send.isError && (
+      {(send.isError || fileError) && (
         <p className="wa-error" role="alert">
-          {code === 'rate_limited'
-            ? t('whatsappRateLimited')
-            : t('whatsappSendFailed')}
+          {fileError ??
+            (code === 'rate_limited'
+              ? t('whatsappRateLimited')
+              : code === 'unsupported_media'
+                ? t('whatsappMediaUnsupported')
+                : code === 'media_too_large'
+                  ? t('whatsappAttachTooLarge')
+                  : t('whatsappSendFailed'))}
+        </p>
+      )}
+      {file && (
+        <p className="wa-attachment">
+          <Paperclip size={14} aria-hidden="true" />
+          <span>{file.name}</span>
+          <span className="wa-attachment-size">
+            {formatBytes(file.size, i18n.language)}
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={t('whatsappAttachRemove')}
+            onClick={() => setFile(null)}
+          >
+            <X size={14} aria-hidden="true" />
+          </Button>
         </p>
       )}
       {scheduling && (
@@ -673,7 +787,11 @@ function Composer({
       <div className="wa-composer-row">
         <textarea
           aria-label={t('whatsappMessage')}
-          placeholder={t('whatsappMessagePlaceholder')}
+          placeholder={
+            file
+              ? t('whatsappCaptionPlaceholder')
+              : t('whatsappMessagePlaceholder')
+          }
           value={text}
           rows={1}
           maxLength={4096}
@@ -681,26 +799,50 @@ function Composer({
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
-              if (text.trim() && !send.isPending) send.mutate();
+              if (ready && !send.isPending) send.mutate();
             }
+          }}
+        />
+        <input
+          ref={picker}
+          type="file"
+          hidden
+          accept={WHATSAPP_UPLOAD_ACCEPT}
+          data-testid="wa-file"
+          onChange={(e) => {
+            const chosen = e.target.files?.[0] ?? null;
+            e.target.value = '';
+            if (!chosen) return;
+            if (chosen.size > WHATSAPP_UPLOAD_MAX) {
+              setFileError(t('whatsappAttachTooLarge'));
+              return;
+            }
+            setFileError(null);
+            setScheduling(false);
+            setFile(chosen);
           }}
         />
         <Button
           size="sm"
           variant="ghost"
+          aria-label={t('whatsappAttach')}
+          onClick={() => picker.current?.click()}
+        >
+          <Paperclip size={16} aria-hidden="true" />
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={Boolean(file)}
           aria-label={t('whatsappSchedule')}
           aria-pressed={scheduling}
           onClick={() => setScheduling((v) => !v)}
         >
           <CalendarClock size={16} aria-hidden="true" />
         </Button>
-        <Button
-          size="sm"
-          type="submit"
-          disabled={!text.trim() || send.isPending}
-        >
+        <Button size="sm" type="submit" disabled={!ready || send.isPending}>
           <SendHorizontal size={16} aria-hidden="true" />
-          {scheduling && scheduleToIso(when)
+          {scheduling && !file && scheduleToIso(when)
             ? t('whatsappScheduleSend')
             : t('whatsappSend')}
         </Button>
@@ -719,30 +861,57 @@ const STATUS_ICON = {
 
 function MessageBubble({
   message,
+  mediaUrl,
   group,
   lang,
 }: {
   message: WhatsappMessageDTO;
+  mediaUrl?: string;
   group: boolean;
   lang: string;
 }) {
   const { t } = useTranslation();
   const Icon = message.status ? STATUS_ICON[message.status] : null;
+  const stored =
+    message.media?.status === 'stored' && mediaUrl && !message.deletedAt;
+  const showsItself =
+    stored && ['image', 'video', 'audio', 'document'].includes(message.kind);
+  // O webhook põe o nome do documento no corpo; o cartão do arquivo já mostra.
+  const caption =
+    message.kind === 'document' &&
+    showsItself &&
+    message.body === message.media?.fileName
+      ? ''
+      : message.body;
   const body = message.deletedAt
     ? null
-    : message.body ||
-      (message.kind !== 'text' ? t(`whatsappKind_${message.kind}`) : '');
+    : caption ||
+      (message.kind !== 'text' && !showsItself
+        ? t(`whatsappKind_${message.kind}`)
+        : '');
   return (
     <li className={`wa-msg ${message.fromMe ? 'me' : 'them'}`}>
       {group && !message.fromMe && message.senderName && (
         <span className="wa-sender">{message.senderName}</span>
       )}
+      {!message.deletedAt && message.media && (
+        <MediaBlock
+          message={message}
+          url={stored ? mediaUrl : undefined}
+          lang={lang}
+        />
+      )}
       {message.deletedAt ? (
         <em className="wa-deleted">{t('whatsappDeleted')}</em>
       ) : (
-        <span className={message.body ? 'wa-body' : 'wa-body wa-kind'}>
-          {body}
-        </span>
+        body && (
+          <span className={caption ? 'wa-body' : 'wa-body wa-kind'}>
+            {body}
+          </span>
+        )
+      )}
+      {!message.deletedAt && message.kind === 'audio' && (
+        <Transcript message={message} />
       )}
       {!message.fromMe && message.attention && message.attention.length > 0 && (
         <span className="wa-attention">
@@ -772,4 +941,106 @@ function MessageBubble({
       </span>
     </li>
   );
+}
+
+/** GUI-56 (R2): a foto, o player do áudio ou do vídeo, ou o documento para baixar. */
+function MediaBlock({
+  message,
+  url,
+  lang,
+}: {
+  message: WhatsappMessageDTO;
+  url: string | undefined;
+  lang: string;
+}) {
+  const { t } = useTranslation();
+  const media = message.media;
+  if (!media) return null;
+  if (!url) {
+    const key =
+      media.status === 'pending'
+        ? 'whatsappMediaPending'
+        : media.status === 'too_large'
+          ? 'whatsappMediaTooLarge'
+          : media.status === 'failed'
+            ? 'whatsappMediaFailed'
+            : null;
+    return key ? <span className="wa-media-note">{t(key)}</span> : null;
+  }
+  const name = media.fileName ?? t(`whatsappKind_${message.kind}`);
+  if (message.kind === 'image')
+    return (
+      <a
+        className="wa-media wa-image"
+        href={url}
+        target="_blank"
+        rel="noreferrer"
+        aria-label={t('whatsappMediaOpen', { name })}
+      >
+        <img src={url} alt={message.body || name} loading="lazy" />
+      </a>
+    );
+  if (message.kind === 'audio')
+    return (
+      <audio className="wa-media wa-audio" controls preload="none" src={url}>
+        <track kind="captions" />
+      </audio>
+    );
+  if (message.kind === 'video')
+    return (
+      <video
+        className="wa-media wa-video"
+        controls
+        preload="metadata"
+        src={url}
+      >
+        <track kind="captions" />
+      </video>
+    );
+  return (
+    <a
+      className="wa-media wa-doc"
+      href={url}
+      download={media.fileName ?? undefined}
+      target="_blank"
+      rel="noreferrer"
+    >
+      <FileText size={20} aria-hidden="true" />
+      <span className="wa-doc-name">{name}</span>
+      {media.size ? (
+        <span className="wa-doc-size">{formatBytes(media.size, lang)}</span>
+      ) : null}
+    </a>
+  );
+}
+
+/** GUI-56 (R3): texto do áudio, transcrito no servidor. */
+function Transcript({ message }: { message: WhatsappMessageDTO }) {
+  const { t } = useTranslation();
+  if (message.transcript)
+    return (
+      <p className="wa-transcript">
+        <span className="wa-transcript-label">
+          <Mic size={12} aria-hidden="true" /> {t('whatsappTranscript')}
+        </span>
+        {message.transcript}
+      </p>
+    );
+  if (message.transcriptStatus === 'pending')
+    return <span className="wa-media-note">{t('whatsappTranscribing')}</span>;
+  if (message.transcriptStatus === 'failed')
+    return (
+      <span className="wa-media-note">{t('whatsappTranscriptFailed')}</span>
+    );
+  return null;
+}
+
+/** Espera o usuário parar de digitar antes de buscar. */
+function useDebounced<T>(value: T, ms: number) {
+  const [current, setCurrent] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setCurrent(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return current;
 }

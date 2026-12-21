@@ -57,7 +57,7 @@ export type SemanticResult = {
   createdAt: string;
 };
 
-type ChunkInput = {
+export type SemanticChunkInput = {
   orgId: string;
   sourceKind: SemanticSourceKind;
   sourceId: string;
@@ -119,10 +119,10 @@ async function embedAll(embedder: Embedder, texts: string[]) {
   return vectors;
 }
 
-async function insertChunks(
+export async function insertSemanticChunks(
   db: Db,
   embedder: Embedder,
-  sources: { input: ChunkInput; chunks: string[] }[],
+  sources: { input: SemanticChunkInput; chunks: string[] }[],
 ) {
   const flat = sources.flatMap(({ input, chunks }) =>
     chunks.map((content, chunk) => ({ input, content, chunk })),
@@ -184,7 +184,7 @@ async function syncMutable(
   embedder: Embedder,
   kind: 'rule' | 'agent_memory' | 'team_memory',
   orgId: string | undefined,
-  desired: { input: ChunkInput; chunks: string[] }[],
+  desired: { input: SemanticChunkInput; chunks: string[] }[],
 ) {
   const existing = await db
     .selectDistinct({
@@ -223,7 +223,7 @@ async function syncMutable(
     deleted += new Set(removed.map((row) => row.sourceId)).size;
   }
   const missing = desired.filter((item) => !fresh.has(item.input.sourceId));
-  const inserted = await insertChunks(db, embedder, missing);
+  const inserted = await insertSemanticChunks(db, embedder, missing);
   return { inserted, deleted };
 }
 
@@ -265,7 +265,7 @@ export async function syncSemanticIndex(
     )
     .orderBy(desc(schema.messages.createdAt))
     .limit(batch);
-  inserted += await insertChunks(
+  inserted += await insertSemanticChunks(
     db,
     embedder,
     messages.map((row) => ({
@@ -310,7 +310,7 @@ export async function syncSemanticIndex(
     )
     .orderBy(desc(schema.agentRunSteps.createdAt))
     .limit(batch);
-  inserted += await insertChunks(
+  inserted += await insertSemanticChunks(
     db,
     embedder,
     summaries.map((row) => ({

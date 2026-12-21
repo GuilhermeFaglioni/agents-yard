@@ -393,6 +393,13 @@
       "when": 1797800200000,
       "tag": "0055_whatsapp_digest",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1797800300000,
+      "tag": "0056_whatsapp_media",
+      "breakpoints": true
     }
   ]
 }

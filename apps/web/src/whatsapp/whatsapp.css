@@ -404,3 +404,181 @@
   color: var(--ay-fg-muted);
   font-size: var(--ay-text-sm);
 }
+
+/* GUI-56: busca, mídia nas mensagens, transcrição e anexo. */
+.wa-search {
+  display: flex;
+  align-items: center;
+  gap: var(--ay-space-2);
+  margin: var(--ay-space-2) var(--ay-space-4);
+  padding: var(--ay-space-2) var(--ay-space-3);
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-surface-2);
+  color: var(--ay-fg-muted);
+}
+.wa-search:focus-within {
+  outline: 2px solid var(--ay-accent);
+  outline-offset: -1px;
+}
+.wa-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ay-fg);
+  font: inherit;
+  font-size: var(--ay-text-sm);
+  outline: none;
+}
+.wa-search svg {
+  display: inline-block;
+  flex-shrink: 0;
+}
+.wa-search-empty {
+  margin: 0;
+  padding: var(--ay-space-3) var(--ay-space-4);
+  color: var(--ay-fg-muted);
+  font-size: var(--ay-text-sm);
+}
+.wa-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.wa-result {
+  width: 100%;
+  display: grid;
+  gap: var(--ay-space-1);
+  padding: var(--ay-space-3) var(--ay-space-4);
+  border: 0;
+  border-bottom: 1px solid var(--ay-line);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.wa-result:hover {
+  background: var(--ay-surface-2);
+}
+.wa-result[aria-current="true"] {
+  background: var(--ay-accent-soft);
+}
+.wa-result:focus-visible {
+  outline: 2px solid var(--ay-accent);
+  outline-offset: -2px;
+}
+.wa-result-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ay-space-2);
+}
+.wa-result-head time {
+  margin-left: auto;
+  color: var(--ay-fg-subtle);
+  font-size: var(--ay-text-xs);
+}
+.wa-result-snippet {
+  color: var(--ay-fg-muted);
+  font-size: var(--ay-text-sm);
+  line-height: 1.45;
+}
+.wa-result-snippet svg,
+.wa-transcript-label svg,
+.wa-attachment svg,
+.wa-outbox-body svg,
+.wa-doc svg {
+  display: inline-block;
+  vertical-align: -2px;
+  flex-shrink: 0;
+}
+.wa-media {
+  display: block;
+  margin-bottom: var(--ay-space-1);
+  max-width: 100%;
+}
+.wa-image img {
+  display: block;
+  max-width: min(100%, 320px);
+  max-height: 320px;
+  border-radius: var(--ay-radius-md);
+  object-fit: cover;
+}
+.wa-audio {
+  width: min(100%, 300px);
+  height: 40px;
+}
+.wa-video {
+  max-width: min(100%, 320px);
+  border-radius: var(--ay-radius-md);
+}
+.wa-doc {
+  display: flex;
+  align-items: center;
+  gap: var(--ay-space-2);
+  padding: var(--ay-space-2) var(--ay-space-3);
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-surface-2);
+  color: inherit;
+  text-decoration: none;
+}
+.wa-doc:hover {
+  border-color: var(--ay-accent);
+}
+.wa-doc-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wa-doc-size {
+  margin-left: auto;
+  color: var(--ay-fg-subtle);
+  font-size: var(--ay-text-xs);
+}
+.wa-transcript {
+  margin: var(--ay-space-1) 0 0;
+  padding: var(--ay-space-2) var(--ay-space-3);
+  border-left: 2px solid var(--ay-accent);
+  border-radius: 0 var(--ay-radius-md) var(--ay-radius-md) 0;
+  background: var(--ay-surface-2);
+  font-size: var(--ay-text-sm);
+  line-height: 1.45;
+}
+.wa-transcript-label {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--ay-fg-muted);
+  font-size: var(--ay-text-xs);
+  font-weight: 600;
+}
+.wa-media-note {
+  display: block;
+  color: var(--ay-fg-muted);
+  font-size: var(--ay-text-xs);
+  font-style: italic;
+}
+.wa-attachment {
+  display: flex;
+  align-items: center;
+  gap: var(--ay-space-2);
+  margin: 0 0 var(--ay-space-2);
+  padding: var(--ay-space-1) var(--ay-space-2) var(--ay-space-1)
+    var(--ay-space-3);
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-surface-2);
+  font-size: var(--ay-text-sm);
+}
+.wa-attachment span:first-of-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wa-attachment-size {
+  margin-left: auto;
+  color: var(--ay-fg-subtle);
+  font-size: var(--ay-text-xs);
+}

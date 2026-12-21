@@ -1,5 +1,6 @@
 import {
   type WhatsappConnectionState,
+  type WhatsappMediaKind,
   type WhatsappProvider,
   WhatsappProviderError,
 } from './types';
@@ -23,11 +24,28 @@ export function createFakeWhatsappProvider() {
     id: string;
   }[] = [];
   const reads: { instanceName: string; jid: string; ids: string[] }[] = [];
+  /** GUI-56: arquivos que o "WhatsApp" devolve em `downloadMedia`, por id de mensagem. */
+  const media = new Map<
+    string,
+    { data: Uint8Array; mime: string | null; fileName: string | null }
+  >();
+  const sentMedia: {
+    instanceName: string;
+    jid: string;
+    kind: WhatsappMediaKind;
+    mime: string;
+    fileName: string;
+    size: number;
+    caption: string | undefined;
+    id: string;
+  }[] = [];
   let failNextSend = false;
   const provider: WhatsappProvider & {
     instances: typeof instances;
     sent: typeof sent;
     reads: typeof reads;
+    media: typeof media;
+    sentMedia: typeof sentMedia;
     setState(name: string, state: WhatsappConnectionState): void;
     failNextSend(): void;
   } = {
@@ -47,6 +65,37 @@ export function createFakeWhatsappProvider() {
       }
       const id = `FAKE${String(sent.length + 1).padStart(6, '0')}`;
       sent.push({ instanceName, jid, text, delayMs, id });
+      return { id };
+    },
+    media,
+    sentMedia,
+    async downloadMedia(instanceName, { id }) {
+      require(instanceName);
+      const file = media.get(id);
+      if (!file) throw new WhatsappProviderError('Fake media not found', 404);
+      return file;
+    },
+    async sendMedia(
+      instanceName,
+      { jid, kind, mime, fileName, data, caption },
+    ) {
+      if (require(instanceName).state !== 'connected')
+        throw new WhatsappProviderError('Fake instance is not connected', 409);
+      if (failNextSend) {
+        failNextSend = false;
+        throw new WhatsappProviderError('Fake send failed', 500);
+      }
+      const id = `FAKEM${String(sentMedia.length + 1).padStart(6, '0')}`;
+      sentMedia.push({
+        instanceName,
+        jid,
+        kind,
+        mime,
+        fileName,
+        size: data.byteLength,
+        caption,
+        id,
+      });
       return { id };
     },
     async markRead(instanceName, { jid, ids }) {

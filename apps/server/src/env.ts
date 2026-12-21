@@ -33,6 +33,11 @@ const envSchema = z.object({
     z.string().optional(),
   ),
   WHATSAPP_SEND_PER_DAY: z.preprocess(emptyToUndefined, z.string().optional()),
+  WHATSAPP_MEDIA_DIR: z.preprocess(emptyToUndefined, z.string().optional()),
+  WHISPER_MODEL: z.preprocess(emptyToUndefined, z.string().optional()),
+  WHISPER_BIN: z.preprocess(emptyToUndefined, z.string().optional()),
+  WHISPER_LANGUAGE: z.preprocess(emptyToUndefined, z.string().optional()),
+  FFMPEG_BIN: z.preprocess(emptyToUndefined, z.string().optional()),
 });
 
 export const parseEnv = (input: Record<string, unknown>) => {

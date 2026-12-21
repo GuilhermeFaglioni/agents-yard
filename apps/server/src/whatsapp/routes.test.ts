@@ -5,6 +5,8 @@ import { createTestDb } from '@agents-yard/db/testing';
 import {
   createEngine,
   createFakeWhatsappProvider,
+  createFakeWhatsappTranscriber,
+  createMemoryWhatsappMediaStore,
   MemoryJobQueue,
 } from '@agents-yard/engine';
 import { createApp } from '../app';
@@ -48,6 +50,7 @@ async function fixture(opts: { configured?: boolean } = {}) {
     events: createEngineEvents(eventBus, () => {}),
   });
   const provider = createFakeWhatsappProvider();
+  const media = createMemoryWhatsappMediaStore();
   const app = createApp({
     db,
     auth,
@@ -56,7 +59,9 @@ async function fixture(opts: { configured?: boolean } = {}) {
     trustedOrigins: ['http://localhost:3000'],
     ...(opts.configured === false
       ? {}
-      : { whatsapp: { provider, webhookBaseUrl: 'http://server:3000' } }),
+      : {
+          whatsapp: { provider, webhookBaseUrl: 'http://server:3000', media },
+        }),
   });
   const owner = await createTestSession(db);
   const member = await createTestSession(db);
@@ -89,7 +94,18 @@ async function fixture(opts: { configured?: boolean } = {}) {
       headers: { 'content-type': 'application/json' },
       body: typeof body === 'string' ? body : JSON.stringify(body),
     });
-  return { db, app, provider, published, owner, member, orgId, call, hook };
+  return {
+    db,
+    app,
+    provider,
+    media,
+    published,
+    owner,
+    member,
+    orgId,
+    call,
+    hook,
+  };
 }
 const upsert = (id: string, text: string) => ({
   instance: 'x',
@@ -515,5 +531,169 @@ describe('resumos e avisos', () => {
       ready: boolean;
     };
     expect(today.ready).toBe(true);
+  });
+});
+
+// WhatsApp · fatia 4 (docs/specs/whatsapp/04-midia-audio-busca.md): arquivo, envio de imagem e busca.
+describe('mídia e busca', () => {
+  async function ready() {
+    const f = await fixture();
+    await f.call(f.owner, 'POST', '/whatsapp/connect');
+    const [name] = [...f.provider.instances.keys()];
+    f.provider.setState(name!, 'connected');
+    await f.db.update(schema.whatsappInstances).set({ status: 'connected' });
+    const [instance] = [...f.provider.instances.values()];
+    f.provider.media.set('AUD1', {
+      data: new TextEncoder().encode('o conserto da geladeira custa trezentos'),
+      mime: 'audio/ogg',
+      fileName: null,
+    });
+    await f.hook(instance!.webhookUrl, {
+      instance: 'x',
+      event: 'messages.upsert',
+      data: {
+        key: {
+          remoteJid: '5531999990000@s.whatsapp.net',
+          fromMe: false,
+          id: 'AUD1',
+        },
+        pushName: 'Ana',
+        message: {
+          audioMessage: {
+            mimetype: 'audio/ogg; codecs=opus',
+            ptt: true,
+            fileLength: 40,
+          },
+        },
+        messageTimestamp: 1797000000,
+      },
+    });
+    const { runWhatsappTick } = await import('./worker');
+    const tick = () =>
+      runWhatsappTick({
+        db: f.db,
+        provider: f.provider,
+        media: f.media,
+        transcriber: createFakeWhatsappTranscriber(),
+        queue: new MemoryJobQueue(),
+        events: { publish() {} },
+        publish: async () => {},
+      });
+    await tick();
+    const { conversations } = (await (
+      await f.call(f.owner, 'GET', '/whatsapp/conversations')
+    ).json()) as {
+      conversations: { id: string }[];
+    };
+    return { ...f, tick, conversationId: conversations[0]!.id };
+  }
+
+  it('A2/A3: o áudio chega com transcrição e o arquivo só abre para o dono', async () => {
+    const f = await ready();
+    const { messages } = (await (
+      await f.call(
+        f.owner,
+        'GET',
+        `/whatsapp/conversations/${f.conversationId}/messages`,
+      )
+    ).json()) as {
+      messages: { id: string; transcript: string; media: { status: string } }[];
+    };
+    expect(messages[0]).toMatchObject({
+      transcript: 'o conserto da geladeira custa trezentos',
+      media: { status: 'stored' },
+    });
+    const file = await f.call(
+      f.owner,
+      'GET',
+      `/whatsapp/messages/${messages[0]!.id}/media`,
+    );
+    expect(file.status).toBe(200);
+    expect(file.headers.get('content-type')).toBe('audio/ogg');
+    expect(file.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(new TextDecoder().decode(await file.arrayBuffer())).toContain(
+      'geladeira',
+    );
+    expect(
+      (
+        await f.call(
+          f.member,
+          'GET',
+          `/whatsapp/messages/${messages[0]!.id}/media`,
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (await f.call(f.owner, 'GET', `/whatsapp/messages/${newId()}/media`))
+        .status,
+    ).toBe(404);
+  });
+
+  it('A5: imagem pela tela vai ao contato; tipo perigoso e arquivo grande são recusados', async () => {
+    const f = await ready();
+    const png = Buffer.from('fake-png-bytes').toString('base64');
+    const res = await f.call(
+      f.owner,
+      'POST',
+      `/whatsapp/conversations/${f.conversationId}/media`,
+      {
+        fileName: 'recibo.png',
+        mime: 'image/png',
+        data: png,
+        caption: 'segue o recibo',
+      },
+    );
+    expect(res.status).toBe(201);
+    await f.tick();
+    expect(f.provider.sentMedia).toEqual([
+      expect.objectContaining({
+        kind: 'image',
+        fileName: 'recibo.png',
+        caption: 'segue o recibo',
+        size: 14,
+      }),
+    ]);
+    const svg = await f.call(
+      f.owner,
+      'POST',
+      `/whatsapp/conversations/${f.conversationId}/media`,
+      {
+        fileName: 'x.svg',
+        mime: 'image/svg+xml',
+        data: png,
+      },
+    );
+    expect(svg.status).toBe(415);
+    const member = await f.call(
+      f.member,
+      'POST',
+      `/whatsapp/conversations/${f.conversationId}/media`,
+      {
+        fileName: 'a.png',
+        mime: 'image/png',
+        data: png,
+      },
+    );
+    expect(member.status).toBe(403);
+  });
+
+  it('A6: a busca do dono acha o que foi dito no áudio', async () => {
+    const f = await ready();
+    const res = await f.call(f.owner, 'GET', '/whatsapp/search?q=geladeira');
+    const { results } = (await res.json()) as {
+      results: {
+        kind: string;
+        fromTranscript: boolean;
+        conversationId: string;
+      }[];
+    };
+    expect(results[0]).toMatchObject({
+      kind: 'audio',
+      fromTranscript: true,
+      conversationId: f.conversationId,
+    });
+    expect(
+      (await f.call(f.member, 'GET', '/whatsapp/search?q=geladeira')).status,
+    ).toBe(403);
   });
 });

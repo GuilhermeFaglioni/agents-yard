@@ -145,6 +145,27 @@ function api(over: Partial<WhatsappApi> = {}): WhatsappApi {
     agents: async () => [{ id: 'a1', name: 'Yardie' }],
     digest: async () => digestOf(),
     setDigestHour: async () => {},
+    sendMedia: async (_o, conversationId, input) => ({
+      id: 'x2',
+      conversationId,
+      kind: 'media',
+      body: input.caption ?? '',
+      media: {
+        kind: 'image',
+        mime: input.mime,
+        fileName: input.fileName,
+        size: 3,
+      },
+      status: 'scheduled',
+      origin: 'member',
+      agentId: null,
+      approvalId: null,
+      scheduledAt: '2026-12-18T15:00:00.000Z',
+      sentAt: null,
+      errorCode: null,
+    }),
+    search: async () => [],
+    mediaUrl: (_o, id) => `/media/${id}`,
     ...over,
   };
 }
@@ -424,5 +445,132 @@ describe('WhatsApp · fatia 3 · tela (GUI-55)', () => {
     );
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByText(T('whatsappDigestTitle'))).toBeNull();
+  });
+});
+
+describe('WhatsApp · fatia 4 · tela (GUI-56)', () => {
+  const withMedia = (over: Partial<WhatsappApi> = {}) =>
+    api({
+      messages: async () => ({
+        conversation: conversation(),
+        messages: [
+          message('p1', {
+            kind: 'image',
+            body: 'olha a planta',
+            media: {
+              status: 'stored',
+              mime: 'image/jpeg',
+              fileName: null,
+              size: 2048,
+            },
+          }),
+          message('a1', {
+            kind: 'audio',
+            body: '',
+            media: {
+              status: 'stored',
+              mime: 'audio/ogg',
+              fileName: null,
+              size: 9000,
+            },
+            transcript: 'chego às oito com o pedreiro',
+            transcriptStatus: 'done',
+          }),
+          message('a2', {
+            kind: 'audio',
+            body: '',
+            media: {
+              status: 'pending',
+              mime: 'audio/ogg',
+              fileName: null,
+              size: 10,
+            },
+            transcriptStatus: 'pending',
+          }),
+          message('d1', {
+            kind: 'document',
+            body: 'contrato.pdf',
+            media: {
+              status: 'stored',
+              mime: 'application/pdf',
+              fileName: 'contrato.pdf',
+              size: 123456,
+            },
+          }),
+        ],
+      }),
+      ...over,
+    });
+
+  it('A2/A3: mostra a foto, o áudio com a transcrição e o documento para baixar', async () => {
+    mount(withMedia());
+    fireEvent.click(await screen.findByRole('button', { name: /Ana Souza/ }));
+    const img = (await screen.findByRole('img', {
+      name: 'olha a planta',
+    })) as HTMLImageElement;
+    expect(img.getAttribute('src')).toBe('/media/p1');
+    expect(screen.getByText('chego às oito com o pedreiro')).toBeDefined();
+    expect(screen.getByText(T('whatsappTranscribing'))).toBeDefined();
+    expect(screen.getByText(T('whatsappMediaPending'))).toBeDefined();
+    const doc = screen.getByRole('link', { name: /contrato\.pdf/ });
+    expect(doc.getAttribute('href')).toBe('/media/d1');
+    expect(document.querySelector('audio')?.getAttribute('src')).toBe(
+      '/media/a1',
+    );
+  });
+
+  it('A5: anexa uma imagem e envia com a legenda', async () => {
+    const sendMedia = mock(api().sendMedia);
+    mount(api({ sendMedia }));
+    fireEvent.click(await screen.findByRole('button', { name: /Ana Souza/ }));
+    const box = await screen.findByRole('textbox', {
+      name: T('whatsappMessage'),
+    });
+    const input = screen.getByTestId('wa-file') as HTMLInputElement;
+    const file = new File(['png'], 'recibo.png', { type: 'image/png' });
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(await screen.findByText('recibo.png')).toBeDefined();
+    fireEvent.change(box, { target: { value: 'segue o recibo' } });
+    fireEvent.click(screen.getByRole('button', { name: T('whatsappSend') }));
+    await waitFor(() => expect(sendMedia).toHaveBeenCalledTimes(1));
+    expect(sendMedia.mock.calls[0]?.[2]).toEqual({
+      fileName: 'recibo.png',
+      mime: 'image/png',
+      data: btoa('png'),
+      caption: 'segue o recibo',
+    });
+    await waitFor(() => expect(screen.queryByText('recibo.png')).toBeNull());
+  });
+
+  it('A6: a busca lista o trecho, marca nota de voz e abre a conversa', async () => {
+    const search = mock(async () => [
+      {
+        messageId: 'a1',
+        conversationId: 'c1',
+        conversationTitle: 'Ana Souza',
+        fromMe: false,
+        senderName: 'Ana',
+        kind: 'audio' as const,
+        snippet: 'chego às oito com o pedreiro',
+        fromTranscript: true,
+        sentAt: '2026-12-18T15:00:00.000Z',
+        score: 0.4,
+        match: 'semantic' as const,
+      },
+    ]);
+    mount(withMedia({ search }));
+    const field = await screen.findByRole('searchbox', {
+      name: T('whatsappSearch'),
+    });
+    fireEvent.change(field, { target: { value: 'pedreiro' } });
+    const results = await screen.findByRole('list', {
+      name: T('whatsappSearchResults'),
+    });
+    expect(within(results).getByText(T('whatsappFromVoice'))).toBeDefined();
+    expect(search.mock.calls[0]).toEqual(['o1', 'pedreiro'] as never);
+    fireEvent.click(within(results).getByRole('button', { name: /Ana Souza/ }));
+    expect(
+      await screen.findByRole('textbox', { name: T('whatsappMessage') }),
+    ).toBeDefined();
   });
 });

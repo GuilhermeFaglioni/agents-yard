@@ -45,6 +45,7 @@ import {
   type WhatsappToolName,
 } from '../whatsapp/agent-tools';
 import type { WhatsappSendLimits } from '../whatsapp/policy';
+import { searchWhatsappMessages } from '../whatsapp/search';
 import { actionHash } from './hash';
 import { evaluate, resolvePhysicalPath } from './policy';
 import {
@@ -1957,7 +1958,9 @@ export function createToolGateway(deps: {
       )
         tools.push(
           ...WHATSAPP_TOOL_DEFS.filter(
-            (tool) => tool.name === 'whatsapp_read_conversation',
+            (tool) =>
+              tool.name === 'whatsapp_read_conversation' ||
+              tool.name === 'whatsapp_search',
           ),
         );
     }
@@ -3937,6 +3940,8 @@ export function createToolGateway(deps: {
       ...(deps.whatsappLimits ? { limits: deps.whatsappLimits } : {}),
       now: clock(),
       requestApproval: (request) => createWhatsappApproval(ctx, request),
+      search: (query) =>
+        searchWhatsappMessages(db, embedder, { orgId: ctx.orgId, ...query }),
     });
   }
 

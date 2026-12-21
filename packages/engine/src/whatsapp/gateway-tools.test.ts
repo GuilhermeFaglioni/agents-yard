@@ -272,3 +272,92 @@ describe('leitura a pedido do dono (GUI-55)', () => {
     ).toMatchObject({ isError: true });
   });
 });
+
+// WhatsApp · fatia 4 · A4, A6, A9 (R4, R5, R6): áudio, reenvio de arquivo e busca pelo agente.
+describe('ferramentas do WhatsApp com mídia e busca', () => {
+  it('A6: o agente busca o que foi dito em áudio numa conversa liberada', async () => {
+    const s = await setup();
+    await updateWhatsappConversationSettings(s.db, s.orgId, s.conversationId, {
+      agentAccess: 'approval',
+    });
+    await applyWhatsappEvents(s.db, s.orgId, [
+      {
+        type: 'message',
+        history: false,
+        message: msg('AUD1', { kind: 'audio', body: '' }),
+      },
+    ]);
+    await s.db
+      .update(schema.whatsappMessages)
+      .set({
+        transcript: 'o pedreiro chega terça às oito',
+        transcriptStatus: 'done',
+      })
+      .where(eq(schema.whatsappMessages.providerMessageId, 'AUD1'));
+    expect(await names(s)).toEqual(
+      expect.arrayContaining(['whatsapp_search', 'whatsapp_send_media']),
+    );
+    const result = await s.gateway.call(s.ctx, {
+      name: 'whatsapp_search',
+      input: { query: 'pedreiro' },
+    });
+    expect(result).toMatchObject({ isError: false });
+    expect(result.content).toContain('(nota de voz)');
+    expect(result.content).toContain('o pedreiro chega terça');
+    const read = await s.gateway.call(s.ctx, {
+      name: 'whatsapp_read_conversation',
+      input: { conversationId: s.conversationId },
+    });
+    expect(read.content).toContain(
+      '(áudio transcrito) o pedreiro chega terça às oito',
+    );
+  });
+
+  it('A9: reenviar arquivo segue a aprovação; arquivo de conversa privada não sai', async () => {
+    const s = await setup();
+    await updateWhatsappConversationSettings(s.db, s.orgId, s.conversationId, {
+      agentAccess: 'approval',
+    });
+    await applyWhatsappEvents(s.db, s.orgId, [
+      {
+        type: 'message',
+        history: false,
+        message: msg('DOC1', { kind: 'document', body: 'cardapio.pdf' }),
+      },
+    ]);
+    const [doc] = await s.db
+      .select()
+      .from(schema.whatsappMessages)
+      .where(eq(schema.whatsappMessages.providerMessageId, 'DOC1'));
+    const send = () =>
+      s.gateway.call(s.ctx, {
+        name: 'whatsapp_send_media',
+        input: {
+          conversationId: s.conversationId,
+          mediaMessageId: doc!.id,
+          caption: 'segue',
+        },
+      });
+    expect(await send()).toMatchObject({ isError: true });
+    await s.db
+      .update(schema.whatsappMessages)
+      .set({
+        mediaStatus: 'stored',
+        mediaKey: `${s.orgId}/${doc!.id}`,
+        mediaMime: 'application/pdf',
+        mediaFileName: 'cardapio.pdf',
+        mediaSize: 10,
+      })
+      .where(eq(schema.whatsappMessages.id, doc!.id));
+    expect(await send()).toMatchObject({ isError: false });
+    const [row] = await outbox(s);
+    expect(row).toMatchObject({
+      kind: 'media',
+      status: 'pending_approval',
+      mediaFileName: 'cardapio.pdf',
+      body: 'segue',
+    });
+    await s.db.update(schema.whatsappConversations).set({ isPrivate: true });
+    expect(await send()).toMatchObject({ isError: true });
+  });
+});

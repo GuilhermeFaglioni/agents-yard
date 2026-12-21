@@ -1638,6 +1638,8 @@ export const SEMANTIC_SOURCE_KINDS = [
   'rule',
   'agent_memory',
   'team_memory',
+  /** GUI-56: mensagens de WhatsApp (texto e transcrição), nunca de conversa privada. */
+  'whatsapp_message',
 ] as const;
 export type SemanticSourceKind = (typeof SEMANTIC_SOURCE_KINDS)[number];
 /** Trechos indexados por significado (docs/specs/passo-12/15-busca-semantica.md). */
@@ -1686,7 +1688,7 @@ export const semanticChunks = pgTable(
     index('semantic_chunks_channel_idx').on(table.channelId),
     check(
       'semantic_chunks_kind_check',
-      sql`${table.sourceKind} in ('message', 'run_summary', 'rule', 'agent_memory', 'team_memory')`,
+      sql`${table.sourceKind} in ('message', 'run_summary', 'rule', 'agent_memory', 'team_memory', 'whatsapp_message')`,
     ),
     check('semantic_chunks_chunk_check', sql`${table.chunk} >= 0`),
     check(
@@ -2052,6 +2054,16 @@ export const whatsappMessages = pgTable(
     status: text('status'),
     /** GUI-55 (R4): motivos do classificador (`question`, `complaint`, `deadline`, `quote`). */
     attention: jsonb('attention').$type<string[]>().notNull().default([]),
+    /** GUI-56: arquivo da mídia no disco do servidor (`media_key`), baixado pelo provedor. */
+    mediaStatus: text('media_status').notNull().default('none'),
+    mediaMime: text('media_mime'),
+    mediaFileName: text('media_file_name'),
+    mediaSize: integer('media_size'),
+    mediaKey: text('media_key'),
+    mediaAttempts: integer('media_attempts').notNull().default(0),
+    /** GUI-56: transcrição local da nota de voz (whisper.cpp). */
+    transcript: text('transcript'),
+    transcriptStatus: text('transcript_status'),
     sentAt: timestamp('sent_at', { withTimezone: true }).notNull(),
     editedAt: timestamp('edited_at', { withTimezone: true }),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
@@ -2079,6 +2091,23 @@ export const whatsappMessages = pgTable(
       'whatsapp_messages_body_check',
       sql`char_length(${table.body}) <= 8000`,
     ),
+    check(
+      'whatsapp_messages_media_status_check',
+      sql`${table.mediaStatus} in ('none', 'pending', 'stored', 'failed', 'too_large')`,
+    ),
+    check(
+      'whatsapp_messages_transcript_status_check',
+      sql`${table.transcriptStatus} is null or ${table.transcriptStatus} in ('pending', 'done', 'failed', 'unavailable')`,
+    ),
+    check(
+      'whatsapp_messages_transcript_check',
+      sql`${table.transcript} is null or char_length(${table.transcript}) <= 8000`,
+    ),
+    index('whatsapp_messages_media_pending_index')
+      .on(table.mediaStatus, table.createdAt)
+      .where(
+        sql`${table.mediaStatus} = 'pending' or ${table.transcriptStatus} = 'pending'`,
+      ),
   ],
 );
 
@@ -2115,12 +2144,25 @@ export const whatsappOutbox = pgTable(
     sentAt: timestamp('sent_at', { withTimezone: true }),
     providerMessageId: text('provider_message_id'),
     errorCode: text('error_code'),
+    /** GUI-56: envio de mídia guardada no disco do servidor. */
+    mediaKind: text('media_kind'),
+    mediaMime: text('media_mime'),
+    mediaFileName: text('media_file_name'),
+    mediaSize: integer('media_size'),
+    mediaKey: text('media_key'),
     createdAt: createdAt(),
   },
   (table) => [
     index('whatsapp_outbox_due_index').on(table.status, table.scheduledAt),
     index('whatsapp_outbox_sent_index').on(table.orgId, table.sentAt),
-    check('whatsapp_outbox_kind_check', sql`${table.kind} in ('text', 'read')`),
+    check(
+      'whatsapp_outbox_kind_check',
+      sql`${table.kind} in ('text', 'read', 'media')`,
+    ),
+    check(
+      'whatsapp_outbox_media_check',
+      sql`(${table.kind} = 'media') = (${table.mediaKey} is not null) and (${table.mediaKind} is null or ${table.mediaKind} in ('image', 'video', 'audio', 'document'))`,
+    ),
     check(
       'whatsapp_outbox_status_check',
       sql`${table.status} in ('pending_approval', 'scheduled', 'sending', 'sent', 'failed', 'canceled')`,
