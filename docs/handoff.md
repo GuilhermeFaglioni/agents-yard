@@ -692,3 +692,37 @@ GUI-68 (Decidir com IA, Ferramenta, Aprovação humana, Mensagem), branch `claud
 
 Próxima: GUI-69 (A12 no CI), WhatsApp (GUI-54/55/56 sobre o #23 rebaseado), depois a fase "Próximo" (GUI-53, 61, 62) e o resto
 do backlog que dependia dos workflows.
+
+## WhatsApp, fatias 2 e 3 (GUI-54 e GUI-55, 21/12/2026, madrugada)
+
+- PR em rascunho **#32** (`claude/project-thread-pfxe2h` → `claude/eager-tesla-ab5qmm`). Ele já contém os commits
+  do #23 (fatia 1) e o merge da base integrada; o #23 ficou para trás (não deu para empurrar no ramo dele) e pode ser
+  fechado quando o #32 entrar. GUI-54 e GUI-55 em In Review; GUI-56 In Progress, sem código ainda.
+- Migrações renumeradas depois da integração: `0053_whatsapp`, `0054_whatsapp_agents`, `0055_whatsapp_digest`
+  (`when` 1797800000000, …100000, …200000). A base tem workflows 0048–0050, orçamento 0051 e MCP 0052.
+- GUI-54 (spec `docs/specs/whatsapp/02-envio-e-agente.md`): fila `whatsapp_outbox` com limites (6/min, 200/dia,
+  `WHATSAPP_SEND_PER_MINUTE`/`_PER_DAY`), envio agendado, dono por conversa (`owner_kind`, `owner_agent_id`) e acesso
+  dos agentes (`agent_access` none/approval/auto, padrão none), memória do contato (`whatsapp_contacts.notes`).
+  Mensagem do contato numa conversa de agente empurra `reply_due_at` (8 s); `processWhatsappAgentReplies` cria uma
+  tarefa `app_event` escondida com o histórico em `eventContext`. Ferramentas `whatsapp_send_text`,
+  `whatsapp_mark_read`, `whatsapp_read_conversation` em `packages/engine/src/whatsapp/agent-tools.ts`; política pura
+  em `policy.ts`; aprovação com `decider_scope = owner`; a fila promove a aprovação aprovada no próximo ciclo (o
+  gateway não mexe em `decideApproval`). Servidor: `apps/server/src/whatsapp/worker.ts` roda a cada 3 s e as rotas
+  chamam `kick`. Provedor: `sendText`/`markRead` no formato da Evolution API v2 — **conferir com o whatsmiau real**.
+- GUI-55 (spec `docs/specs/whatsapp/03-resumos-e-avisos.md`): `classifyWhatsappAttention` (sem modelo) marca
+  `whatsapp_messages.attention`; o webhook publica `whatsapp.attention` e o despachante de push manda aos donos
+  (kind `whatsapp`, preferência `notify_whatsapp`, um por conversa a cada 5 min). Conversa privada (`is_private`)
+  desliga agentes e fica fora de rotinas, tarefas, classificador, push e resumo. Resumo do dia
+  (`buildWhatsappDigest`, sem modelo) em `GET /whatsapp/digest` com `ready` pela `digest_hour` no fuso da org;
+  cartão "WhatsApp hoje" no Meu dia (`apps/web/src/whatsapp/DigestCard.tsx`). Resumo a pedido: o agente lê conversa
+  sem acesso quando a execução nasceu de mensagem do próprio dono (menção, DM, chefe).
+- A tela abre a conversa por `?c=<id>` (usado pelo push e pelo Meu dia).
+- Suítes verdes no container: engine whatsapp 54 + gateway 122, db 59, server whatsapp e push, web 1337+ (whatsapp,
+  sw, push, pages 410). Typecheck da raiz ok.
+
+Próxima, nesta ordem: (1) prints da tela `/whatsapp` (claro/escuro, desktop/celular) em
+`agents-yard-telas/whatsapp/` pelo workflow manual com spec temporário e API interceptada (conversa com dono
+agente, fila pendente, motivo marcado, caixa de envio, cartão do Meu dia); (2) GUI-56: mídia (decidir guardar em
+disco local num volume do servidor, baixar pelo provedor, `whatsapp_send_media`, envio de imagem pela tela),
+transcrição local com whisper.cpp atrás de uma interface `Transcriber` (perfil do compose, fake nos testes) e busca
+(`whatsapp_search` usando `semantic.ts`/pgvector, sem conversas privadas), no mesmo PR #32 e migração 0056.
