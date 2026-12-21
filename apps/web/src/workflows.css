@@ -153,3 +153,230 @@
   background: var(--ay-surface-2);
   border-radius: 6px;
 }
+
+/* Canvas do desktop (GUI-60). Só aparece a partir de 900 px; no celular fica a lista. */
+.ay-wf-page.canvas {
+  max-width: 1320px;
+}
+.ay-wf-mode {
+  display: inline-flex;
+  align-self: flex-start;
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  padding: 2px;
+  margin: 0;
+  gap: 2px;
+}
+.ay-wf-mode label {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: calc(var(--ay-radius-md) - 2px);
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--ay-fg-muted);
+}
+.ay-wf-mode label.on {
+  background: var(--ay-surface-2);
+  color: var(--ay-fg);
+}
+.ay-wf-mode label:focus-within {
+  outline: 2px solid var(--ay-accent);
+  outline-offset: 1px;
+}
+.ay-wf-mode input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.ay-wf-canvas-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 12px;
+  align-items: start;
+}
+.ay-wf-canvas-wrap:has(> :only-child) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ay-wf-canvas {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.ay-wf-canvas-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.ay-wf-canvas-tools .grow {
+  flex: 1;
+}
+.ay-wf-canvas-notice {
+  min-height: 1em;
+  margin: 0;
+  font-size: 13px;
+  color: var(--ay-warn);
+}
+.ay-wf-flow {
+  position: relative;
+  height: 560px;
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-bg);
+  overflow: hidden;
+  --xy-background-pattern-dots-color: var(--ay-line);
+  --xy-edge-stroke: var(--ay-fg-subtle);
+  --xy-edge-stroke-selected: var(--ay-accent);
+  --xy-edge-label-background-color: var(--ay-surface);
+  --xy-edge-label-color: var(--ay-fg-muted);
+  --xy-controls-button-background-color: var(--ay-surface);
+  --xy-controls-button-color: var(--ay-fg);
+  --xy-controls-button-border-color: var(--ay-line);
+  --xy-controls-button-background-color-hover: var(--ay-surface-2);
+  --xy-handle-background-color: var(--ay-fg-subtle);
+  --xy-handle-border-color: var(--ay-surface);
+}
+.ay-wf-canvas-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  pointer-events: none;
+}
+.ay-wf-flow .react-flow__node-wf {
+  border-radius: var(--ay-radius-md);
+}
+.ay-wf-flow .react-flow__node-wf:focus-visible {
+  outline: 2px solid var(--ay-accent);
+  outline-offset: 2px;
+}
+.ay-wf-node {
+  position: relative;
+  box-sizing: border-box;
+  width: 220px;
+  min-height: 96px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--ay-line);
+  border-left: 3px solid var(--ay-fg-subtle);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-surface);
+  color: var(--ay-fg);
+  font-size: 13px;
+}
+.ay-wf-node.agent {
+  border-left-color: var(--ay-accent);
+}
+.ay-wf-node.wait {
+  border-left-color: var(--ay-warn);
+}
+.ay-wf-node.condition {
+  border-left-color: var(--ay-info);
+}
+.ay-wf-node.selected {
+  box-shadow: 0 0 0 2px var(--ay-accent);
+}
+.ay-wf-node.pending {
+  box-shadow: 0 0 0 2px var(--ay-info);
+}
+.ay-wf-node.failed {
+  box-shadow: 0 0 0 2px var(--ay-danger);
+}
+.ay-wf-node.succeeded {
+  box-shadow: 0 0 0 1px var(--ay-ok);
+}
+.ay-wf-node-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ay-fg-muted);
+  font-size: 12px;
+}
+.ay-wf-node-head > span {
+  flex: 1;
+}
+.ay-wf-node-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ay-wf-node > .ay-tag {
+  align-self: flex-start;
+}
+.ay-wf-node .react-flow__handle {
+  width: 10px;
+  height: 10px;
+}
+.ay-wf-handle.yes {
+  background: var(--ay-ok);
+}
+.ay-wf-handle.no {
+  background: var(--ay-danger);
+}
+.ay-wf-handle-label {
+  position: absolute;
+  right: -2px;
+  transform: translate(100%, -50%);
+  padding-left: 8px;
+  font-size: 11px;
+  color: var(--ay-fg-muted);
+  pointer-events: none;
+}
+.ay-wf-handle-label.yes {
+  top: 32%;
+}
+.ay-wf-handle-label.no {
+  top: 72%;
+}
+.ay-wf-edge.true .react-flow__edge-path {
+  stroke: var(--ay-ok);
+}
+.ay-wf-edge.false .react-flow__edge-path {
+  stroke: var(--ay-danger);
+}
+.ay-wf-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-surface);
+  max-height: 640px;
+  overflow: auto;
+  min-width: 0;
+}
+.ay-wf-panel h4 {
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+.ay-wf-links {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ay-wf-links li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.ay-wf-last pre {
+  max-height: 180px;
+  overflow: auto;
+  font-size: 12px;
+  margin: 6px 0 0;
+}
+.ay-wf-panel > .ay-btn:last-child {
+  align-self: flex-start;
+}

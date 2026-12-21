@@ -13,6 +13,7 @@
     "@agents-yard/ui": "workspace:*",
     "@tanstack/react-query": "^5.90.7",
     "@tanstack/react-router": "^1.133.27",
+    "@xyflow/react": "^12",
     "better-auth": "^1.4.9",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

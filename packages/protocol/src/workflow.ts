@@ -37,6 +37,8 @@ export type WorkflowEdge = {
   branch?: 'true' | 'false';
 };
 export type WorkflowLimits = { maxSteps?: number; dailyRuns?: number };
+/** Posição de cada nó no canvas (GUI-60). O motor ignora. */
+export type WorkflowLayout = Record<string, { x: number; y: number }>;
 export type WorkflowDefinition = {
   version: 1;
   trigger: WorkflowTrigger;
@@ -44,6 +46,7 @@ export type WorkflowDefinition = {
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];
   limits?: WorkflowLimits;
+  layout?: WorkflowLayout;
 };
 
 export const WORKFLOW_DEFAULT_MAX_STEPS = 50;
@@ -170,6 +173,20 @@ export function validateWorkflowDefinition(input: unknown): WorkflowValidation {
       errors.push('condition edges need a branch');
     if (!fromCondition && edge.branch !== undefined)
       errors.push('only condition edges have a branch');
+  }
+  if (input.layout !== undefined) {
+    const layout = input.layout;
+    if (!isObject(layout) || Array.isArray(layout))
+      errors.push('layout must be an object');
+    else
+      for (const [id, point] of Object.entries(layout))
+        if (
+          !types.has(id) ||
+          !isObject(point) ||
+          !Number.isFinite(point.x) ||
+          !Number.isFinite(point.y)
+        )
+          errors.push(`invalid layout for ${id}`);
   }
   if (input.limits !== undefined) {
     const limits = input.limits;
