@@ -726,3 +726,28 @@ agente, fila pendente, motivo marcado, caixa de envio, cartão do Meu dia); (2) 
 disco local num volume do servidor, baixar pelo provedor, `whatsapp_send_media`, envio de imagem pela tela),
 transcrição local com whisper.cpp atrás de uma interface `Transcriber` (perfil do compose, fake nos testes) e busca
 (`whatsapp_search` usando `semantic.ts`/pgvector, sem conversas privadas), no mesmo PR #32 e migração 0056.
+
+## WhatsApp, fatia 4 (GUI-56, 21/12/2026)
+
+- Ramo `claude/project-thread-8ya5n2`, empilhado sobre o do PR #32 (`claude/project-thread-pfxe2h`); PR em
+  rascunho contra esse ramo, só com a GUI-56 (esta sessão só podia publicar no próprio ramo). Merge é do dono.
+- Spec `docs/specs/whatsapp/04-midia-audio-busca.md` (R1–R7, A1–A9). Migração `0056_whatsapp_media`
+  (`when` 1797800300000): mídia e transcrição em `whatsapp_messages`, `kind = media` na fila e tipo
+  `whatsapp_message` em `semantic_chunks` (o `recall` não enxerga). Próxima livre: 0057.
+- Engine: `media.ts` (disco local `WHATSAPP_MEDIA_DIR`, chaves `org/id`; `createWhisperCppTranscriber` com
+  `ffmpeg` + `whisper-cli`; `processWhatsappMedia` baixa até 16 MiB, 3 tentativas, depois transcreve e
+  reclassifica), `search.ts` (índice + busca semântica e por palavra; privada sai do índice ao virar privada),
+  ferramentas `whatsapp_send_media` (reenvia arquivo já guardado) e `whatsapp_search`. Resposta do agente espera
+  transcrição pendente por até 2 min. Histórico importado não baixa mídia.
+- Servidor: rotas `POST /whatsapp/conversations/:id/media` (JSON base64, lista de MIME sem SVG/HTML),
+  `GET /whatsapp/messages/:id/media` (nosniff, CSP sandbox, download fora de imagem/áudio/vídeo) e
+  `GET /whatsapp/search`; o ciclo de 3 s roda mídia antes da fila. Compose: volume `whatsapp_media`.
+  Transcrição só com `WHISPER_MODEL` e `whisper-cli`/`ffmpeg` no servidor: a imagem Docker ainda não traz
+  os dois (sem eles, áudio fica com status `unavailable`).
+- Provedor: `downloadMedia` (`/v1/chat/getBase64FromMediaMessage`) e `sendMedia` (`/v1/message/sendMedia`) no
+  formato da Evolution API v2; a documentação do whatsmiau não foi encontrada para confirmar. Conferir antes de
+  usar o número.
+- Lint inteiro zerado (formatação antiga do WhatsApp e de push/rotinas). Suítes: db 59, engine 530, servidor 343,
+  web 1385, todas verdes; typecheck da raiz ok.
+- Prints: `prints.spec.ts` temporário + passo de base64 no log do workflow manual (revertidos); PNGs em
+  `agents-yard-telas/whatsapp/` nos arquivos do projeto.
