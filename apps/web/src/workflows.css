@@ -1,0 +1,155 @@
+/* Workflows (GUI-51): editor em lista, uma coluna, sem largura fixa (funciona em 375 px). */
+.ay-wf-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px;
+  max-width: 880px;
+  margin: 0 auto;
+  width: 100%;
+  min-width: 0;
+}
+.ay-wf-lead,
+.ay-wf-empty {
+  color: var(--ay-fg-muted);
+  margin: 0;
+}
+.ay-wf-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ay-wf-toolbar h3,
+.ay-wf-editor h3,
+.ay-wf-routines h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.ay-wf-cards,
+.ay-wf-steps,
+.ay-wf-timeline,
+.ay-wf-runlist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ay-wf-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  padding: 12px;
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-surface);
+  color: inherit;
+  cursor: pointer;
+}
+.ay-wf-card:hover {
+  border-color: var(--ay-accent);
+}
+.ay-wf-onestep {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+}
+.ay-wf-routines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ay-wf-meta {
+  max-width: 520px;
+}
+.ay-wf-step,
+.ay-wf-tl {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--ay-line);
+  border-left-width: 3px;
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-surface);
+  min-width: 0;
+}
+.ay-wf-step.agent {
+  border-left-color: var(--ay-accent);
+}
+.ay-wf-step.wait {
+  border-left-color: var(--ay-warn);
+}
+.ay-wf-step.condition {
+  border-left-color: var(--ay-info);
+}
+.ay-wf-step-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ay-wf-step-head .grow {
+  flex: 1;
+}
+.ay-wf-branch {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-left: 12px;
+  border-left: 2px dashed var(--ay-line);
+}
+.ay-wf-branch h4 {
+  margin: 0;
+  font-size: 13px;
+}
+.ay-wf-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.ay-wf-add legend {
+  font-size: 12px;
+  color: var(--ay-fg-muted);
+  margin-bottom: 4px;
+}
+.ay-wf-runs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ay-wf-runlist {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.ay-wf-runlist button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--ay-line);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.ay-wf-runlist button[aria-pressed="true"] {
+  border-color: var(--ay-accent);
+}
+.ay-wf-tl pre {
+  margin: 4px 0 0;
+  padding: 8px;
+  overflow-x: auto;
+  max-width: 100%;
+  font-size: 12px;
+  background: var(--ay-surface-2);
+  border-radius: 6px;
+}

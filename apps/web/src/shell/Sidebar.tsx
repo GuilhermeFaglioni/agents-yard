@@ -12,6 +12,7 @@ import {
   Search,
   Settings,
   Sun,
+  Workflow,
 } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -343,6 +344,16 @@ export function Sidebar(p: SidebarProps) {
             icon: (
               <span className="hash" aria-hidden="true">
                 <Repeat size={16} aria-hidden="true" />
+              </span>
+            ),
+          })}
+          {item({
+            href: '/workflows',
+            label: t('wfNav'),
+            tip: t('wfNav'),
+            icon: (
+              <span className="hash" aria-hidden="true">
+                <Workflow size={16} aria-hidden="true" />
               </span>
             ),
           })}

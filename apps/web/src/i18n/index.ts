@@ -20,6 +20,7 @@ import { passo12presenca } from './passo12presenca';
 import { passo12pwa } from './passo12pwa';
 import { passo12timeline } from './passo12timeline';
 import { passo716 } from './passo716';
+import { workflowsText } from './workflows';
 
 void i18n.init({
   lng: 'pt-BR',
@@ -42,6 +43,7 @@ void i18n.init({
         ...passo10['pt-BR'],
         ...passo11['pt-BR'],
         ...passo12costs['pt-BR'],
+        ...workflowsText['pt-BR'],
         ...passo12connectors['pt-BR'],
         ...passo12myday['pt-BR'],
         ...passo12palette['pt-BR'],
@@ -341,6 +343,7 @@ void i18n.init({
         ...passo10['en-US'],
         ...passo11['en-US'],
         ...passo12costs['en-US'],
+        ...workflowsText['en-US'],
         ...passo12connectors['en-US'],
         ...passo12myday['en-US'],
         ...passo12palette['en-US'],

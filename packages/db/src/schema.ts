@@ -1806,6 +1806,7 @@ export const workflowRunSteps = pgTable(
     taskId: text('task_id').references(() => tasks.id),
     waitUntil: timestamp('wait_until', { withTimezone: true }),
     waitEvent: text('wait_event'),
+    input: jsonb('input'),
     output: jsonb('output'),
     errorCode: text('error_code'),
     createdAt: createdAt(),

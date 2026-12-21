@@ -17,6 +17,7 @@ export type WorkflowEngine = Pick<
   | 'getWorkflowRun'
   | 'startWorkflowRun'
   | 'signalWorkflowEvent'
+  | 'retryWorkflowStep'
 >;
 type Kit = {
   engine: WorkflowEngine;
@@ -155,4 +156,19 @@ export function registerWorkflowRoutes(app: Hono<any>, kit: Kit) {
     });
     return c.json({ resumed });
   });
+  app.post(
+    '/api/orgs/:orgId/workflow-runs/:runId/steps/:stepId/retry',
+    async (c) => {
+      const orgId = c.req.param('orgId');
+      await requireOwner(orgId, userOf(c));
+      const found = await engine.getWorkflowRun(orgId, c.req.param('runId'));
+      const step = found?.steps.find((s) => s.id === c.req.param('stepId'));
+      if (!found || !step)
+        throw new HttpError(404, 'not_found', 'Workflow step not found');
+      if (found.run.status === 'running')
+        throw new HttpError(409, 'run_active', 'Workflow run is still running');
+      const run = await engine.retryWorkflowStep(orgId, found.run.id, step.id);
+      return c.json({ run }, 202);
+    },
+  );
 }

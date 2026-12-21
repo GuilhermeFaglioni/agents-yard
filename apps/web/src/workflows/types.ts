@@ -1,0 +1,87 @@
+import type { WorkflowDefinition } from '@agents-yard/protocol';
+
+/** Contratos da API de workflows (GUI-49/51). Datas chegam como texto ISO. */
+export type WorkflowDTO = {
+  id: string;
+  name: string;
+  publishedVersionId: string | null;
+  triggerKind: 'manual' | 'cron';
+  cronExpression: string | null;
+  timezone: string;
+  nextRunAt: string | null;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+export type WorkflowVersionDTO = {
+  id: string;
+  version: number;
+  definition: WorkflowDefinition;
+  createdAt: string;
+};
+export type WorkflowRunStatus =
+  | 'running'
+  | 'succeeded'
+  | 'failed'
+  | 'skipped'
+  | 'canceled';
+export type WorkflowRunDTO = {
+  id: string;
+  workflowId: string;
+  status: WorkflowRunStatus;
+  triggerKind: 'manual' | 'schedule';
+  input: unknown;
+  stepCount: number;
+  errorCode: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+};
+export type WorkflowStepStatus =
+  | 'pending'
+  | 'waiting'
+  | 'succeeded'
+  | 'failed'
+  | 'skipped';
+export type WorkflowStepDTO = {
+  id: string;
+  nodeId: string;
+  seq: number;
+  status: WorkflowStepStatus;
+  input: unknown;
+  output: unknown;
+  errorCode: string | null;
+  taskId: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+};
+export type WorkflowApi = {
+  workflows(orgId: string): Promise<WorkflowDTO[]>;
+  workflow(
+    orgId: string,
+    workflowId: string,
+  ): Promise<{ workflow: WorkflowDTO; version: WorkflowVersionDTO | null }>;
+  createWorkflow(
+    orgId: string,
+    input: { name: string; definition: WorkflowDefinition },
+  ): Promise<{ workflow: WorkflowDTO }>;
+  publishWorkflow(
+    orgId: string,
+    workflowId: string,
+    definition: WorkflowDefinition,
+  ): Promise<WorkflowVersionDTO>;
+  startWorkflowRun(
+    orgId: string,
+    workflowId: string,
+    input?: Record<string, unknown>,
+  ): Promise<WorkflowRunDTO>;
+  workflowRuns(orgId: string, workflowId: string): Promise<WorkflowRunDTO[]>;
+  workflowRun(
+    orgId: string,
+    runId: string,
+  ): Promise<{ run: WorkflowRunDTO; steps: WorkflowStepDTO[] }>;
+  retryWorkflowStep(
+    orgId: string,
+    runId: string,
+    stepId: string,
+  ): Promise<WorkflowRunDTO>;
+};

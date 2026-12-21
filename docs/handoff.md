@@ -554,3 +554,21 @@ GUI-49 (motor durável), branch `claude/project-thread-9sdp29`:
 - Fora desta fatia: editor (GUI-51), gatilhos webhook e app_event (GUI-51), nós avançados e workflow de
   erro (GUI-52), realtime.
 - Próxima: GUI-51 (editor em lista e rotinas migradas), depois GUI-60 (canvas) e GUI-52.
+
+GUI-51 (editor em lista), branch `claude/gui-51-workflows-editor` (empilhada sobre a da GUI-49, PR #24):
+- Spec `docs/specs/workflows/02-editor-em-lista.md` (A1–A8). Decisão: rotinas continuam com tela e motor
+  próprios (disparam igual por construção); a tela de workflows lista cada rotina como workflow de um passo.
+- Modelo lista ↔ definição em `apps/web/src/workflows/model.ts` (Condição sempre no fim da sua lista; grafo com
+  junção abre só leitura). Tela em `apps/web/src/workflows/WorkflowsPage.tsx`, rotas `/workflows` e
+  `/workflows/$workflowId` (`new` cria), item na barra lateral, textos em `i18n/workflows.ts`, CSS `workflows.css`.
+- Motor: coluna `workflow_run_steps.input` (migração `0049`), `retryWorkflowStep` e rota
+  `POST /workflow-runs/:runId/steps/:stepId/retry` (409 `run_active`).
+- Prints: workflow manual com `update_snapshots` e um `prints.spec.ts` temporário (revertido logo depois);
+  PNGs em `/mnt/project-files/agents-yard-telas/workflows/`.
+- Próxima: GUI-60 (canvas) sobre esta branch, depois GUI-52.
+- Estado em 18/12/2026 23:30 UTC: PR #24 (GUI-49) e PR #27 (GUI-51) em rascunho, Linear em In Review. Sessão parou
+  pelo limite de contexto antes da GUI-60. Próxima sessão: branch nova a partir de `claude/gui-51-workflows-editor`,
+  ler a GUI-60 (canvas no desktop com `@xyflow/react`; a lista continua no celular; o canvas grava a mesma
+  definição e pode criar junções, que o editor em lista abre só para leitura), depois GUI-52.
+- CI das branches: o `lint` completo está vermelho na base (formatação antiga, GUI-41) e o teste Go
+  `TestA12TurnScheduler…` falha por tempo às vezes (GUI-38); os pacotes TS passam.

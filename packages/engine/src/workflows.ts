@@ -365,6 +365,7 @@ export async function startWorkflowRun(
       nodeId: definition.start,
       seq: 1,
       dedupeKey: `${runId}:start:${definition.start}`,
+      input: input.input ?? {},
       createdAt: now,
     });
     await enqueueStep(deps, tx, stepId, 'start');
@@ -464,6 +465,7 @@ async function completeStep(
           nodeId,
           seq: seq + 1,
           dedupeKey: `${run.id}:${step.id}:${nodeId}`,
+          input: result.output ?? null,
           createdAt: now,
         })
         .onConflictDoNothing()
@@ -776,6 +778,65 @@ export async function executeWorkflowStep(
 }
 
 /** Retoma uma espera por evento. Devolve quantos passos foram retomados. */
+/** Reabre uma execução terminada e roda de novo o nó do passo, com a mesma entrada (GUI-51 R5). */
+export async function retryWorkflowStep(
+  deps: Deps,
+  orgId: string,
+  runId: string,
+  stepId: string,
+  now = new Date(),
+): Promise<RunRow> {
+  return deps.db.transaction(async (tx) => {
+    const [run] = await tx
+      .select()
+      .from(schema.workflowRuns)
+      .where(
+        and(
+          eq(schema.workflowRuns.id, runId),
+          eq(schema.workflowRuns.orgId, orgId),
+        ),
+      )
+      .for('update');
+    if (!run) throw new EngineError('NotFound', 'Workflow run not found');
+    const [step] = await tx
+      .select()
+      .from(schema.workflowRunSteps)
+      .where(
+        and(
+          eq(schema.workflowRunSteps.id, stepId),
+          eq(schema.workflowRunSteps.runId, run.id),
+        ),
+      );
+    if (!step) throw new EngineError('NotFound', 'Workflow step not found');
+    if (run.status === 'running')
+      throw new EngineError('Conflict', 'Workflow run is still running');
+    const seq = run.stepCount + 1;
+    const [reopened] = await tx
+      .update(schema.workflowRuns)
+      .set({
+        status: 'running',
+        errorCode: null,
+        finishedAt: null,
+        stepCount: seq,
+      })
+      .where(eq(schema.workflowRuns.id, run.id))
+      .returning();
+    const id = newId();
+    await tx.insert(schema.workflowRunSteps).values({
+      id,
+      orgId: run.orgId,
+      runId: run.id,
+      nodeId: step.nodeId,
+      seq,
+      dedupeKey: `${run.id}:retry:${seq}`,
+      input: step.input,
+      createdAt: now,
+    });
+    await enqueueStep(deps, tx, id, 'start');
+    return reopened!;
+  });
+}
+
 export async function signalWorkflowEvent(
   deps: Deps,
   input: { orgId: string; runId: string; event: string; payload?: unknown },

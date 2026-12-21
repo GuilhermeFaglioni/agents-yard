@@ -73,6 +73,7 @@ import {
   listWorkflows,
   processWorkflowTimers,
   publishWorkflowVersion,
+  retryWorkflowStep,
   signalWorkflowEvent,
   startWorkflowRun,
   type WorkflowCreate,
@@ -242,6 +243,12 @@ export function createEngine(deps: EngineDeps) {
       startWorkflowRun(deps, input, now ?? deps.clock?.()),
     executeWorkflowStep: (stepId: string, now?: Date) =>
       executeWorkflowStep(deps, stepId, now ?? deps.clock?.()),
+    retryWorkflowStep: (
+      orgId: string,
+      runId: string,
+      stepId: string,
+      now?: Date,
+    ) => retryWorkflowStep(deps, orgId, runId, stepId, now ?? deps.clock?.()),
     signalWorkflowEvent: (
       input: Parameters<typeof signalWorkflowEvent>[1],
       now?: Date,
