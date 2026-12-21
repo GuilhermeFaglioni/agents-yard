@@ -12,6 +12,9 @@ export const whatsappKeys = {
     ['whatsapp', orgId, 'conversations'] as const,
   messages: (orgId: string, conversationId: string) =>
     ['whatsapp', orgId, 'messages', conversationId] as const,
+  outbox: (orgId: string, conversationId: string) =>
+    ['whatsapp', orgId, 'outbox', conversationId] as const,
+  agents: (orgId: string) => ['whatsapp', orgId, 'agents'] as const,
 };
 
 const KINDS: WhatsappMessageKind[] = [
@@ -77,9 +80,24 @@ export function applyWhatsappEvent(
 ) {
   void qc.invalidateQueries({ queryKey: whatsappKeys.status(orgId) });
   void qc.invalidateQueries({ queryKey: whatsappKeys.conversations(orgId) });
-  if (event.conversationId)
+  if (event.conversationId) {
     void qc.invalidateQueries({
       queryKey: whatsappKeys.messages(orgId, event.conversationId),
     });
-  else void qc.invalidateQueries({ queryKey: ['whatsapp', orgId, 'messages'] });
+    void qc.invalidateQueries({
+      queryKey: whatsappKeys.outbox(orgId, event.conversationId),
+    });
+  } else {
+    void qc.invalidateQueries({ queryKey: ['whatsapp', orgId, 'messages'] });
+    void qc.invalidateQueries({ queryKey: ['whatsapp', orgId, 'outbox'] });
+  }
+}
+
+/** GUI-54 (R12): `datetime-local` em ISO; vazio ou passado vira envio imediato. */
+export function scheduleToIso(value: string, now = new Date()) {
+  if (!value) return undefined;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime()) || date.getTime() <= now.getTime())
+    return undefined;
+  return date.toISOString();
 }

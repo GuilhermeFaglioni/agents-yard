@@ -1,4 +1,8 @@
-import type { WhatsappApi, WhatsappConversationDTO } from './types';
+import type {
+  WhatsappApi,
+  WhatsappConversationDTO,
+  WhatsappOutboxDTO,
+} from './types';
 
 class WhatsappHttpError extends Error {
   constructor(
@@ -9,8 +13,21 @@ class WhatsappHttpError extends Error {
     super(message);
   }
 }
-async function request<T>(url: string, method = 'GET'): Promise<T> {
-  const res = await fetch(url, { credentials: 'include', method });
+async function request<T>(
+  url: string,
+  method = 'GET',
+  body?: unknown,
+): Promise<T> {
+  const res = await fetch(url, {
+    credentials: 'include',
+    method,
+    ...(body === undefined
+      ? {}
+      : {
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+  });
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as {
       error?: { code?: string; message?: string };
@@ -48,4 +65,38 @@ export const fetchWhatsappApi: WhatsappApi = {
       'POST',
     );
   },
+  updateConversation: async (orgId, conversationId, patch) =>
+    (
+      await request<{ conversation: WhatsappConversationDTO }>(
+        `${base(orgId)}/conversations/${encodeURIComponent(conversationId)}`,
+        'PATCH',
+        patch,
+      )
+    ).conversation,
+  send: async (orgId, conversationId, input) =>
+    (
+      await request<{ outbox: WhatsappOutboxDTO }>(
+        `${base(orgId)}/conversations/${encodeURIComponent(conversationId)}/messages`,
+        'POST',
+        input,
+      )
+    ).outbox,
+  outbox: async (orgId, conversationId) =>
+    (
+      await request<{ outbox: WhatsappOutboxDTO[] }>(
+        `${base(orgId)}/conversations/${encodeURIComponent(conversationId)}/outbox`,
+      )
+    ).outbox,
+  cancelOutbox: async (orgId, outboxId) => {
+    await request(
+      `${base(orgId)}/outbox/${encodeURIComponent(outboxId)}`,
+      'DELETE',
+    );
+  },
+  agents: async (orgId) =>
+    (
+      await request<{ agents: { id: string; name: string }[] }>(
+        `/api/orgs/${encodeURIComponent(orgId)}/agents`,
+      )
+    ).agents.map(({ id, name }) => ({ id, name })),
 };

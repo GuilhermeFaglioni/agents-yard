@@ -2,10 +2,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi } from '@tanstack/react-router';
 import {
   ArrowLeft,
+  CalendarClock,
   Check,
   CheckCheck,
   Clock,
   MessageCircle,
+  SendHorizontal,
   TriangleAlert,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -18,12 +20,15 @@ import {
   formatPhone,
   formatWhen,
   previewLabel,
+  scheduleToIso,
   whatsappKeys,
 } from './model';
 import type {
+  WhatsappAgentAccess,
   WhatsappApi,
   WhatsappConnectDTO,
   WhatsappConversationDTO,
+  WhatsappConversationPatch,
   WhatsappMessageDTO,
 } from './types';
 
@@ -364,6 +369,9 @@ function Thread({
           <ArrowLeft size={16} aria-hidden="true" />
         </Button>
         <h3>{conversation ? conversationName(conversation) : ''}</h3>
+        {conversation && (
+          <OwnerControls api={api} orgId={orgId} conversation={conversation} />
+        )}
       </div>
       <div className="wa-messages">
         {thread.isPending ? (
@@ -385,8 +393,268 @@ function Thread({
           </ol>
         )}
       </div>
-      <p className="wa-readonly">{t('whatsappReadOnly')}</p>
+      <Outbox api={api} orgId={orgId} conversationId={conversationId} />
+      <Composer api={api} orgId={orgId} conversationId={conversationId} />
     </>
+  );
+}
+
+/** GUI-54 (R7, R12): quem responde a conversa e até onde os agentes chegam. */
+function OwnerControls({
+  api,
+  orgId,
+  conversation,
+}: {
+  api: WhatsappApi;
+  orgId: string;
+  conversation: WhatsappConversationDTO;
+}) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const agents = useQuery({
+    queryKey: whatsappKeys.agents(orgId),
+    queryFn: () => api.agents(orgId),
+    staleTime: 60_000,
+  });
+  const update = useMutation({
+    mutationFn: (patch: WhatsappConversationPatch) =>
+      api.updateConversation(orgId, conversation.id, patch),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: whatsappKeys.conversations(orgId) });
+      void qc.invalidateQueries({
+        queryKey: whatsappKeys.messages(orgId, conversation.id),
+      });
+      void qc.invalidateQueries({
+        queryKey: whatsappKeys.outbox(orgId, conversation.id),
+      });
+    },
+  });
+  const owner =
+    conversation.ownerKind === 'agent' && conversation.ownerAgentId
+      ? `agent:${conversation.ownerAgentId}`
+      : conversation.ownerKind;
+  const agentName = agents.data?.find(
+    (a) => a.id === conversation.ownerAgentId,
+  )?.name;
+  return (
+    <div className="wa-owner">
+      <label>
+        <span>{t('whatsappOwner')}</span>
+        <select
+          value={owner}
+          disabled={update.isPending}
+          onChange={(e) => {
+            const value = e.target.value;
+            update.mutate(
+              value.startsWith('agent:')
+                ? { ownerKind: 'agent', ownerAgentId: value.slice(6) }
+                : { ownerKind: value as 'none' | 'me' },
+            );
+          }}
+        >
+          <option value="none">{t('whatsappOwnerNone')}</option>
+          <option value="me">{t('whatsappOwnerMe')}</option>
+          {(agents.data ?? []).map((a) => (
+            <option key={a.id} value={`agent:${a.id}`}>
+              {a.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        <span>{t('whatsappAccess')}</span>
+        <select
+          value={conversation.agentAccess}
+          disabled={update.isPending}
+          onChange={(e) =>
+            update.mutate({
+              agentAccess: e.target.value as WhatsappAgentAccess,
+            })
+          }
+        >
+          <option value="none" disabled={conversation.ownerKind === 'agent'}>
+            {t('whatsappAccessNone')}
+          </option>
+          <option value="approval">{t('whatsappAccessApproval')}</option>
+          <option value="auto" disabled={conversation.isGroup}>
+            {t('whatsappAccessAuto')}
+          </option>
+        </select>
+      </label>
+      {conversation.ownerKind === 'agent' ? (
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={update.isPending}
+          onClick={() => update.mutate({ ownerKind: 'me' })}
+        >
+          {t('whatsappTakeOver')}
+        </Button>
+      ) : null}
+      {conversation.ownerKind === 'agent' && agentName && (
+        <Tag tone="info">{t('whatsappAgentAnswers', { name: agentName })}</Tag>
+      )}
+      {update.isError && (
+        <span className="wa-error" role="alert">
+          {t('whatsappSaveFailed')}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** GUI-54 (R12): envios agendados, aguardando aprovação ou que falharam. */
+function Outbox({
+  api,
+  orgId,
+  conversationId,
+}: {
+  api: WhatsappApi;
+  orgId: string;
+  conversationId: string;
+}) {
+  const { t, i18n } = useTranslation();
+  const qc = useQueryClient();
+  const outbox = useQuery({
+    queryKey: whatsappKeys.outbox(orgId, conversationId),
+    queryFn: () => api.outbox(orgId, conversationId),
+  });
+  const cancel = useMutation({
+    mutationFn: (id: string) => api.cancelOutbox(orgId, id),
+    onSuccess: () =>
+      qc.invalidateQueries({
+        queryKey: whatsappKeys.outbox(orgId, conversationId),
+      }),
+  });
+  const rows = (outbox.data ?? []).filter((row) => row.status !== 'sending');
+  if (!rows.length) return null;
+  return (
+    <ul className="wa-outbox" aria-label={t('whatsappOutbox')}>
+      {rows.map((row) => (
+        <li key={row.id} data-status={row.status}>
+          <span className="wa-outbox-state">
+            {row.status === 'scheduled'
+              ? t('whatsappScheduledFor', {
+                  when: new Intl.DateTimeFormat(i18n.language, {
+                    dateStyle: 'short',
+                    timeStyle: 'short',
+                  }).format(new Date(row.scheduledAt)),
+                })
+              : t(`whatsappOutbox_${row.status}`)}
+            {row.origin === 'agent' && ` · ${t('whatsappByAgent')}`}
+          </span>
+          <span className="wa-outbox-body">{row.body}</span>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={cancel.isPending}
+            onClick={() => cancel.mutate(row.id)}
+          >
+            {t('whatsappCancelSend')}
+          </Button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** GUI-54 (R12): caixa de envio, agora ou agendado. */
+function Composer({
+  api,
+  orgId,
+  conversationId,
+}: {
+  api: WhatsappApi;
+  orgId: string;
+  conversationId: string;
+}) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const [text, setText] = useState('');
+  const [when, setWhen] = useState('');
+  const [scheduling, setScheduling] = useState(false);
+  const send = useMutation({
+    mutationFn: () => {
+      const scheduledAt = scheduling ? scheduleToIso(when) : undefined;
+      return api.send(orgId, conversationId, {
+        text,
+        ...(scheduledAt ? { scheduledAt } : {}),
+      });
+    },
+    onSuccess: () => {
+      setText('');
+      setWhen('');
+      setScheduling(false);
+      void qc.invalidateQueries({
+        queryKey: whatsappKeys.outbox(orgId, conversationId),
+      });
+      void qc.invalidateQueries({
+        queryKey: whatsappKeys.messages(orgId, conversationId),
+      });
+    },
+  });
+  const code = (send.error as { code?: string } | null)?.code;
+  return (
+    <form
+      className="wa-composer"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (text.trim() && !send.isPending) send.mutate();
+      }}
+    >
+      {send.isError && (
+        <p className="wa-error" role="alert">
+          {code === 'rate_limited'
+            ? t('whatsappRateLimited')
+            : t('whatsappSendFailed')}
+        </p>
+      )}
+      {scheduling && (
+        <label className="wa-schedule">
+          <span>{t('whatsappScheduleAt')}</span>
+          <input
+            type="datetime-local"
+            value={when}
+            onChange={(e) => setWhen(e.target.value)}
+          />
+        </label>
+      )}
+      <div className="wa-composer-row">
+        <textarea
+          aria-label={t('whatsappMessage')}
+          placeholder={t('whatsappMessagePlaceholder')}
+          value={text}
+          rows={1}
+          maxLength={4096}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              if (text.trim() && !send.isPending) send.mutate();
+            }
+          }}
+        />
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label={t('whatsappSchedule')}
+          aria-pressed={scheduling}
+          onClick={() => setScheduling((v) => !v)}
+        >
+          <CalendarClock size={16} aria-hidden="true" />
+        </Button>
+        <Button
+          size="sm"
+          type="submit"
+          disabled={!text.trim() || send.isPending}
+        >
+          <SendHorizontal size={16} aria-hidden="true" />
+          {scheduling && scheduleToIso(when)
+            ? t('whatsappScheduleSend')
+            : t('whatsappSend')}
+        </Button>
+      </div>
+    </form>
   );
 }
 

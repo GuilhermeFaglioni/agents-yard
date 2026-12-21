@@ -25,6 +25,9 @@ const conversation = (
   unreadCount: 2,
   lastMessageAt: '2026-12-18T15:00:00.000Z',
   lastMessagePreview: 'Pode mandar o orçamento?',
+  ownerKind: 'none',
+  ownerAgentId: null,
+  agentAccess: 'none',
   ...over,
 });
 const message = (
@@ -87,6 +90,26 @@ function api(over: Partial<WhatsappApi> = {}): WhatsappApi {
       ],
     }),
     markRead: async () => {},
+    updateConversation: async (_o, id, patch) => ({
+      ...conversation({ id }),
+      ...patch,
+    }) as WhatsappConversationDTO,
+    send: async (_o, conversationId, input) => ({
+      id: 'x1',
+      conversationId,
+      kind: 'text',
+      body: input.text,
+      status: 'scheduled',
+      origin: 'member',
+      agentId: null,
+      approvalId: null,
+      scheduledAt: input.scheduledAt ?? '2026-12-18T15:00:00.000Z',
+      sentAt: null,
+      errorCode: null,
+    }),
+    outbox: async () => [],
+    cancelOutbox: async () => {},
+    agents: async () => [{ id: 'a1', name: 'Yardie' }],
     ...over,
   };
 }
@@ -183,5 +206,107 @@ describe('WhatsApp · fatia 1 · tela', () => {
     expect(previewLabel('[image]', T)).toBe(T('whatsappKind_image'));
     expect(previewLabel('Olá', T)).toBe('Olá');
     expect(previewLabel(null, T)).toBe('');
+  });
+});
+
+describe('WhatsApp · fatia 2 · tela (GUI-54)', () => {
+  const open = async (value: WhatsappApi) => {
+    mount(value);
+    fireEvent.click(await screen.findByRole('button', { name: /Ana Souza/ }));
+    return screen.findByRole('textbox', { name: T('whatsappMessage') });
+  };
+
+  it('A8: envia pelo botão e pelo Enter; texto vazio não envia', async () => {
+    const send = mock(api().send);
+    const box = await open(api({ send }));
+    const button = screen.getByRole('button', { name: T('whatsappSend') });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(box, { target: { value: 'Oi Ana!' } });
+    fireEvent.click(button);
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send.mock.calls[0]?.[2]).toEqual({ text: 'Oi Ana!' });
+    await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe(''));
+    fireEvent.change(box, { target: { value: 'segunda' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  });
+
+  it('A8: agendar manda a data; limite atingido avisa', async () => {
+    const send = mock(async () => {
+      throw Object.assign(new Error('limit'), { code: 'rate_limited' });
+    });
+    const box = await open(api({ send }));
+    fireEvent.click(screen.getByRole('button', { name: T('whatsappSchedule') }));
+    const when = screen.getByLabelText(T('whatsappScheduleAt'));
+    const future = new Date(Date.now() + 86_400_000);
+    const local = new Date(future.getTime() - future.getTimezoneOffset() * 60_000)
+      .toISOString()
+      .slice(0, 16);
+    fireEvent.change(when, { target: { value: local } });
+    fireEvent.change(box, { target: { value: 'lembrete' } });
+    fireEvent.click(screen.getByRole('button', { name: T('whatsappScheduleSend') }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(
+      (send.mock.calls[0] as unknown as [string, string, { scheduledAt?: string }])[2]
+        .scheduledAt,
+    ).toMatch(/^\d{4}-/);
+    expect(await screen.findByText(T('whatsappRateLimited'))).toBeTruthy();
+  });
+
+  it('A8: trocar dono e acesso, assumir e cancelar envio pendente', async () => {
+    const updateConversation = mock(api().updateConversation);
+    const cancelOutbox = mock(async () => {});
+    await open(
+      api({
+        updateConversation,
+        cancelOutbox,
+        messages: async () => ({
+          conversation: conversation({
+            ownerKind: 'agent',
+            ownerAgentId: 'a1',
+            agentAccess: 'approval',
+          }),
+          messages: [],
+        }),
+        outbox: async () => [
+          {
+            id: 'x9',
+            conversationId: 'c1',
+            kind: 'text',
+            body: 'resposta do agente',
+            status: 'pending_approval',
+            origin: 'agent',
+            agentId: 'a1',
+            approvalId: 'ap1',
+            scheduledAt: '2026-12-18T15:00:00.000Z',
+            sentAt: null,
+            errorCode: null,
+          },
+        ],
+      }),
+    );
+    expect(await screen.findByText(T('whatsappAgentAnswers', { name: 'Yardie' }))).toBeTruthy();
+    expect(screen.getByText(new RegExp(T('whatsappOutbox_pending_approval')))).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: T('whatsappCancelSend') }));
+    await waitFor(() => expect(cancelOutbox).toHaveBeenCalledWith('o1', 'x9'));
+    fireEvent.change(screen.getByLabelText(T('whatsappAccess')), {
+      target: { value: 'auto' },
+    });
+    await waitFor(() =>
+      expect(updateConversation).toHaveBeenCalledWith('o1', 'c1', { agentAccess: 'auto' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: T('whatsappTakeOver') }));
+    await waitFor(() =>
+      expect(updateConversation).toHaveBeenCalledWith('o1', 'c1', { ownerKind: 'me' }),
+    );
+    fireEvent.change(screen.getByLabelText(T('whatsappOwner')), {
+      target: { value: 'agent:a1' },
+    });
+    await waitFor(() =>
+      expect(updateConversation).toHaveBeenCalledWith('o1', 'c1', {
+        ownerKind: 'agent',
+        ownerAgentId: 'a1',
+      }),
+    );
   });
 });

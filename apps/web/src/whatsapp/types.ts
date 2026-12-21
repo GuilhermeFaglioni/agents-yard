@@ -39,6 +39,37 @@ export type WhatsappConversationDTO = {
   unreadCount: number;
   lastMessageAt: string | null;
   lastMessagePreview: string | null;
+  /** GUI-54: quem responde e até onde os agentes chegam. */
+  ownerKind: WhatsappOwnerKind;
+  ownerAgentId: string | null;
+  agentAccess: WhatsappAgentAccess;
+};
+export type WhatsappOwnerKind = 'none' | 'me' | 'agent';
+export type WhatsappAgentAccess = 'none' | 'approval' | 'auto';
+export type WhatsappOutboxDTO = {
+  id: string;
+  conversationId: string;
+  kind: 'text' | 'read';
+  body: string;
+  status:
+    | 'pending_approval'
+    | 'scheduled'
+    | 'sending'
+    | 'sent'
+    | 'failed'
+    | 'canceled';
+  origin: 'member' | 'agent';
+  agentId: string | null;
+  approvalId: string | null;
+  scheduledAt: string;
+  sentAt: string | null;
+  errorCode: string | null;
+};
+export type WhatsappConversationPatch = {
+  ownerKind?: WhatsappOwnerKind;
+  ownerAgentId?: string | null;
+  agentAccess?: WhatsappAgentAccess;
+  contactNotes?: string | null;
 };
 export type WhatsappMessageDTO = {
   id: string;
@@ -64,9 +95,24 @@ export type WhatsappApi = {
     conversationId: string,
   ): Promise<{
     conversation: WhatsappConversationDTO;
+    contactNotes?: string | null;
     messages: WhatsappMessageDTO[];
   }>;
   markRead(orgId: string, conversationId: string): Promise<void>;
+  /** GUI-54: dono, acesso e memória do contato. */
+  updateConversation(
+    orgId: string,
+    conversationId: string,
+    patch: WhatsappConversationPatch,
+  ): Promise<WhatsappConversationDTO>;
+  send(
+    orgId: string,
+    conversationId: string,
+    input: { text: string; scheduledAt?: string },
+  ): Promise<WhatsappOutboxDTO>;
+  outbox(orgId: string, conversationId: string): Promise<WhatsappOutboxDTO[]>;
+  cancelOutbox(orgId: string, outboxId: string): Promise<void>;
+  agents(orgId: string): Promise<{ id: string; name: string }[]>;
 };
 /** Aviso do servidor (R10): só ids; a tela revalida. */
 export type WhatsappServerEvent = {
