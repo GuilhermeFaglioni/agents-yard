@@ -125,6 +125,7 @@ const DEFAULT_PREFS = {
   approval: true,
   blocked: true,
   done: true,
+  whatsapp: true,
   preview: true,
 };
 

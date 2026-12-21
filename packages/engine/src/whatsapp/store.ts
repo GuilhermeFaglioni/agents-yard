@@ -31,6 +31,8 @@ export type WhatsappInstanceDTO = {
   phoneJid: string | null;
   profileName: string | null;
   connectedAt: string | null;
+  /** GUI-55 (R6): hora do resumo diário, no fuso da org. */
+  digestHour: number;
 };
 export type WhatsappConversationDTO = {
   id: string;
@@ -76,6 +78,7 @@ function instanceDTO(
     phoneJid: row.phoneJid,
     profileName: row.profileName,
     connectedAt: iso(row.connectedAt),
+    digestHour: row.digestHour,
   };
 }
 function conversationDTO(

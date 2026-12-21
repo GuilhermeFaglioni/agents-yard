@@ -346,3 +346,64 @@ describe('envio e dono da conversa', () => {
     expect((await f.call(f.owner, 'POST', path, { text: 'demais' })).status).toBe(429);
   });
 });
+
+// WhatsApp · fatia 3 (GUI-55): aviso, privada, resumo do dia e hora do resumo.
+describe('resumos e avisos', () => {
+  async function paired() {
+    const f = await fixture();
+    await f.call(f.owner, 'POST', '/whatsapp/connect');
+    const [instance] = [...f.provider.instances.values()];
+    return { ...f, webhookUrl: instance!.webhookUrl };
+  }
+
+  it('A2: pergunta do contato publica whatsapp.attention; conversa privada não', async () => {
+    const f = await paired();
+    await f.hook(f.webhookUrl, upsert('Q1', 'Você consegue vir amanhã?'));
+    const attention = f.published.filter((e) => e.type === 'whatsapp.attention');
+    expect(attention).toHaveLength(1);
+    const { conversations } = (await (
+      await f.call(f.owner, 'GET', '/whatsapp/conversations')
+    ).json()) as { conversations: { id: string }[] };
+    const res = await f.call(f.owner, 'PATCH', `/whatsapp/conversations/${conversations[0]!.id}`, {
+      isPrivate: true,
+    });
+    expect(((await res.json()) as { conversation: unknown }).conversation).toMatchObject({
+      isPrivate: true,
+      agentAccess: 'none',
+    });
+    await f.hook(f.webhookUrl, upsert('Q2', 'E depois de amanhã?'));
+    expect(f.published.filter((e) => e.type === 'whatsapp.attention')).toHaveLength(1);
+    expect(
+      (
+        await f.call(f.owner, 'PATCH', `/whatsapp/conversations/${conversations[0]!.id}`, {
+          isPrivate: 'sim',
+        })
+      ).status,
+    ).toBe(400);
+  });
+
+  it('A4: resumo só do dono, com hora configurável e pronto para dias passados', async () => {
+    const f = await paired();
+    await f.hook(f.webhookUrl, upsert('D1', 'Quanto custa?'));
+    expect((await f.call(f.member, 'GET', '/whatsapp/digest')).status).toBe(403);
+    expect((await f.call(f.owner, 'GET', '/whatsapp/digest?date=ontem')).status).toBe(400);
+    const past = (await (
+      await f.call(f.owner, 'GET', '/whatsapp/digest?date=2026-12-02')
+    ).json()) as { ready: boolean; digestHour: number; date: string };
+    expect(past).toMatchObject({ ready: true, digestHour: 20, date: '2026-12-02' });
+    const day = new Date(1797000000 * 1000).toISOString().slice(0, 10);
+    const digest = (await (
+      await f.call(f.owner, 'GET', `/whatsapp/digest?date=${day}`)
+    ).json()) as { totals: { received: number } };
+    expect(digest.totals.received).toBe(1);
+    expect(
+      (await f.call(f.owner, 'PATCH', '/whatsapp/settings', { digestHour: 24 })).status,
+    ).toBe(400);
+    const set = await f.call(f.owner, 'PATCH', '/whatsapp/settings', { digestHour: 0 });
+    expect(await set.json()).toEqual({ digestHour: 0 });
+    const today = (await (await f.call(f.owner, 'GET', '/whatsapp/digest')).json()) as {
+      ready: boolean;
+    };
+    expect(today.ready).toBe(true);
+  });
+});
