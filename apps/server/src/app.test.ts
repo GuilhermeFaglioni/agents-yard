@@ -9688,13 +9688,18 @@ describe('exclusão de agente e canal sem corpo JSON', () => {
     );
     expect(response.status).toBe(404);
   });
-  it('POST connect/logout do WhatsApp sem content-type chega à rota (não 415)', async () => {
+  it('ações sem corpo do WhatsApp (connect, logout, read, cancelar envio) chegam à rota (não 415)', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);
     const { orgId } = await addMemberChannel(db, owner.user.id);
-    for (const action of ['connect', 'logout']) {
+    for (const [method, action] of [
+      ['POST', 'connect'],
+      ['POST', 'logout'],
+      ['POST', 'conversations/00000000-0000-0000-0000-000000000000/read'],
+      ['DELETE', 'outbox/00000000-0000-0000-0000-000000000000'],
+    ] as const) {
       const response = await app.request(`/api/orgs/${orgId}/whatsapp/${action}`, {
-        method: 'POST',
+        method,
         headers: { cookie: owner.cookie, origin: 'http://localhost:3000' },
       });
       expect(response.status, action).not.toBe(415);

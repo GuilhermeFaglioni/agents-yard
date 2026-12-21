@@ -1623,10 +1623,14 @@ export function createApp({
       const bodylessMcpDelete =
         c.req.method === 'DELETE' &&
         /^\/api\/orgs\/[^/]+\/mcp-servers\/[^/]+$/.test(c.req.path);
-      // POST sem corpo do WhatsApp: o web chama connect/logout sem content-type.
+      // Ações sem corpo do WhatsApp (o web chama sem content-type): connect, logout, marcar lida e cancelar envio.
       const bodylessWhatsappAction =
-        c.req.method === 'POST' &&
-        /^\/api\/orgs\/[^/]+\/whatsapp\/(?:connect|logout)$/.test(c.req.path);
+        (c.req.method === 'POST' &&
+          /^\/api\/orgs\/[^/]+\/whatsapp\/(?:connect|logout|conversations\/[^/]+\/read)$/.test(
+            c.req.path,
+          )) ||
+        (c.req.method === 'DELETE' &&
+          /^\/api\/orgs\/[^/]+\/whatsapp\/outbox\/[^/]+$/.test(c.req.path));
       const bodylessMcpTokenDelete =
         c.req.method === 'DELETE' &&
         /^\/api\/orgs\/[^/]+\/mcp-tokens\/[^/]+$/.test(c.req.path);
