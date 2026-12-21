@@ -4,9 +4,9 @@ import type {
   CostPeriod,
   CostReportDTO,
 } from '../costs/types';
+import type { BrowserDesktopDTO, ScreenSessionDTO } from '../screen/types';
 import { fetchWhatsappApi } from '../whatsapp/api';
 import type { WhatsappApi } from '../whatsapp/types';
-import type { BrowserDesktopDTO, ScreenSessionDTO } from '../screen/types';
 import type {
   AgentDmDTO,
   AgentDTO,

@@ -264,7 +264,11 @@ describe('validação espelha o servidor', () => {
     expect(filterFieldsFor('whatsapp.message.received')).toEqual(['keyword']);
     expect(
       validateRoutineForm(
-        base({ kind: 'app_event', appEvent: 'whatsapp.message.received', keyword: 'x'.repeat(201) }),
+        base({
+          kind: 'app_event',
+          appEvent: 'whatsapp.message.received',
+          keyword: 'x'.repeat(201),
+        }),
       ).keyword,
     ).toBe('long');
     expect(filterFieldsFor('task.overdue')).toEqual([

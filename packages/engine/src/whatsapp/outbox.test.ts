@@ -29,7 +29,10 @@ afterEach(async () => {
   for (const f of fixtures.splice(0)) await f.close();
 });
 const ana = '5531999990000@s.whatsapp.net';
-function msg(id: string, extra: Partial<WhatsappIncomingMessage> = {}): WhatsappIncomingMessage {
+function msg(
+  id: string,
+  extra: Partial<WhatsappIncomingMessage> = {},
+): WhatsappIncomingMessage {
   return {
     jid: ana,
     id,
@@ -59,7 +62,10 @@ async function setup() {
     secretsKey,
     webhookBaseUrl: 'http://server:3000',
   });
-  await provider.createInstance({ instanceName: instance.instanceName, webhookUrl: 'x' });
+  await provider.createInstance({
+    instanceName: instance.instanceName,
+    webhookUrl: 'x',
+  });
   provider.setState(instance.instanceName, 'connected');
   await f.db
     .update(schema.whatsappInstances)
@@ -85,7 +91,11 @@ describe('fila de envio', () => {
     expect(queued).toMatchObject({ status: 'scheduled', body: 'Oi Ana!' });
     await processWhatsappOutbox({ db: f.db, provider: f.provider });
     expect(f.provider.sent).toEqual([
-      expect.objectContaining({ jid: ana, text: 'Oi Ana!', delayMs: undefined }),
+      expect.objectContaining({
+        jid: ana,
+        text: 'Oi Ana!',
+        delayMs: undefined,
+      }),
     ]);
     // Eco do webhook com o mesmo id.
     await applyWhatsappEvents(f.db, f.orgId, [
@@ -95,11 +105,17 @@ describe('fila de envio', () => {
         message: msg(f.provider.sent[0]!.id, { fromMe: true, body: 'Oi Ana!' }),
       },
     ]);
-    const messages = await listWhatsappMessages(f.db, f.orgId, f.conversationId);
-    expect(messages.filter((m) => m.fromMe).map((m) => [m.body, m.status])).toEqual([
-      ['Oi Ana!', 'sent'],
-    ]);
-    expect(await listWhatsappOutbox(f.db, f.orgId, f.conversationId)).toEqual([]);
+    const messages = await listWhatsappMessages(
+      f.db,
+      f.orgId,
+      f.conversationId,
+    );
+    expect(
+      messages.filter((m) => m.fromMe).map((m) => [m.body, m.status]),
+    ).toEqual([['Oi Ana!', 'sent']]);
+    expect(await listWhatsappOutbox(f.db, f.orgId, f.conversationId)).toEqual(
+      [],
+    );
   });
 
   it('A3: acima do limite por minuto o envio do dono é recusado', async () => {
@@ -145,18 +161,23 @@ describe('fila de envio', () => {
       now,
     });
     expect(f.provider.sent.map((s) => s.text)).toEqual(['a']);
-    expect((await listWhatsappOutbox(f.db, f.orgId, f.conversationId)).map((r) => r.status)).toEqual([
-      'scheduled',
-    ]);
+    expect(
+      (await listWhatsappOutbox(f.db, f.orgId, f.conversationId)).map(
+        (r) => r.status,
+      ),
+    ).toEqual(['scheduled']);
     await processWhatsappOutbox({
       db: f.db,
       provider: f.provider,
       limits: { perMinute: 5, perDay: 1 },
       now,
     });
-    expect((await listWhatsappOutbox(f.db, f.orgId, f.conversationId)).map((r) => [r.status, r.errorCode])).toEqual([
-      ['failed', 'daily_limit'],
-    ]);
+    expect(
+      (await listWhatsappOutbox(f.db, f.orgId, f.conversationId)).map((r) => [
+        r.status,
+        r.errorCode,
+      ]),
+    ).toEqual([['failed', 'daily_limit']]);
   });
 
   it('A9: agendado só sai depois da hora; cancelar tira da fila', async () => {
@@ -187,10 +208,12 @@ describe('fila de envio', () => {
       scheduledAt: later,
       now,
     });
-    expect((await cancelWhatsappOutbox(f.db, f.orgId, other.id)).status).toBe('canceled');
-    await expect(cancelWhatsappOutbox(f.db, f.orgId, scheduled.id)).rejects.toBeInstanceOf(
-      WhatsappOutboxError,
+    expect((await cancelWhatsappOutbox(f.db, f.orgId, other.id)).status).toBe(
+      'canceled',
     );
+    await expect(
+      cancelWhatsappOutbox(f.db, f.orgId, scheduled.id),
+    ).rejects.toBeInstanceOf(WhatsappOutboxError);
   });
 
   it('R5: sem conexão nada sai; falha do provedor marca como falhou', async () => {
@@ -203,7 +226,9 @@ describe('fila de envio', () => {
     });
     f.provider.failNextSend();
     await processWhatsappOutbox({ db: f.db, provider: f.provider });
-    expect((await listWhatsappOutbox(f.db, f.orgId, f.conversationId))[0]).toMatchObject({
+    expect(
+      (await listWhatsappOutbox(f.db, f.orgId, f.conversationId))[0],
+    ).toMatchObject({
       status: 'failed',
       errorCode: 'provider_error',
     });
@@ -217,7 +242,9 @@ describe('fila de envio', () => {
       origin: 'agent',
     });
     await processWhatsappOutbox({ db: f.db, provider: f.provider });
-    expect(f.provider.reads).toEqual([expect.objectContaining({ jid: ana, ids: ['IN1'] })]);
+    expect(f.provider.reads).toEqual([
+      expect.objectContaining({ jid: ana, ids: ['IN1'] }),
+    ]);
   });
 });
 
@@ -303,7 +330,10 @@ describe('aprovação', () => {
       .select()
       .from(schema.whatsappOutbox)
       .where(eq(schema.whatsappOutbox.approvalId, denied));
-    expect([row?.status, row?.errorCode]).toEqual(['canceled', 'approval_denied']);
+    expect([row?.status, row?.errorCode]).toEqual([
+      'canceled',
+      'approval_denied',
+    ]);
     expect(f.provider.sent).toHaveLength(1);
   });
 });
@@ -317,12 +347,29 @@ describe('conversa de agente', () => {
       contactNotes: 'Ana é a vizinha; prefere mensagens curtas.',
     });
     const [conversation] = await listWhatsappConversations(f.db, f.orgId);
-    expect(conversation).toMatchObject({ ownerKind: 'agent', agentAccess: 'approval' });
+    expect(conversation).toMatchObject({
+      ownerKind: 'agent',
+      agentAccess: 'approval',
+    });
     await applyWhatsappEvents(f.db, f.orgId, [
-      { type: 'message', history: false, message: msg('IN2', { body: 'Oi, tudo bem?' }) },
-      { type: 'message', history: false, message: msg('IN3', { body: 'Você vem sábado?' }) },
+      {
+        type: 'message',
+        history: false,
+        message: msg('IN2', { body: 'Oi, tudo bem?' }),
+      },
+      {
+        type: 'message',
+        history: false,
+        message: msg('IN3', { body: 'Você vem sábado?' }),
+      },
     ]);
-    expect(await processWhatsappAgentReplies({ ...f, events: pub(f), now: new Date() })).toEqual([]);
+    expect(
+      await processWhatsappAgentReplies({
+        ...f,
+        events: pub(f),
+        now: new Date(),
+      }),
+    ).toEqual([]);
     const taskIds = await processWhatsappAgentReplies({
       ...f,
       events: pub(f),
@@ -346,7 +393,11 @@ describe('conversa de agente', () => {
     expect(task?.eventContext?.match(/\* \[/g)).toHaveLength(2);
     // Nada novo, nada de tarefa.
     expect(
-      await processWhatsappAgentReplies({ ...f, events: pub(f), now: new Date(Date.now() + 20_000) }),
+      await processWhatsappAgentReplies({
+        ...f,
+        events: pub(f),
+        now: new Date(Date.now() + 20_000),
+      }),
     ).toEqual([]);
   });
 
@@ -356,7 +407,11 @@ describe('conversa de agente', () => {
       { type: 'message', history: false, message: msg('IN2') },
     ]);
     expect(
-      await processWhatsappAgentReplies({ ...f, events: pub(f), now: new Date(Date.now() + 10_000) }),
+      await processWhatsappAgentReplies({
+        ...f,
+        events: pub(f),
+        now: new Date(Date.now() + 10_000),
+      }),
     ).toEqual([]);
     await updateWhatsappConversationSettings(f.db, f.orgId, f.conversationId, {
       ownerKind: 'agent',
@@ -374,15 +429,30 @@ describe('conversa de agente', () => {
     await applyWhatsappEvents(f.db, f.orgId, [
       { type: 'message', history: false, message: msg('IN3') },
     ]);
-    const updated = await updateWhatsappConversationSettings(f.db, f.orgId, f.conversationId, {
+    const updated = await updateWhatsappConversationSettings(
+      f.db,
+      f.orgId,
+      f.conversationId,
+      {
+        ownerKind: 'me',
+      },
+    );
+    expect(updated).toMatchObject({
       ownerKind: 'me',
+      ownerAgentId: null,
+      replyDueAt: null,
     });
-    expect(updated).toMatchObject({ ownerKind: 'me', ownerAgentId: null, replyDueAt: null });
     expect(
-      await processWhatsappAgentReplies({ ...f, events: pub(f), now: new Date(Date.now() + 10_000) }),
+      await processWhatsappAgentReplies({
+        ...f,
+        events: pub(f),
+        now: new Date(Date.now() + 10_000),
+      }),
     ).toEqual([]);
     const rows = await f.db.select().from(schema.whatsappOutbox);
-    expect(rows.map((r) => [r.status, r.errorCode])).toEqual([['canceled', 'taken_over']]);
+    expect(rows.map((r) => [r.status, r.errorCode])).toEqual([
+      ['canceled', 'taken_over'],
+    ]);
   });
 
   it('R7: agente de outra org e acesso bloqueado com agente dono são recusados', async () => {

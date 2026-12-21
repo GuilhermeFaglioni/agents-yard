@@ -23,17 +23,6 @@ import {
 } from '../screen';
 import { RECALL_TOOL_NAME, runRecallTool } from '../semantic';
 import {
-  isWhatsappTool,
-  orgHasWhatsappAgentAccess,
-  orgHasWhatsappConversations,
-  runWhatsappTool,
-  WHATSAPP_APPROVAL_REASONS,
-  WHATSAPP_TOOL_DEFS,
-  type WhatsappApprovalRequest,
-  type WhatsappToolName,
-} from '../whatsapp/agent-tools';
-import type { WhatsappSendLimits } from '../whatsapp/policy';
-import {
   approveTask,
   completeTask,
   createTask,
@@ -45,6 +34,18 @@ import {
   submitTaskReview,
 } from '../tasks';
 import type { EngineDeps, EngineEvent, StepDTO } from '../types';
+import {
+  isWhatsappTool,
+  orgHasWhatsappAgentAccess,
+  orgHasWhatsappConversations,
+  runWhatsappTool,
+  WHATSAPP_APPROVAL_REASONS,
+  WHATSAPP_TOOL_DEFS,
+  type WhatsappApprovalRequest,
+  type WhatsappToolName,
+} from '../whatsapp/agent-tools';
+import type { WhatsappSendLimits } from '../whatsapp/policy';
+import { searchWhatsappMessages } from '../whatsapp/search';
 import { actionHash } from './hash';
 import { evaluate, resolvePhysicalPath } from './policy';
 import {
@@ -1957,7 +1958,9 @@ export function createToolGateway(deps: {
       )
         tools.push(
           ...WHATSAPP_TOOL_DEFS.filter(
-            (tool) => tool.name === 'whatsapp_read_conversation',
+            (tool) =>
+              tool.name === 'whatsapp_read_conversation' ||
+              tool.name === 'whatsapp_search',
           ),
         );
     }
@@ -3904,8 +3907,7 @@ export function createToolGateway(deps: {
         ),
       );
     return (
-      row?.role === 'owner' &&
-      ['mention', 'dm', 'chief'].includes(row.reason)
+      row?.role === 'owner' && ['mention', 'dm', 'chief'].includes(row.reason)
     );
   }
 
@@ -3916,7 +3918,10 @@ export function createToolGateway(deps: {
     input: unknown,
   ) {
     const [run] = await db
-      .select({ reason: schema.agentRuns.reason, status: schema.agentRuns.status })
+      .select({
+        reason: schema.agentRuns.reason,
+        status: schema.agentRuns.status,
+      })
       .from(schema.agentRuns)
       .where(
         and(
@@ -3926,12 +3931,17 @@ export function createToolGateway(deps: {
         ),
       );
     if (!run || run.reason === 'verify' || run.status !== 'running')
-      return { content: 'A execução não permite usar o WhatsApp.', isError: true };
+      return {
+        content: 'A execução não permite usar o WhatsApp.',
+        isError: true,
+      };
     return runWhatsappTool(db, ctx, name, input, {
       ownerAsked: await ownerAskedRun(ctx),
       ...(deps.whatsappLimits ? { limits: deps.whatsappLimits } : {}),
       now: clock(),
       requestApproval: (request) => createWhatsappApproval(ctx, request),
+      search: (query) =>
+        searchWhatsappMessages(db, embedder, { orgId: ctx.orgId, ...query }),
     });
   }
 
@@ -3939,8 +3949,15 @@ export function createToolGateway(deps: {
     ctx: TurnCtx,
     request: WhatsappApprovalRequest,
   ): Promise<{ approvalId: string } | { content: string; isError: boolean }> {
-    const title = `Enviar WhatsApp para ${request.conversation.title ?? request.conversation.jid.split('@')[0]}`.slice(0, 200);
-    const input = { conversationId: request.conversation.id, text: request.text };
+    const title =
+      `Enviar WhatsApp para ${request.conversation.title ?? request.conversation.jid.split('@')[0]}`.slice(
+        0,
+        200,
+      );
+    const input = {
+      conversationId: request.conversation.id,
+      text: request.text,
+    };
     const hash = actionHash('whatsapp_send_text', input);
     const outcome = await db.transaction(async (tx) => {
       await lockRun(tx, ctx.runId);
@@ -3953,7 +3970,8 @@ export function createToolGateway(deps: {
             eq(schema.agentRuns.status, 'running'),
           ),
         );
-      if (!run || run.turnSeq !== ctx.turnSeq) return { kind: 'invalid' as const };
+      if (!run || run.turnSeq !== ctx.turnSeq)
+        return { kind: 'invalid' as const };
       const [existing] = await tx
         .select()
         .from(schema.approvals)
@@ -3995,9 +4013,15 @@ export function createToolGateway(deps: {
       return { kind: 'created' as const, approval };
     });
     if (outcome.kind === 'invalid')
-      return { content: 'A execução não está ativa; não tente repetir a chamada.', isError: true };
+      return {
+        content: 'A execução não está ativa; não tente repetir a chamada.',
+        isError: true,
+      };
     if (outcome.kind === 'limit')
-      return { content: 'O limite de pedidos pendentes neste turno foi atingido.', isError: true };
+      return {
+        content: 'O limite de pedidos pendentes neste turno foi atingido.',
+        isError: true,
+      };
     if (outcome.kind === 'existing')
       return {
         content: `Já existe uma aprovação pendente para esta mensagem. Não tente de novo; aguarde o dono.`,

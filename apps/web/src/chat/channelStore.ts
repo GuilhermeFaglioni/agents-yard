@@ -12,7 +12,6 @@ import {
   type ChannelEvent,
   isConnectionEvent,
   isGoalEvent,
-  isWhatsappEvent,
   isMigrationConflict,
   isRoutineEvent,
   isRuleEvent,
@@ -20,6 +19,7 @@ import {
   isTaskEvent,
   isTaskOverdueEvent,
   isTeamEvent,
+  isWhatsappEvent,
   type MessageAuthor,
 } from './types';
 

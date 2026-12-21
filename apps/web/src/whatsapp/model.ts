@@ -16,7 +16,37 @@ export const whatsappKeys = {
     ['whatsapp', orgId, 'outbox', conversationId] as const,
   agents: (orgId: string) => ['whatsapp', orgId, 'agents'] as const,
   digest: (orgId: string) => ['whatsapp', orgId, 'digest'] as const,
+  search: (orgId: string, query: string) =>
+    ['whatsapp', orgId, 'search', query] as const,
 };
+
+/** GUI-56: 16 MiB, o mesmo limite do servidor. */
+export const WHATSAPP_UPLOAD_MAX = 16 * 1024 * 1024;
+export const WHATSAPP_UPLOAD_ACCEPT =
+  'image/jpeg,image/png,image/webp,image/gif,video/mp4,audio/ogg,audio/mpeg,audio/mp4,application/pdf,text/plain,text/csv,application/zip,.doc,.docx,.xls,.xlsx,.pptx';
+
+/** Tamanho legível ("1,2 MB"). */
+export function formatBytes(bytes: number, lang: string) {
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return `${new Intl.NumberFormat(lang, { maximumFractionDigits: unit ? 1 : 0 }).format(value)} ${units[unit]}`;
+}
+
+/** Arquivo do navegador em base64, sem o prefixo `data:`. */
+export function fileToBase64(file: Blob): Promise<string> {
+  return new Promise((done, fail) => {
+    const reader = new FileReader();
+    reader.onerror = () => fail(reader.error);
+    reader.onload = () =>
+      done(String(reader.result).replace(/^data:[^,]*,/, ''));
+    reader.readAsDataURL(file);
+  });
+}
 
 const KINDS: WhatsappMessageKind[] = [
   'text',

@@ -647,7 +647,9 @@ function assertEventFilterMatchable(
     return;
   }
   if (scheduleKind !== 'app_event') return;
-  const selected = filter.events?.length ? filter.events : [...appEventKinds].filter((kind) => !explicitOnlyEventKinds.has(kind));
+  const selected = filter.events?.length
+    ? filter.events
+    : [...appEventKinds].filter((kind) => !explicitOnlyEventKinds.has(kind));
   for (const [field, supported] of Object.entries(eventFilterFieldSupport)) {
     if (!keys.includes(field)) continue;
     const canMatch = selected.some(

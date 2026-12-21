@@ -37,7 +37,8 @@ export function WhatsappDigestCard({
     >
       <div className="ay-myday-hrow">
         <h3 id={titleId} className="ay-myday-h">
-          <MessageCircle aria-hidden="true" size={16} /> {t('whatsappDigestTitle')}
+          <MessageCircle aria-hidden="true" size={16} />{' '}
+          {t('whatsappDigestTitle')}
         </h3>
         {data.totals.needsYou > 0 && (
           <span className="ay-myday-count">{data.totals.needsYou}</span>
@@ -56,19 +57,25 @@ export function WhatsappDigestCard({
             <button
               type="button"
               className="ay-myday-link"
-              onClick={() => onNavigate(`/whatsapp?c=${encodeURIComponent(c.id)}`)}
+              onClick={() =>
+                onNavigate(`/whatsapp?c=${encodeURIComponent(c.id)}`)
+              }
             >
               {c.title}
             </button>
             <span className="ay-myday-sub">
-              {t('whatsappDigestCounts', { received: c.received, sent: c.sent })}
+              {t('whatsappDigestCounts', {
+                received: c.received,
+                sent: c.sent,
+              })}
             </span>
             {c.unanswered && !c.isGroup && (
               <Tag tone="warn">{t('whatsappDigestUnanswered')}</Tag>
             )}
             {c.attention.slice(0, 2).map((a) => (
               <p key={a.messageId} className="wa-digest-quote">
-                {a.reasons.map((r) => t(`whatsappAttention_${r}`)).join(' · ')}: “{a.preview}”
+                {a.reasons.map((r) => t(`whatsappAttention_${r}`)).join(' · ')}:
+                “{a.preview}”
               </p>
             ))}
           </li>

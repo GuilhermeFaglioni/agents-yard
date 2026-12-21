@@ -144,6 +144,57 @@ export function createWhatsmiauProvider(
         );
       return { id: messageId };
     },
+    // GUI-56: formato da Evolution API v2 (o whatsmiau diz seguir a mesma API). Conferir com a
+    // instância real antes de usar o número: a documentação do whatsmiau não confirma estes dois.
+    async downloadMedia(instanceName, { jid, id: messageId, fromMe }) {
+      const res = await call<{
+        base64?: unknown;
+        mimetype?: unknown;
+        fileName?: unknown;
+      }>('POST', `/v1/chat/getBase64FromMediaMessage/${id(instanceName)}`, {
+        message: { key: { id: messageId, remoteJid: jid, fromMe } },
+        convertToMp4: false,
+      });
+      if (typeof res.base64 !== 'string' || !res.base64)
+        throw new WhatsappProviderError(
+          'WhatsApp provider did not return the media',
+        );
+      const raw = res.base64.replace(/^data:[^,]*,/, '');
+      return {
+        data: new Uint8Array(Buffer.from(raw, 'base64')),
+        mime:
+          typeof res.mimetype === 'string' && res.mimetype
+            ? res.mimetype
+            : null,
+        fileName:
+          typeof res.fileName === 'string' && res.fileName
+            ? res.fileName
+            : null,
+      };
+    },
+    async sendMedia(
+      instanceName,
+      { jid, kind, mime, fileName, data, caption },
+    ) {
+      const res = await call<{ key?: { id?: unknown }; id?: unknown }>(
+        'POST',
+        `/v1/message/sendMedia/${id(instanceName)}`,
+        {
+          number: jid,
+          mediatype: kind,
+          mimetype: mime,
+          fileName,
+          media: Buffer.from(data).toString('base64'),
+          ...(caption ? { caption } : {}),
+        },
+      );
+      const messageId = res.key?.id ?? res.id;
+      if (typeof messageId !== 'string' || !messageId)
+        throw new WhatsappProviderError(
+          'WhatsApp provider did not return a message id',
+        );
+      return { id: messageId };
+    },
     async markRead(instanceName, { jid, ids }) {
       if (!ids.length) return;
       await call('POST', `/v1/chat/markMessageAsRead/${id(instanceName)}`, {

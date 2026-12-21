@@ -25,6 +25,10 @@ services:
       # Liga o WhatsApp só quando WHATSMIAU_API_KEY está no .env (e o perfil `whatsapp` sobe).
       WHATSMIAU_URL: ${WHATSMIAU_API_KEY:+http://whatsmiau:8081}
       WHATSAPP_WEBHOOK_BASE_URL: http://server:3000
+      # GUI-56: fotos, áudios e documentos do WhatsApp ficam neste volume, fora do banco.
+      WHATSAPP_MEDIA_DIR: /data/whatsapp-media
+    volumes:
+      - whatsapp_media:/data/whatsapp-media
     depends_on:
       postgres:
         condition: service_healthy
@@ -69,4 +73,5 @@ networks:
 volumes:
   postgres_data:
   whatsmiau_data:
+  whatsapp_media:
   redis_data:

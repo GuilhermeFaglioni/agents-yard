@@ -4,6 +4,7 @@ import { newId, schema } from '@agents-yard/db';
 import { and, desc, eq, lt, sql } from 'drizzle-orm';
 import { decryptSecret, encryptSecret } from '../secrets';
 import { classifyWhatsappAttention, type WhatsappAttention } from './attention';
+import { WHATSAPP_DOWNLOADABLE, WHATSAPP_MEDIA_MAX_BYTES } from './media';
 import type {
   WhatsappConnectionState,
   WhatsappEvent,
@@ -61,10 +62,26 @@ export type WhatsappMessageDTO = {
   status: WhatsappMessageStatus | null;
   /** GUI-55: motivos do classificador. */
   attention: WhatsappAttention[];
+  /** GUI-56: arquivo baixado (a tela busca em `/messages/:id/media`). */
+  media: {
+    status: WhatsappMediaStatus;
+    mime: string | null;
+    fileName: string | null;
+    size: number | null;
+  } | null;
+  /** GUI-56: transcrição local do áudio. */
+  transcript: string | null;
+  transcriptStatus: 'pending' | 'done' | 'failed' | 'unavailable' | null;
   sentAt: string;
   editedAt: string | null;
   deletedAt: string | null;
 };
+export type WhatsappMediaStatus =
+  | 'none'
+  | 'pending'
+  | 'stored'
+  | 'failed'
+  | 'too_large';
 
 const iso = (date: Date | null) => (date ? date.toISOString() : null);
 function instanceDTO(
@@ -98,7 +115,9 @@ function conversationDTO(
     isPrivate: row.isPrivate,
   };
 }
+
 export { conversationDTO as whatsappConversationDTO };
+
 function messageDTO(
   row: typeof schema.whatsappMessages.$inferSelect,
 ): WhatsappMessageDTO {
@@ -113,6 +132,18 @@ function messageDTO(
     body: row.body,
     status: row.status as WhatsappMessageStatus | null,
     attention: (row.attention ?? []) as WhatsappAttention[],
+    media:
+      row.mediaStatus === 'none' && !row.mediaMime
+        ? null
+        : {
+            status: row.mediaStatus as WhatsappMediaStatus,
+            mime: row.mediaMime,
+            fileName: row.mediaFileName,
+            size: row.mediaSize,
+          },
+    transcript: row.transcript,
+    transcriptStatus:
+      row.transcriptStatus as WhatsappMessageDTO['transcriptStatus'],
     sentAt: row.sentAt.toISOString(),
     editedAt: iso(row.editedAt),
     deletedAt: iso(row.deletedAt),
@@ -242,6 +273,27 @@ export async function setWhatsappInstanceStatus(
 }
 
 /** Prévia da conversa: o texto, ou o tipo entre colchetes (a tela traduz). */
+/**
+ * GUI-56 (R1): mensagem ao vivo com arquivo fica pendente para o ciclo de mídia baixar; áudio também
+ * espera a transcrição. Histórico importado guarda só o tipo e o nome (não baixa o passado inteiro).
+ */
+function mediaColumns(message: WhatsappIncomingMessage, fresh: boolean) {
+  const meta = message.media;
+  if (
+    !meta ||
+    !(WHATSAPP_DOWNLOADABLE as readonly string[]).includes(message.kind)
+  )
+    return {};
+  const tooLarge = meta.size !== null && meta.size > WHATSAPP_MEDIA_MAX_BYTES;
+  const fetch = fresh && !tooLarge;
+  return {
+    mediaStatus: tooLarge ? 'too_large' : fetch ? 'pending' : 'none',
+    mediaMime: meta.mime,
+    mediaFileName: meta.fileName,
+    mediaSize: meta.size,
+    transcriptStatus: message.kind === 'audio' && fetch ? 'pending' : null,
+  };
+}
 function previewOf(message: { kind: WhatsappMessageKind; body: string }) {
   const text = message.body.replace(/\s+/g, ' ').trim();
   return (text || `[${message.kind}]`).slice(0, PREVIEW_MAX);
@@ -379,6 +431,7 @@ export async function applyWhatsappEvents(
             body: message.body,
             status: message.status,
             attention: reasons,
+            ...mediaColumns(message, !history),
             sentAt: message.sentAt,
           })
           .onConflictDoNothing()
@@ -386,7 +439,10 @@ export async function applyWhatsappEvents(
         if (!inserted) continue;
         const counts = live;
         if (reasons.length && !message.isGroup)
-          attention.push({ conversationId: conversation.id, messageId: inserted.id });
+          attention.push({
+            conversationId: conversation.id,
+            messageId: inserted.id,
+          });
         const c = schema.whatsappConversations;
         const isNewer = sql`(${c.lastMessageAt} is null or ${c.lastMessageAt} <= ${message.sentAt})`;
         await tx
@@ -397,11 +453,17 @@ export async function applyWhatsappEvents(
             lastMessagePreview: sql`case when ${isNewer} then ${previewOf(message)} else ${c.lastMessagePreview} end`,
           })
           .where(eq(c.id, conversation.id));
-        if (counts && conversation.ownerKind === 'agent' && !conversation.isPrivate)
+        if (
+          counts &&
+          conversation.ownerKind === 'agent' &&
+          !conversation.isPrivate
+        )
           // GUI-54 (R8): mensagens seguidas do contato esperam a janela fechar.
           await tx
             .update(c)
-            .set({ replyDueAt: new Date(Date.now() + WHATSAPP_REPLY_WINDOW_MS) })
+            .set({
+              replyDueAt: new Date(Date.now() + WHATSAPP_REPLY_WINDOW_MS),
+            })
             .where(and(eq(c.id, conversation.id), eq(c.ownerKind, 'agent')));
         if (counts && !conversation.isPrivate) {
           listens ??= await someRoutineListens(tx, orgId);
@@ -502,7 +564,11 @@ export async function applyWhatsappEvents(
       }
     }
   });
-  return { conversationIds: [...conversationIds], connectionChanged, attention };
+  return {
+    conversationIds: [...conversationIds],
+    connectionChanged,
+    attention,
+  };
 }
 
 export async function listWhatsappConversations(

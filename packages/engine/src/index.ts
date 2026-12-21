@@ -480,10 +480,10 @@ export type {
   WorkflowMessageSender,
 } from './types';
 export { EngineError, enginePackage, TOOL_NAMES } from './types';
+export * from './whatsapp';
 export type {
   PendingWorkflowApproval,
   WorkflowApprovalDecision,
   WorkflowCreate,
   WorkflowRunStart,
 } from './workflows';
-export * from './whatsapp';

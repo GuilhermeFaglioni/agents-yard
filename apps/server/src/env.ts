@@ -23,10 +23,21 @@ const envSchema = z.object({
   // O compose passa vazio quando o WhatsApp está desligado; vazio vale como ausente.
   WHATSMIAU_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
   WHATSMIAU_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
-  WHATSAPP_WEBHOOK_BASE_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
+  WHATSAPP_WEBHOOK_BASE_URL: z.preprocess(
+    emptyToUndefined,
+    z.string().url().optional(),
+  ),
   // GUI-54: limites de envio (por minuto e por dia).
-  WHATSAPP_SEND_PER_MINUTE: z.preprocess(emptyToUndefined, z.string().optional()),
+  WHATSAPP_SEND_PER_MINUTE: z.preprocess(
+    emptyToUndefined,
+    z.string().optional(),
+  ),
   WHATSAPP_SEND_PER_DAY: z.preprocess(emptyToUndefined, z.string().optional()),
+  WHATSAPP_MEDIA_DIR: z.preprocess(emptyToUndefined, z.string().optional()),
+  WHISPER_MODEL: z.preprocess(emptyToUndefined, z.string().optional()),
+  WHISPER_BIN: z.preprocess(emptyToUndefined, z.string().optional()),
+  WHISPER_LANGUAGE: z.preprocess(emptyToUndefined, z.string().optional()),
+  FFMPEG_BIN: z.preprocess(emptyToUndefined, z.string().optional()),
 });
 
 export const parseEnv = (input: Record<string, unknown>) => {

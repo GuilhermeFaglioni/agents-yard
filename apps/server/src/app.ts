@@ -81,7 +81,6 @@ import { canManageAgent } from './agent-permissions';
 import type { createAuth } from './auth';
 import type { FileOperation } from './machines/hub';
 import { MachineFileError } from './machines/hub';
-import { registerWhatsappRoutes, type WhatsappRouteDeps } from './whatsapp/routes';
 import {
   mcpPrincipalFrom,
   mcpSessionFor,
@@ -99,6 +98,10 @@ import {
 } from './search';
 import { decryptSecret, encryptSecret, secretNames } from './secrets';
 import { importSkillDirectory, importSkillZip } from './skills/import';
+import {
+  registerWhatsappRoutes,
+  type WhatsappRouteDeps,
+} from './whatsapp/routes';
 import { registerWorkflowRoutes, type WorkflowEngine } from './workflow-routes';
 
 type Auth = ReturnType<typeof createAuth>;
@@ -6839,7 +6842,13 @@ export function createApp({
     registerPushRoutes(app as never, { db, requireOrg, HttpError }, push);
   registerWhatsappRoutes(
     app as never,
-    { db, requireOwner, HttpError, publish: publishTeamEvent },
+    {
+      db,
+      requireOwner,
+      HttpError,
+      publish: publishTeamEvent,
+      embedder: semanticEmbedder,
+    },
     whatsapp,
   );
   registerWorkflowRoutes(app, { engine, requireOrg, requireOwner, HttpError });

@@ -26,7 +26,11 @@ export function classifyWhatsappAttention(text: string): WhatsappAttention[] {
   const sentences = clean.split(/(?<=[.!?\n])\s+/);
   if (
     clean.includes('?') ||
-    sentences.some((s) => QUESTION_START.test(s) && /[?]|\b(me (diz|fala|avisa|confirma)|por favor)\b/iu.test(s))
+    sentences.some(
+      (s) =>
+        QUESTION_START.test(s) &&
+        /[?]|\b(me (diz|fala|avisa|confirma)|por favor)\b/iu.test(s),
+    )
   )
     found.add('question');
   if (COMPLAINT.test(clean)) found.add('complaint');

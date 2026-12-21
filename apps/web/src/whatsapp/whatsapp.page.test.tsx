@@ -1,12 +1,12 @@
 import '../testDom';
 import { afterEach, describe, expect, it, mock } from 'bun:test';
 import { Harness, T } from '../testShell';
-import { previewLabel } from './model';
 import { WhatsappDigestCard } from './DigestCard';
+import { previewLabel } from './model';
 import type {
-  WhatsappDigestDTO,
   WhatsappApi,
   WhatsappConversationDTO,
+  WhatsappDigestDTO,
   WhatsappMessageDTO,
 } from './types';
 import { WhatsappView } from './WhatsappPage';
@@ -51,7 +51,9 @@ const message = (
   deletedAt: null,
   ...over,
 });
-const digestOf = (over: Partial<WhatsappDigestDTO> = {}): WhatsappDigestDTO => ({
+const digestOf = (
+  over: Partial<WhatsappDigestDTO> = {},
+): WhatsappDigestDTO => ({
   date: '2026-12-18',
   timeZone: 'America/Sao_Paulo',
   digestHour: 20,
@@ -67,7 +69,12 @@ const digestOf = (over: Partial<WhatsappDigestDTO> = {}): WhatsappDigestDTO => (
       unanswered: true,
       lastAt: '2026-12-18T15:00:00.000Z',
       attention: [
-        { messageId: 'm9', reasons: ['quote'], preview: 'Pode mandar o orçamento?', at: '2026-12-18T15:00:00.000Z' },
+        {
+          messageId: 'm9',
+          reasons: ['quote'],
+          preview: 'Pode mandar o orçamento?',
+          at: '2026-12-18T15:00:00.000Z',
+        },
       ],
     },
   ],
@@ -115,10 +122,11 @@ function api(over: Partial<WhatsappApi> = {}): WhatsappApi {
       ],
     }),
     markRead: async () => {},
-    updateConversation: async (_o, id, patch) => ({
-      ...conversation({ id }),
-      ...patch,
-    }) as WhatsappConversationDTO,
+    updateConversation: async (_o, id, patch) =>
+      ({
+        ...conversation({ id }),
+        ...patch,
+      }) as WhatsappConversationDTO,
     send: async (_o, conversationId, input) => ({
       id: 'x1',
       conversationId,
@@ -137,6 +145,27 @@ function api(over: Partial<WhatsappApi> = {}): WhatsappApi {
     agents: async () => [{ id: 'a1', name: 'Yardie' }],
     digest: async () => digestOf(),
     setDigestHour: async () => {},
+    sendMedia: async (_o, conversationId, input) => ({
+      id: 'x2',
+      conversationId,
+      kind: 'media',
+      body: input.caption ?? '',
+      media: {
+        kind: 'image',
+        mime: input.mime,
+        fileName: input.fileName,
+        size: 3,
+      },
+      status: 'scheduled',
+      origin: 'member',
+      agentId: null,
+      approvalId: null,
+      scheduledAt: '2026-12-18T15:00:00.000Z',
+      sentAt: null,
+      errorCode: null,
+    }),
+    search: async () => [],
+    mediaUrl: (_o, id) => `/media/${id}`,
     ...over,
   };
 }
@@ -263,19 +292,30 @@ describe('WhatsApp · fatia 2 · tela (GUI-54)', () => {
       throw Object.assign(new Error('limit'), { code: 'rate_limited' });
     });
     const box = await open(api({ send }));
-    fireEvent.click(screen.getByRole('button', { name: T('whatsappSchedule') }));
+    fireEvent.click(
+      screen.getByRole('button', { name: T('whatsappSchedule') }),
+    );
     const when = screen.getByLabelText(T('whatsappScheduleAt'));
     const future = new Date(Date.now() + 86_400_000);
-    const local = new Date(future.getTime() - future.getTimezoneOffset() * 60_000)
+    const local = new Date(
+      future.getTime() - future.getTimezoneOffset() * 60_000,
+    )
       .toISOString()
       .slice(0, 16);
     fireEvent.change(when, { target: { value: local } });
     fireEvent.change(box, { target: { value: 'lembrete' } });
-    fireEvent.click(screen.getByRole('button', { name: T('whatsappScheduleSend') }));
+    fireEvent.click(
+      screen.getByRole('button', { name: T('whatsappScheduleSend') }),
+    );
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     expect(
-      (send.mock.calls[0] as unknown as [string, string, { scheduledAt?: string }])[2]
-        .scheduledAt,
+      (
+        send.mock.calls[0] as unknown as [
+          string,
+          string,
+          { scheduledAt?: string },
+        ]
+      )[2].scheduledAt,
     ).toMatch(/^\d{4}-/);
     expect(await screen.findByText(T('whatsappRateLimited'))).toBeTruthy();
   });
@@ -312,19 +352,31 @@ describe('WhatsApp · fatia 2 · tela (GUI-54)', () => {
         ],
       }),
     );
-    expect(await screen.findByText(T('whatsappAgentAnswers', { name: 'Yardie' }))).toBeTruthy();
-    expect(screen.getByText(new RegExp(T('whatsappOutbox_pending_approval')))).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: T('whatsappCancelSend') }));
+    expect(
+      await screen.findByText(T('whatsappAgentAnswers', { name: 'Yardie' })),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(new RegExp(T('whatsappOutbox_pending_approval'))),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole('button', { name: T('whatsappCancelSend') }),
+    );
     await waitFor(() => expect(cancelOutbox).toHaveBeenCalledWith('o1', 'x9'));
     fireEvent.change(screen.getByLabelText(T('whatsappAccess')), {
       target: { value: 'auto' },
     });
     await waitFor(() =>
-      expect(updateConversation).toHaveBeenCalledWith('o1', 'c1', { agentAccess: 'auto' }),
+      expect(updateConversation).toHaveBeenCalledWith('o1', 'c1', {
+        agentAccess: 'auto',
+      }),
     );
-    fireEvent.click(screen.getByRole('button', { name: T('whatsappTakeOver') }));
+    fireEvent.click(
+      screen.getByRole('button', { name: T('whatsappTakeOver') }),
+    );
     await waitFor(() =>
-      expect(updateConversation).toHaveBeenCalledWith('o1', 'c1', { ownerKind: 'me' }),
+      expect(updateConversation).toHaveBeenCalledWith('o1', 'c1', {
+        ownerKind: 'me',
+      }),
     );
     fireEvent.change(screen.getByLabelText(T('whatsappOwner')), {
       target: { value: 'agent:a1' },
@@ -348,7 +400,12 @@ describe('WhatsApp · fatia 3 · tela (GUI-55)', () => {
         setDigestHour,
         messages: async () => ({
           conversation: conversation(),
-          messages: [message('m1', { body: 'Quanto custa?', attention: ['question', 'quote'] })],
+          messages: [
+            message('m1', {
+              body: 'Quanto custa?',
+              attention: ['question', 'quote'],
+            }),
+          ],
         }),
       }),
     );
@@ -359,7 +416,9 @@ describe('WhatsApp · fatia 3 · tela (GUI-55)', () => {
     expect(await screen.findByText(T('whatsappAttention_quote'))).toBeTruthy();
     fireEvent.click(screen.getByLabelText(T('whatsappPrivate')));
     await waitFor(() =>
-      expect(updateConversation).toHaveBeenCalledWith('o1', 'c1', { isPrivate: true }),
+      expect(updateConversation).toHaveBeenCalledWith('o1', 'c1', {
+        isPrivate: true,
+      }),
     );
   });
 
@@ -386,5 +445,132 @@ describe('WhatsApp · fatia 3 · tela (GUI-55)', () => {
     );
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByText(T('whatsappDigestTitle'))).toBeNull();
+  });
+});
+
+describe('WhatsApp · fatia 4 · tela (GUI-56)', () => {
+  const withMedia = (over: Partial<WhatsappApi> = {}) =>
+    api({
+      messages: async () => ({
+        conversation: conversation(),
+        messages: [
+          message('p1', {
+            kind: 'image',
+            body: 'olha a planta',
+            media: {
+              status: 'stored',
+              mime: 'image/jpeg',
+              fileName: null,
+              size: 2048,
+            },
+          }),
+          message('a1', {
+            kind: 'audio',
+            body: '',
+            media: {
+              status: 'stored',
+              mime: 'audio/ogg',
+              fileName: null,
+              size: 9000,
+            },
+            transcript: 'chego às oito com o pedreiro',
+            transcriptStatus: 'done',
+          }),
+          message('a2', {
+            kind: 'audio',
+            body: '',
+            media: {
+              status: 'pending',
+              mime: 'audio/ogg',
+              fileName: null,
+              size: 10,
+            },
+            transcriptStatus: 'pending',
+          }),
+          message('d1', {
+            kind: 'document',
+            body: 'contrato.pdf',
+            media: {
+              status: 'stored',
+              mime: 'application/pdf',
+              fileName: 'contrato.pdf',
+              size: 123456,
+            },
+          }),
+        ],
+      }),
+      ...over,
+    });
+
+  it('A2/A3: mostra a foto, o áudio com a transcrição e o documento para baixar', async () => {
+    mount(withMedia());
+    fireEvent.click(await screen.findByRole('button', { name: /Ana Souza/ }));
+    const img = (await screen.findByRole('img', {
+      name: 'olha a planta',
+    })) as HTMLImageElement;
+    expect(img.getAttribute('src')).toBe('/media/p1');
+    expect(screen.getByText('chego às oito com o pedreiro')).toBeDefined();
+    expect(screen.getByText(T('whatsappTranscribing'))).toBeDefined();
+    expect(screen.getByText(T('whatsappMediaPending'))).toBeDefined();
+    const doc = screen.getByRole('link', { name: /contrato\.pdf/ });
+    expect(doc.getAttribute('href')).toBe('/media/d1');
+    expect(document.querySelector('audio')?.getAttribute('src')).toBe(
+      '/media/a1',
+    );
+  });
+
+  it('A5: anexa uma imagem e envia com a legenda', async () => {
+    const sendMedia = mock(api().sendMedia);
+    mount(api({ sendMedia }));
+    fireEvent.click(await screen.findByRole('button', { name: /Ana Souza/ }));
+    const box = await screen.findByRole('textbox', {
+      name: T('whatsappMessage'),
+    });
+    const input = screen.getByTestId('wa-file') as HTMLInputElement;
+    const file = new File(['png'], 'recibo.png', { type: 'image/png' });
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(await screen.findByText('recibo.png')).toBeDefined();
+    fireEvent.change(box, { target: { value: 'segue o recibo' } });
+    fireEvent.click(screen.getByRole('button', { name: T('whatsappSend') }));
+    await waitFor(() => expect(sendMedia).toHaveBeenCalledTimes(1));
+    expect(sendMedia.mock.calls[0]?.[2]).toEqual({
+      fileName: 'recibo.png',
+      mime: 'image/png',
+      data: btoa('png'),
+      caption: 'segue o recibo',
+    });
+    await waitFor(() => expect(screen.queryByText('recibo.png')).toBeNull());
+  });
+
+  it('A6: a busca lista o trecho, marca nota de voz e abre a conversa', async () => {
+    const search = mock(async () => [
+      {
+        messageId: 'a1',
+        conversationId: 'c1',
+        conversationTitle: 'Ana Souza',
+        fromMe: false,
+        senderName: 'Ana',
+        kind: 'audio' as const,
+        snippet: 'chego às oito com o pedreiro',
+        fromTranscript: true,
+        sentAt: '2026-12-18T15:00:00.000Z',
+        score: 0.4,
+        match: 'semantic' as const,
+      },
+    ]);
+    mount(withMedia({ search }));
+    const field = await screen.findByRole('searchbox', {
+      name: T('whatsappSearch'),
+    });
+    fireEvent.change(field, { target: { value: 'pedreiro' } });
+    const results = await screen.findByRole('list', {
+      name: T('whatsappSearchResults'),
+    });
+    expect(within(results).getByText(T('whatsappFromVoice'))).toBeDefined();
+    expect(search.mock.calls[0]).toEqual(['o1', 'pedreiro'] as never);
+    fireEvent.click(within(results).getByRole('button', { name: /Ana Souza/ }));
+    expect(
+      await screen.findByRole('textbox', { name: T('whatsappMessage') }),
+    ).toBeDefined();
   });
 });

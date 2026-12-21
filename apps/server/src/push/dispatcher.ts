@@ -352,7 +352,10 @@ export function createPushDispatcher(deps: {
       .from(schema.whatsappMessages)
       .innerJoin(
         schema.whatsappConversations,
-        eq(schema.whatsappConversations.id, schema.whatsappMessages.conversationId),
+        eq(
+          schema.whatsappConversations.id,
+          schema.whatsappMessages.conversationId,
+        ),
       )
       .where(
         and(

@@ -33,9 +33,33 @@ it('R3: limites vêm do ambiente e valores inválidos caem no padrão', async ()
   const { whatsappLimitsFromEnv } = await import('./config');
   expect(whatsappLimitsFromEnv({})).toEqual({ perMinute: 6, perDay: 200 });
   expect(
-    whatsappLimitsFromEnv({ WHATSAPP_SEND_PER_MINUTE: '3', WHATSAPP_SEND_PER_DAY: '50' }),
+    whatsappLimitsFromEnv({
+      WHATSAPP_SEND_PER_MINUTE: '3',
+      WHATSAPP_SEND_PER_DAY: '50',
+    }),
   ).toEqual({ perMinute: 3, perDay: 50 });
   expect(
-    whatsappLimitsFromEnv({ WHATSAPP_SEND_PER_MINUTE: '0', WHATSAPP_SEND_PER_DAY: 'muitos' }),
+    whatsappLimitsFromEnv({
+      WHATSAPP_SEND_PER_MINUTE: '0',
+      WHATSAPP_SEND_PER_DAY: 'muitos',
+    }),
   ).toEqual({ perMinute: 6, perDay: 200 });
+});
+
+// WhatsApp · fatia 4 · R2, R3 (GUI-56): disco dos arquivos sempre; transcrição só com modelo.
+it('R3: sem WHISPER_MODEL não há transcritor; com ele, whisper.cpp local', async () => {
+  const { whatsappDepsFromEnv } = await import('./config');
+  const base = {
+    WHATSMIAU_URL: 'http://w',
+    WHATSMIAU_API_KEY: 'k',
+    BETTER_AUTH_URL: 'http://s',
+  };
+  const off = whatsappDepsFromEnv(base).deps;
+  expect(off?.media).toBeDefined();
+  expect(off?.transcriber).toBeNull();
+  const on = whatsappDepsFromEnv({
+    ...base,
+    WHISPER_MODEL: '/models/ggml-small.bin',
+  }).deps;
+  expect(on?.transcriber?.id).toBe('whisper.cpp:ggml-small.bin');
 });

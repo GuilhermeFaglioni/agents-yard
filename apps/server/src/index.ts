@@ -384,7 +384,13 @@ const whatsappWorker = whatsappConfig.deps
   ? startWhatsappWorker({
       db,
       provider: whatsappConfig.deps.provider,
-      ...(whatsappConfig.deps.limits ? { limits: whatsappConfig.deps.limits } : {}),
+      ...(whatsappConfig.deps.limits
+        ? { limits: whatsappConfig.deps.limits }
+        : {}),
+      ...(whatsappConfig.deps.media
+        ? { media: whatsappConfig.deps.media }
+        : {}),
+      transcriber: whatsappConfig.deps.transcriber ?? null,
       queue,
       events: engineEvents,
       publish: (event) => eventBus.publish(event),

@@ -2,34 +2,41 @@
  * WhatsApp · fatia 1 (docs/specs/whatsapp/01-pareamento-recebimento.md). Rotas do dono (R9) e o
  * webhook do provedor com token na URL (R6). O número é pessoal: tudo é só do dono da org.
  */
-import { type Db, schema } from '@agents-yard/db';
-import { eq } from 'drizzle-orm';
+import { type Db, newId, schema } from '@agents-yard/db';
 import {
   applyWhatsappEvents,
   buildWhatsappDigest,
-  isValidTimeZone,
-  localDateAndHour,
+  cancelWhatsappOutbox,
   deleteWhatsappInstance,
   ensureWhatsappInstance,
   findWhatsappInstanceByWebhook,
   getWhatsappConversation,
   getWhatsappInstance,
+  isValidTimeZone,
   listWhatsappConversations,
   listWhatsappMessages,
+  listWhatsappOutbox,
+  localDateAndHour,
   markWhatsappConversationRead,
   normalizeWhatsappWebhook,
-  setWhatsappInstanceStatus,
-  cancelWhatsappOutbox,
-  listWhatsappOutbox,
   queueWhatsappMessage,
+  searchWhatsappMessages,
+  setWhatsappInstanceStatus,
   updateWhatsappConversationSettings,
-  whatsappConversationDTO,
-  whatsappContactNotesFor,
+  WHATSAPP_MEDIA_MAX_BYTES,
+  type WhatsappMediaStore,
   WhatsappOutboxError,
   type WhatsappProvider,
   WhatsappProviderError,
   type WhatsappSendLimits,
+  type WhatsappTranscriber,
+  whatsappContactNotesFor,
+  whatsappConversationDTO,
+  whatsappMediaKey,
+  whatsappMediaKindOf,
 } from '@agents-yard/engine';
+import type { Embedder } from '@agents-yard/providers';
+import { and, eq } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { EventReference } from '../realtime/events';
@@ -42,13 +49,51 @@ export type WhatsappRouteDeps = {
   limits?: WhatsappSendLimits;
   /** GUI-54 (R5): pede ao worker para rodar a fila agora, sem esperar o próximo ciclo. */
   kick?: () => void;
+  /** GUI-56 (R2): onde ficam os arquivos; sem ele, nada é baixado nem enviado. */
+  media?: WhatsappMediaStore;
+  /** GUI-56 (R3): transcritor local; sem ele, áudio fica sem texto. */
+  transcriber?: WhatsappTranscriber | null;
 };
+
+/** GUI-56 (R5): tipos aceitos no envio pela tela. SVG e HTML ficam de fora (rodam script). */
+export const WHATSAPP_UPLOAD_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'video/mp4',
+  'audio/ogg',
+  'audio/mpeg',
+  'audio/mp4',
+  'application/pdf',
+  'text/plain',
+  'text/csv',
+  'application/zip',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+]);
+/** Mostrados dentro da página; o resto só baixa. */
+const INLINE_MIMES =
+  /^(image\/(jpeg|png|webp|gif)|audio\/[a-z0-9.+-]+|video\/(mp4|webm|3gpp))$/;
+const safeFileName = (name: string) =>
+  Array.from(name, (ch) =>
+    ch.charCodeAt(0) < 32 || '"\\/'.includes(ch) ? '_' : ch,
+  )
+    .join('')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120) || 'arquivo';
 
 type Kit = {
   db: Db;
   requireOwner(orgId: string, userId: string): Promise<{ id: string }>;
   HttpError: new (status: number, code: string, message: string) => Error;
   publish(event: EventReference): Promise<void>;
+  /** GUI-56 (R6): embedder da busca semântica. */
+  embedder?: Embedder;
 };
 
 export const WHATSAPP_WEBHOOK_MAX_BYTES = 1024 * 1024;
@@ -212,8 +257,14 @@ export function registerWhatsappRoutes(
       // GUI-55 (R5): mensagens que precisam do dono viram push (só ids).
       for (const item of result.attention.slice(0, MAX_CONVERSATION_EVENTS))
         await kit
-          .publish({ type: 'whatsapp.attention', orgId: instance.orgId, ...item })
-          .catch((error) => console.error('whatsapp attention publish failed', error));
+          .publish({
+            type: 'whatsapp.attention',
+            orgId: instance.orgId,
+            ...item,
+          })
+          .catch((error) =>
+            console.error('whatsapp attention publish failed', error),
+          );
       return c.json({ ok: true });
     },
   );
@@ -363,7 +414,13 @@ export function registerWhatsappRoutes(
       > | null;
       if (!body || typeof body !== 'object' || Array.isArray(body))
         throw new HttpError(400, 'invalid_body', 'Body must be an object');
-      const allowed = ['ownerKind', 'ownerAgentId', 'agentAccess', 'contactNotes', 'isPrivate'];
+      const allowed = [
+        'ownerKind',
+        'ownerAgentId',
+        'agentAccess',
+        'contactNotes',
+        'isPrivate',
+      ];
       if (body.isPrivate !== undefined && typeof body.isPrivate !== 'boolean')
         throw new HttpError(400, 'invalid_body', 'Invalid isPrivate');
       if (Object.keys(body).some((key) => !allowed.includes(key)))
@@ -386,15 +443,28 @@ export function registerWhatsappRoutes(
       )
         throw new HttpError(400, 'invalid_body', 'Invalid ownerAgentId');
       const ownerKind = pick('ownerKind', ['none', 'me', 'agent'] as const);
-      const agentAccess = pick('agentAccess', ['none', 'approval', 'auto'] as const);
+      const agentAccess = pick('agentAccess', [
+        'none',
+        'approval',
+        'auto',
+      ] as const);
       const updated = await outboxCall(() =>
-        updateWhatsappConversationSettings(db, orgId, c.req.param('conversationId'), {
-          ...(ownerKind ? { ownerKind } : {}),
-          ...(ownerAgentId !== undefined ? { ownerAgentId } : {}),
-          ...(agentAccess ? { agentAccess } : {}),
-          ...(notes !== undefined ? { contactNotes: notes as string | null } : {}),
-          ...(typeof body.isPrivate === 'boolean' ? { isPrivate: body.isPrivate } : {}),
-        }),
+        updateWhatsappConversationSettings(
+          db,
+          orgId,
+          c.req.param('conversationId'),
+          {
+            ...(ownerKind ? { ownerKind } : {}),
+            ...(ownerAgentId !== undefined ? { ownerAgentId } : {}),
+            ...(agentAccess ? { agentAccess } : {}),
+            ...(notes !== undefined
+              ? { contactNotes: notes as string | null }
+              : {}),
+            ...(typeof body.isPrivate === 'boolean'
+              ? { isPrivate: body.isPrivate }
+              : {}),
+          },
+        ),
       );
       await announce(orgId, [updated.id], false);
       return c.json({ conversation: whatsappConversationDTO(updated) });
@@ -437,12 +507,153 @@ export function registerWhatsappRoutes(
     },
   );
 
+  // GUI-56 (R5): imagem, documento ou áudio pela tela, em JSON com base64 (até 16 MiB).
+  app.post(
+    '/api/orgs/:orgId/whatsapp/conversations/:conversationId/media',
+    bodyLimit({
+      maxSize: Math.ceil((WHATSAPP_MEDIA_MAX_BYTES * 4) / 3) + 64 * 1024,
+      onError: () => {
+        throw new HttpError(
+          413,
+          'media_too_large',
+          'File is larger than 16 MiB',
+        );
+      },
+    }),
+    async (c) => {
+      const { orgId, memberId } = await ownerMember(c);
+      const store = configured().media;
+      if (!store)
+        throw new HttpError(
+          503,
+          'media_unconfigured',
+          'WhatsApp media is not configured',
+        );
+      const body = (await c.req.json().catch(() => null)) as {
+        fileName?: unknown;
+        mime?: unknown;
+        data?: unknown;
+        caption?: unknown;
+      } | null;
+      if (
+        !body ||
+        typeof body.data !== 'string' ||
+        typeof body.mime !== 'string'
+      )
+        throw new HttpError(
+          400,
+          'invalid_body',
+          'fileName, mime and data are required',
+        );
+      const mime = body.mime.split(';')[0]!.trim().toLowerCase();
+      if (!WHATSAPP_UPLOAD_MIMES.has(mime))
+        throw new HttpError(
+          415,
+          'unsupported_media',
+          'This file type cannot be sent',
+        );
+      const data = new Uint8Array(
+        Buffer.from(body.data.replace(/^data:[^,]*,/, ''), 'base64'),
+      );
+      if (!data.byteLength)
+        throw new HttpError(400, 'invalid_media', 'Empty file');
+      if (data.byteLength > WHATSAPP_MEDIA_MAX_BYTES)
+        throw new HttpError(
+          413,
+          'media_too_large',
+          'File is larger than 16 MiB',
+        );
+      const conversation = await getWhatsappConversation(
+        db,
+        orgId,
+        c.req.param('conversationId'),
+      );
+      if (!conversation)
+        throw new HttpError(404, 'not_found', 'Conversation not found');
+      const fileName = safeFileName(
+        typeof body.fileName === 'string' ? body.fileName : '',
+      );
+      const key = whatsappMediaKey(orgId, newId());
+      await store.put(key, data);
+      const queued = await outboxCall(() =>
+        queueWhatsappMessage(db, {
+          orgId,
+          conversationId: conversation.id,
+          text: typeof body.caption === 'string' ? body.caption : '',
+          origin: 'member',
+          memberId,
+          media: {
+            key,
+            kind: whatsappMediaKindOf(mime),
+            mime,
+            fileName,
+            size: data.byteLength,
+          },
+          ...(deps?.limits ? { limits: deps.limits } : {}),
+        }),
+      ).catch(async (error) => {
+        await store.remove(key);
+        throw error;
+      });
+      deps?.kick?.();
+      await announce(orgId, [queued.conversationId], false);
+      return c.json({ outbox: queued }, 201);
+    },
+  );
+
+  // GUI-56 (R2): o arquivo de uma mensagem, só para o dono.
+  app.get('/api/orgs/:orgId/whatsapp/messages/:messageId/media', async (c) => {
+    const orgId = await owner(c);
+    const m = schema.whatsappMessages;
+    const [row] = await db
+      .select()
+      .from(m)
+      .where(and(eq(m.orgId, orgId), eq(m.id, c.req.param('messageId'))));
+    const store = deps?.media;
+    if (!row || row.mediaStatus !== 'stored' || !row.mediaKey || !store)
+      throw new HttpError(404, 'not_found', 'Media not found');
+    const data = await store.get(row.mediaKey);
+    if (!data) throw new HttpError(404, 'not_found', 'Media not found');
+    const mime = row.mediaMime ?? 'application/octet-stream';
+    const inline = INLINE_MIMES.test(mime);
+    const name = safeFileName(row.mediaFileName ?? `whatsapp-${row.kind}`);
+    return new Response(Buffer.from(data), {
+      headers: {
+        'content-type': inline ? mime : 'application/octet-stream',
+        'content-length': String(data.byteLength),
+        'content-disposition': `${inline ? 'inline' : 'attachment'}; filename="${name}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': "default-src 'none'; sandbox",
+        'cache-control': 'private, max-age=3600',
+      },
+    });
+  });
+
+  // GUI-56 (R6): busca por assunto (sem conversas privadas) e por palavra (todas, só no banco).
+  app.get('/api/orgs/:orgId/whatsapp/search', async (c) => {
+    const orgId = await owner(c);
+    const query = (c.req.query('q') ?? '').trim();
+    if (query.length < 2) return c.json({ results: [] });
+    return c.json({
+      results: await searchWhatsappMessages(db, kit.embedder ?? null, {
+        orgId,
+        query,
+        limit: 20,
+        includePrivate: true,
+      }),
+    });
+  });
+
   app.get(
     '/api/orgs/:orgId/whatsapp/conversations/:conversationId/outbox',
     async (c) => {
       const orgId = await owner(c);
       return c.json({
-        outbox: await listWhatsappOutbox(db, orgId, c.req.param('conversationId')),
+        outbox: await listWhatsappOutbox(
+          db,
+          orgId,
+          c.req.param('conversationId'),
+        ),
       });
     },
   );
@@ -462,14 +673,19 @@ export function registerWhatsappRoutes(
       .select({ timezone: schema.organizations.timezone })
       .from(schema.organizations)
       .where(eq(schema.organizations.id, orgId));
-    return org?.timezone && isValidTimeZone(org.timezone) ? org.timezone : 'UTC';
+    return org?.timezone && isValidTimeZone(org.timezone)
+      ? org.timezone
+      : 'UTC';
   };
   app.get('/api/orgs/:orgId/whatsapp/digest', async (c) => {
     const orgId = await owner(c);
     const timeZone = await orgTimeZone(orgId);
     const now = localDateAndHour(new Date(), timeZone);
     const date = c.req.query('date') ?? now.date;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`)))
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      Number.isNaN(Date.parse(`${date}T00:00:00Z`))
+    )
       throw new HttpError(400, 'invalid_date', 'Date must be YYYY-MM-DD');
     const instance = await getWhatsappInstance(db, orgId);
     const digestHour = instance?.digestHour ?? 20;
@@ -483,16 +699,24 @@ export function registerWhatsappRoutes(
 
   app.patch('/api/orgs/:orgId/whatsapp/settings', async (c) => {
     const orgId = await owner(c);
-    const body = (await c.req.json().catch(() => null)) as { digestHour?: unknown } | null;
+    const body = (await c.req.json().catch(() => null)) as {
+      digestHour?: unknown;
+    } | null;
     const hour = body?.digestHour;
-    if (typeof hour !== 'number' || !Number.isInteger(hour) || hour < 0 || hour > 23)
+    if (
+      typeof hour !== 'number' ||
+      !Number.isInteger(hour) ||
+      hour < 0 ||
+      hour > 23
+    )
       throw new HttpError(400, 'invalid_body', 'digestHour must be 0 to 23');
     const [updated] = await db
       .update(schema.whatsappInstances)
       .set({ digestHour: hour, updatedAt: new Date() })
       .where(eq(schema.whatsappInstances.orgId, orgId))
       .returning({ digestHour: schema.whatsappInstances.digestHour });
-    if (!updated) throw new HttpError(404, 'not_found', 'WhatsApp is not connected');
+    if (!updated)
+      throw new HttpError(404, 'not_found', 'WhatsApp is not connected');
     return c.json(updated);
   });
 }
