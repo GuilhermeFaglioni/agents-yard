@@ -315,7 +315,7 @@ export function Sidebar(p: SidebarProps) {
             label: t('myDayNav'),
             icon: (
               <span className="hash" aria-hidden="true">
-                ☀
+                <Sun size={16} aria-hidden="true" />
               </span>
             ),
           })}

@@ -741,14 +741,12 @@
   width: 100%;
   padding-left: 34px;
 }
-.ay-search::before {
-  content: "⌕";
+.ay-search-ico {
   position: absolute;
   left: 12px;
   top: 50%;
-  transform: translateY(-52%);
+  transform: translateY(-50%);
   color: var(--ay-fg-muted);
-  font-size: var(--ay-text-md);
   pointer-events: none;
 }
 .ay-cat-gal {

@@ -1,4 +1,4 @@
-import { ListTree, TriangleAlert } from 'lucide-react';
+import { CircleCheck, ListTree, TriangleAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TaskDTO } from '../chat/types';
 import {
@@ -166,7 +166,7 @@ export function TaskBoard({
       <div className="ay-scroll">
         <div className="ay-state">
           <div className="big" aria-hidden="true">
-            ✓
+            <CircleCheck size={30} aria-hidden="true" />
           </div>
           <h3>{t('tasksEmptyTitle')}</h3>
           <p>{t('tasksEmptyBody')}</p>
