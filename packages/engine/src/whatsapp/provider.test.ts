@@ -184,3 +184,60 @@ describe('fake provider', () => {
     expect(await fake.status('ay-o1')).toBe('disconnected');
   });
 });
+
+// WhatsApp · fatia 2 · A1 (R4): envio de texto e confirmação de leitura no whatsmiau.
+describe('whatsmiau provider · envio (GUI-54)', () => {
+  it('A1: sendText manda number, text e delay e lê o id devolvido', async () => {
+    const { calls, fetch } = recorder({
+      'POST /v1/message/sendText/ay-x': {
+        body: { key: { id: 'WAID1', remoteJid: '5511@s.whatsapp.net' } },
+      },
+      'POST /v1/chat/markMessageAsRead/ay-x': { body: { ok: true } },
+    });
+    const provider = createWhatsmiauProvider({
+      baseUrl: 'http://wm:8081/',
+      apiKey: 'k',
+      fetch,
+    });
+    expect(
+      await provider.sendText('ay-x', {
+        jid: '5511@s.whatsapp.net',
+        text: 'oi',
+        delayMs: 1500,
+      }),
+    ).toEqual({ id: 'WAID1' });
+    await provider.markRead('ay-x', {
+      jid: '5511@s.whatsapp.net',
+      ids: ['A', 'B'],
+    });
+    expect(calls.map((c) => [c.method, new URL(c.url).pathname, c.headers.apikey])).toEqual([
+      ['POST', '/v1/message/sendText/ay-x', 'k'],
+      ['POST', '/v1/chat/markMessageAsRead/ay-x', 'k'],
+    ]);
+    expect(calls[0]?.body).toEqual({
+      number: '5511@s.whatsapp.net',
+      text: 'oi',
+      delay: 1500,
+    });
+    expect(calls[1]?.body).toEqual({
+      readMessages: [
+        { remoteJid: '5511@s.whatsapp.net', fromMe: false, id: 'A' },
+        { remoteJid: '5511@s.whatsapp.net', fromMe: false, id: 'B' },
+      ],
+    });
+  });
+
+  it('A1: resposta sem id vira erro do provedor', async () => {
+    const { fetch } = recorder({
+      'POST /v1/message/sendText/ay-x': { body: { status: 'PENDING' } },
+    });
+    const provider = createWhatsmiauProvider({
+      baseUrl: 'http://wm:8081',
+      apiKey: 'k',
+      fetch,
+    });
+    await expect(
+      provider.sendText('ay-x', { jid: '1@s.whatsapp.net', text: 'oi' }),
+    ).rejects.toThrow('did not return a message id');
+  });
+});

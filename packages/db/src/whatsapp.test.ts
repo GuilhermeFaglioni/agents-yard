@@ -91,3 +91,58 @@ it('A2: cria as quatro tabelas com unicidade por org e valores válidos', async 
     await db.$client.close();
   }
 });
+
+// WhatsApp · fatia 2 · R1 (GUI-54): dono da conversa, acesso dos agentes e fila de envio.
+it('R1: dono e acesso com padrão rígido e a fila de envio valida estado e origem', async () => {
+  const db = await createTestDb();
+  try {
+    await db.execute(
+      sql`insert into organizations (id, name, slug) values ('o1','Org1','org1')`,
+    );
+    await db.execute(
+      sql`insert into whatsapp_conversations (id, org_id, jid) values ('c1','o1','5511@s.whatsapp.net')`,
+    );
+    expect(
+      await rows(
+        db,
+        sql`select owner_kind, owner_agent_id, agent_access from whatsapp_conversations`,
+      ),
+    ).toEqual([{ owner_kind: 'none', owner_agent_id: null, agent_access: 'none' }]);
+    // Dono agente sem agente, ou agente com dono "me", são recusados.
+    expect(
+      await fails(
+        db,
+        sql`update whatsapp_conversations set owner_kind = 'agent' where id = 'c1'`,
+      ),
+    ).toBe(true);
+    expect(
+      await fails(
+        db,
+        sql`update whatsapp_conversations set agent_access = 'always' where id = 'c1'`,
+      ),
+    ).toBe(true);
+    await db.execute(
+      sql`insert into whatsapp_outbox (id, org_id, conversation_id, body, status, origin) values ('x1','o1','c1','oi','scheduled','member')`,
+    );
+    expect(
+      await fails(
+        db,
+        sql`insert into whatsapp_outbox (id, org_id, conversation_id, body, status, origin) values ('x2','o1','c1','oi','queued','member')`,
+      ),
+    ).toBe(true);
+    expect(
+      await fails(
+        db,
+        sql`insert into whatsapp_outbox (id, org_id, conversation_id, body, status, origin) values ('x3','o1','c1',${'a'.repeat(4097)},'scheduled','agent')`,
+      ),
+    ).toBe(true);
+    expect(
+      await fails(
+        db,
+        sql`update whatsapp_contacts set notes = ${'a'.repeat(2001)}`,
+      ),
+    ).toBe(false);
+  } finally {
+    await db.$client.close();
+  }
+});

@@ -1684,12 +1684,18 @@ export const whatsappContacts = pgTable(
     jid: text('jid').notNull(),
     name: text('name'),
     pushName: text('push_name'),
+    /** Memória do contato (GUI-54), editada pelo dono e lida pelo agente. */
+    notes: text('notes'),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
   (table) => [
     unique('whatsapp_contacts_org_jid_unique').on(table.orgId, table.jid),
+    check(
+      'whatsapp_contacts_notes_check',
+      sql`${table.notes} is null or char_length(${table.notes}) <= 2000`,
+    ),
   ],
 );
 export const whatsappConversations = pgTable(
@@ -1705,10 +1711,27 @@ export const whatsappConversations = pgTable(
     unreadCount: integer('unread_count').notNull().default(0),
     lastMessageAt: timestamp('last_message_at', { withTimezone: true }),
     lastMessagePreview: text('last_message_preview'),
+    /** GUI-54: quem responde a conversa e até onde os agentes chegam. */
+    ownerKind: text('owner_kind').notNull().default('none'),
+    ownerAgentId: text('owner_agent_id').references(() => agents.id, {
+      onDelete: 'set null',
+    }),
+    agentAccess: text('agent_access').notNull().default('none'),
+    replyDueAt: timestamp('reply_due_at', { withTimezone: true }),
+    repliedThrough: timestamp('replied_through', { withTimezone: true }),
     createdAt: createdAt(),
   },
   (table) => [
     unique('whatsapp_conversations_org_jid_unique').on(table.orgId, table.jid),
+    check(
+      'whatsapp_conversations_owner_check',
+      sql`${table.ownerKind} in ('none', 'me', 'agent') and (${table.ownerKind} = 'agent') = (${table.ownerAgentId} is not null)`,
+    ),
+    check(
+      'whatsapp_conversations_access_check',
+      sql`${table.agentAccess} in ('none', 'approval', 'auto')`,
+    ),
+    index('whatsapp_conversations_reply_due_index').on(table.replyDueAt),
     index('whatsapp_conversations_recent_index').on(
       table.orgId,
       table.lastMessageAt,
@@ -1766,6 +1789,66 @@ export const whatsappMessages = pgTable(
     check(
       'whatsapp_messages_body_check',
       sql`char_length(${table.body}) <= 8000`,
+    ),
+  ],
+);
+
+/** GUI-54: fila de envios do WhatsApp (dono e agentes), com aprovação e agendamento. */
+export const whatsappOutbox = pgTable(
+  'whatsapp_outbox',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => whatsappConversations.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull().default('text'),
+    body: text('body').notNull().default(''),
+    status: text('status').notNull(),
+    origin: text('origin').notNull(),
+    memberId: text('member_id').references(() => members.id, {
+      onDelete: 'set null',
+    }),
+    agentId: text('agent_id').references(() => agents.id, {
+      onDelete: 'set null',
+    }),
+    runId: text('run_id').references(() => agentRuns.id, {
+      onDelete: 'set null',
+    }),
+    approvalId: text('approval_id').references(() => approvals.id, {
+      onDelete: 'set null',
+    }),
+    scheduledAt: timestamp('scheduled_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+    providerMessageId: text('provider_message_id'),
+    errorCode: text('error_code'),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index('whatsapp_outbox_due_index').on(
+      table.status,
+      table.scheduledAt,
+    ),
+    index('whatsapp_outbox_sent_index').on(table.orgId, table.sentAt),
+    check(
+      'whatsapp_outbox_kind_check',
+      sql`${table.kind} in ('text', 'read')`,
+    ),
+    check(
+      'whatsapp_outbox_status_check',
+      sql`${table.status} in ('pending_approval', 'scheduled', 'sending', 'sent', 'failed', 'canceled')`,
+    ),
+    check(
+      'whatsapp_outbox_origin_check',
+      sql`${table.origin} in ('member', 'agent')`,
+    ),
+    check(
+      'whatsapp_outbox_body_check',
+      sql`char_length(${table.body}) <= 4096`,
     ),
   ],
 );
