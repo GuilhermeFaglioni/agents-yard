@@ -9688,6 +9688,18 @@ describe('exclusão de agente e canal sem corpo JSON', () => {
     );
     expect(response.status).toBe(404);
   });
+  it('POST connect/logout do WhatsApp sem content-type chega à rota (não 415)', async () => {
+    const { db, app } = await fixture();
+    const owner = await createTestSession(db);
+    const { orgId } = await addMemberChannel(db, owner.user.id);
+    for (const action of ['connect', 'logout']) {
+      const response = await app.request(`/api/orgs/${orgId}/whatsapp/${action}`, {
+        method: 'POST',
+        headers: { cookie: owner.cookie, origin: 'http://localhost:3000' },
+      });
+      expect(response.status, action).not.toBe(415);
+    }
+  });
   it('DELETE de agente sem content-type chega à rota (404 para id inexistente, não 415)', async () => {
     const { db, app } = await fixture();
     const owner = await createTestSession(db);
