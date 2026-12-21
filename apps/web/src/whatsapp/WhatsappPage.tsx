@@ -42,7 +42,6 @@ import type {
 } from './types';
 
 const route = getRouteApi('/app/whatsapp');
-const HOURS = Array.from({ length: 24 }, (_, i) => i);
 
 export function WhatsappPage() {
   const { api, me } = route.useRouteContext();
@@ -476,6 +475,8 @@ function Thread({
     </>
   );
 }
+
+const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 
 /** GUI-55 (R8): hora em que o resumo do dia aparece no "Meu dia". */
 function DigestHour({ api, orgId }: { api: WhatsappApi; orgId: string }) {
