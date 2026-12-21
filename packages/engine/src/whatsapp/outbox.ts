@@ -280,6 +280,8 @@ export async function updateWhatsappConversationSettings(
     ownerAgentId?: string | null;
     agentAccess?: WhatsappAgentAccess;
     contactNotes?: string | null;
+    /** GUI-55 (R2): privada desliga os agentes e fica fora de tudo que vai ao modelo. */
+    isPrivate?: boolean;
   },
 ) {
   return db.transaction(async (tx) => {
@@ -290,7 +292,16 @@ export async function updateWhatsappConversationSettings(
       .where(and(eq(c.orgId, orgId), eq(c.id, conversationId)))
       .for('update');
     if (!current) throw new WhatsappOutboxError('not_found', 'Conversation not found');
-    const ownerKind = patch.ownerKind ?? (current.ownerKind as WhatsappOwnerKind);
+    const isPrivate = patch.isPrivate ?? current.isPrivate;
+    if (isPrivate && (patch.ownerKind === 'agent' || (patch.agentAccess && patch.agentAccess !== 'none')))
+      throw new WhatsappOutboxError(
+        'invalid_owner',
+        'A private conversation cannot be opened to agents',
+      );
+    const ownerKind =
+      isPrivate && current.ownerKind === 'agent' && patch.ownerKind === undefined
+        ? 'me'
+        : (patch.ownerKind ?? (current.ownerKind as WhatsappOwnerKind));
     if (!['none', 'me', 'agent'].includes(ownerKind))
       throw new WhatsappOutboxError('invalid_owner', 'Invalid owner');
     let ownerAgentId: string | null =
@@ -313,8 +324,9 @@ export async function updateWhatsappConversationSettings(
       if (!agent) throw new WhatsappOutboxError('invalid_owner', 'Agent not found');
       ownerAgentId = agent.id;
     }
-    let agentAccess =
-      patch.agentAccess ?? (current.agentAccess as WhatsappAgentAccess);
+    let agentAccess = isPrivate
+      ? 'none'
+      : (patch.agentAccess ?? (current.agentAccess as WhatsappAgentAccess));
     if (!['none', 'approval', 'auto'].includes(agentAccess))
       throw new WhatsappOutboxError('invalid_owner', 'Invalid access');
     if (current.isGroup && agentAccess === 'auto') agentAccess = 'approval';
@@ -336,6 +348,7 @@ export async function updateWhatsappConversationSettings(
         ownerKind,
         ownerAgentId,
         agentAccess,
+        isPrivate,
         ...(ownerKind !== 'agent' || takenBack ? { replyDueAt: null } : {}),
         ...(ownerKind === 'agent' && current.ownerKind !== 'agent'
           ? { repliedThrough: current.lastMessageAt }
@@ -370,7 +383,7 @@ export async function updateWhatsappConversationSettings(
   });
 }
 
-export async function whatsappContactNotes(db: Reader, orgId: string, jid: string) {
+export async function whatsappContactNotesFor(db: Reader, orgId: string, jid: string) {
   const [row] = await db
     .select({ notes: schema.whatsappContacts.notes })
     .from(schema.whatsappContacts)
@@ -568,7 +581,7 @@ export async function processWhatsappAgentReplies(deps: {
   const due = await db
     .select({ id: c.id })
     .from(c)
-    .where(and(eq(c.ownerKind, 'agent'), lte(c.replyDueAt, now)))
+    .where(and(eq(c.ownerKind, 'agent'), eq(c.isPrivate, false), lte(c.replyDueAt, now)))
     .limit(20);
   const taskIds: string[] = [];
   for (const { id } of due) {
@@ -609,7 +622,7 @@ export async function processWhatsappAgentReplies(deps: {
     const title = conversation.title ?? conversation.jid.split('@')[0] ?? 'contato';
     const notes = conversation.isGroup
       ? null
-      : await whatsappContactNotes(db, conversation.orgId, conversation.jid);
+      : await whatsappContactNotesFor(db, conversation.orgId, conversation.jid);
     const freshIds = new Set(fresh.map((r) => r.id));
     const context = [
       `Conversa de WhatsApp com ${title} (id ${conversation.id}).`,

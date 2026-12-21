@@ -11,6 +11,7 @@ export {
   WHATSAPP_REPLY_WINDOW_MS,
   WHATSAPP_TEXT_MAX,
   WhatsappOutboxError,
+  whatsappContactNotesFor,
   whatsappConversationRow,
   whatsappSendUsage,
 } from './outbox';
@@ -28,6 +29,18 @@ export type {
   WhatsappSendLimits,
 } from './policy';
 export { createFakeWhatsappProvider } from './provider-fake';
+export {
+  classifyWhatsappAttention,
+  WHATSAPP_ATTENTION_KINDS,
+} from './attention';
+export type { WhatsappAttention } from './attention';
+export {
+  buildWhatsappDigest,
+  isValidTimeZone,
+  localDateAndHour,
+  startOfDayIn,
+} from './digest';
+export type { WhatsappDigestConversation, WhatsappDigestDTO } from './digest';
 export {
   createWhatsmiauProvider,
   WHATSAPP_WEBHOOK_EVENTS,

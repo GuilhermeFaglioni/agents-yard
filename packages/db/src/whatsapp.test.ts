@@ -146,3 +146,28 @@ it('R1: dono e acesso com padrão rígido e a fila de envio valida estado e orig
     await db.$client.close();
   }
 });
+
+// WhatsApp · fatia 3 · R1 (GUI-55): privada, motivos, hora do resumo e preferência de push.
+it('R1: conversa privada, motivos em lista, hora entre 0 e 23', async () => {
+  const db = await createTestDb();
+  try {
+    await db.execute(sql`insert into organizations (id, name, slug) values ('o1','Org1','org1')`);
+    await db.execute(
+      sql`insert into whatsapp_instances (id, org_id, provider, instance_name, webhook_secret) values ('i1','o1','fake','ay-o1','v1.x')`,
+    );
+    await db.execute(
+      sql`insert into whatsapp_conversations (id, org_id, jid) values ('c1','o1','5511@s.whatsapp.net')`,
+    );
+    await db.execute(
+      sql`insert into whatsapp_messages (id, org_id, conversation_id, provider_message_id, from_me, kind, sent_at) values ('m1','o1','c1','P1',false,'text',now())`,
+    );
+    expect(
+      await rows(db, sql`select c.is_private, m.attention, i.digest_hour from whatsapp_conversations c, whatsapp_messages m, whatsapp_instances i`),
+    ).toEqual([{ is_private: false, attention: [], digest_hour: 20 }]);
+    expect(
+      await fails(db, sql`update whatsapp_instances set digest_hour = 24`),
+    ).toBe(true);
+  } finally {
+    await db.$client.close();
+  }
+});

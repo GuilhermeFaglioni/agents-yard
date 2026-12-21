@@ -1611,6 +1611,8 @@ export const pushSubscriptions = pgTable(
     notifyApproval: boolean('notify_approval').notNull().default(true),
     notifyBlocked: boolean('notify_blocked').notNull().default(true),
     notifyDone: boolean('notify_done').notNull().default(true),
+    /** GUI-55 (R5): avisos de mensagens do WhatsApp que precisam do dono. */
+    notifyWhatsapp: boolean('notify_whatsapp').notNull().default(true),
     showPreview: boolean('show_preview').notNull().default(true),
     createdAt: createdAt(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
@@ -1655,6 +1657,8 @@ export const whatsappInstances = pgTable(
     status: text('status').notNull().default('disconnected'),
     phoneJid: text('phone_jid'),
     profileName: text('profile_name'),
+    /** GUI-55 (R6): hora do resumo diário, no fuso da org. */
+    digestHour: integer('digest_hour').notNull().default(20),
     connectedAt: timestamp('connected_at', { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
@@ -1664,6 +1668,10 @@ export const whatsappInstances = pgTable(
   (table) => [
     unique('whatsapp_instances_org_unique').on(table.orgId),
     unique('whatsapp_instances_name_unique').on(table.instanceName),
+    check(
+      'whatsapp_instances_digest_hour_check',
+      sql`${table.digestHour} between 0 and 23`,
+    ),
     check(
       'whatsapp_instances_provider_check',
       sql`${table.provider} in ('whatsmiau', 'fake')`,
@@ -1718,6 +1726,8 @@ export const whatsappConversations = pgTable(
     }),
     agentAccess: text('agent_access').notNull().default('none'),
     replyDueAt: timestamp('reply_due_at', { withTimezone: true }),
+    /** GUI-55 (R2): conversa privada nunca vai ao modelo. */
+    isPrivate: boolean('is_private').notNull().default(false),
     repliedThrough: timestamp('replied_through', { withTimezone: true }),
     createdAt: createdAt(),
   },
@@ -1763,6 +1773,8 @@ export const whatsappMessages = pgTable(
     kind: text('kind').notNull(),
     body: text('body').notNull().default(''),
     status: text('status'),
+    /** GUI-55 (R4): motivos do classificador (`question`, `complaint`, `deadline`, `quote`). */
+    attention: jsonb('attention').$type<string[]>().notNull().default([]),
     sentAt: timestamp('sent_at', { withTimezone: true }).notNull(),
     editedAt: timestamp('edited_at', { withTimezone: true }),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),

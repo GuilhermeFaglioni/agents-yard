@@ -198,3 +198,51 @@ describe('ferramentas do WhatsApp', () => {
     expect(conversation?.unreadCount).toBe(0);
   });
 });
+
+// WhatsApp · fatia 3 · A5 (R3): leitura a pedido do dono.
+describe('leitura a pedido do dono (GUI-55)', () => {
+  it('A5: o dono pediu: lê conversa sem acesso, mas não a privada nem envia', async () => {
+    const s = await setup();
+    expect(await names(s)).toEqual(expect.arrayContaining(['whatsapp_read_conversation']));
+    expect(await names(s)).not.toContain('whatsapp_send_text');
+    const read = await s.gateway.call(s.ctx, {
+      name: 'whatsapp_read_conversation',
+      input: { contact: 'Ana', since: '2026-01-01T00:00:00Z' },
+    });
+    expect(read).toMatchObject({ isError: false });
+    expect(read.content).toContain('Sábado está de pé?');
+    expect(
+      await s.gateway.call(s.ctx, {
+        name: 'whatsapp_send_text',
+        input: { conversationId: s.conversationId, text: 'oi' },
+      }),
+    ).toMatchObject({ isError: true });
+    await updateWhatsappConversationSettings(s.db, s.orgId, s.conversationId, { isPrivate: true });
+    expect(await names(s)).not.toContain('whatsapp_read_conversation');
+    expect(
+      await s.gateway.call(s.ctx, {
+        name: 'whatsapp_read_conversation',
+        input: { conversationId: s.conversationId },
+      }),
+    ).toMatchObject({ isError: true });
+  });
+
+  it('A5: pedido de outra pessoa não lê conversa sem acesso', async () => {
+    const s = await setup();
+    const [run] = await s.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, s.ctx.runId));
+    await s.db
+      .update(schema.messages)
+      .set({ authorMemberId: s.outsiderMemberId })
+      .where(eq(schema.messages.id, run!.triggerMessageId));
+    expect(await names(s)).not.toContain('whatsapp_read_conversation');
+    expect(
+      await s.gateway.call(s.ctx, {
+        name: 'whatsapp_read_conversation',
+        input: { conversationId: s.conversationId },
+      }),
+    ).toMatchObject({ isError: true });
+  });
+});

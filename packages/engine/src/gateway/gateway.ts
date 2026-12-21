@@ -21,6 +21,7 @@ import { RECALL_TOOL_NAME, runRecallTool } from '../semantic';
 import {
   isWhatsappTool,
   orgHasWhatsappAgentAccess,
+  orgHasWhatsappConversations,
   runWhatsappTool,
   WHATSAPP_APPROVAL_REASONS,
   WHATSAPP_TOOL_DEFS,
@@ -1941,13 +1942,21 @@ export function createToolGateway(deps: {
         },
       },
     });
-    // WhatsApp (GUI-54, R9): só com alguma conversa liberada pelo dono.
-    if (
-      run &&
-      run.reason !== 'verify' &&
-      (await orgHasWhatsappAgentAccess(db, ctx.orgId))
-    )
-      tools.push(...WHATSAPP_TOOL_DEFS);
+    // WhatsApp (GUI-54, R9): só com alguma conversa liberada pelo dono. Leitura também quando o
+    // próprio dono pediu (GUI-55, R3).
+    if (run && run.reason !== 'verify') {
+      if (await orgHasWhatsappAgentAccess(db, ctx.orgId))
+        tools.push(...WHATSAPP_TOOL_DEFS);
+      else if (
+        (await ownerAskedRun(ctx)) &&
+        (await orgHasWhatsappConversations(db, ctx.orgId))
+      )
+        tools.push(
+          ...WHATSAPP_TOOL_DEFS.filter(
+            (tool) => tool.name === 'whatsapp_read_conversation',
+          ),
+        );
+    }
     if (run && run.reason !== 'verify') {
       tools.push({
         name: 'update_memory',
@@ -3837,6 +3846,32 @@ export function createToolGateway(deps: {
     return result;
   }
 
+  /** GUI-55 (R3): a execução nasceu de uma mensagem do próprio dono da org. */
+  async function ownerAskedRun(ctx: TurnCtx) {
+    const [row] = await db
+      .select({ role: schema.members.role, reason: schema.agentRuns.reason })
+      .from(schema.agentRuns)
+      .innerJoin(
+        schema.messages,
+        eq(schema.messages.id, schema.agentRuns.triggerMessageId),
+      )
+      .innerJoin(
+        schema.members,
+        eq(schema.members.id, schema.messages.authorMemberId),
+      )
+      .where(
+        and(
+          eq(schema.agentRuns.id, ctx.runId),
+          eq(schema.agentRuns.orgId, ctx.orgId),
+          eq(schema.messages.authorKind, 'member'),
+        ),
+      );
+    return (
+      row?.role === 'owner' &&
+      ['mention', 'dm', 'chief'].includes(row.reason)
+    );
+  }
+
   /** WhatsApp (GUI-54, R9 e R10): a política decide; a aprovação usa o cartão de sempre. */
   async function callWhatsappTool(
     ctx: TurnCtx,
@@ -3856,6 +3891,7 @@ export function createToolGateway(deps: {
     if (!run || run.reason === 'verify' || run.status !== 'running')
       return { content: 'A execução não permite usar o WhatsApp.', isError: true };
     return runWhatsappTool(db, ctx, name, input, {
+      ownerAsked: await ownerAskedRun(ctx),
       ...(deps.whatsappLimits ? { limits: deps.whatsappLimits } : {}),
       now: clock(),
       requestApproval: (request) => createWhatsappApproval(ctx, request),

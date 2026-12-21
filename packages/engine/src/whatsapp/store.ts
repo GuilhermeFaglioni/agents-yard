@@ -3,6 +3,7 @@ import type { Db } from '@agents-yard/db';
 import { newId, schema } from '@agents-yard/db';
 import { and, desc, eq, lt, sql } from 'drizzle-orm';
 import { decryptSecret, encryptSecret } from '../secrets';
+import { classifyWhatsappAttention, type WhatsappAttention } from './attention';
 import type {
   WhatsappConnectionState,
   WhatsappEvent,
@@ -43,6 +44,8 @@ export type WhatsappConversationDTO = {
   ownerKind: 'none' | 'me' | 'agent';
   ownerAgentId: string | null;
   agentAccess: 'none' | 'approval' | 'auto';
+  /** GUI-55: conversa privada nunca vai ao modelo. */
+  isPrivate: boolean;
 };
 export type WhatsappMessageDTO = {
   id: string;
@@ -54,6 +57,8 @@ export type WhatsappMessageDTO = {
   kind: WhatsappMessageKind;
   body: string;
   status: WhatsappMessageStatus | null;
+  /** GUI-55: motivos do classificador. */
+  attention: WhatsappAttention[];
   sentAt: string;
   editedAt: string | null;
   deletedAt: string | null;
@@ -87,6 +92,7 @@ function conversationDTO(
     ownerKind: row.ownerKind as WhatsappConversationDTO['ownerKind'],
     ownerAgentId: row.ownerAgentId,
     agentAccess: row.agentAccess as WhatsappConversationDTO['agentAccess'],
+    isPrivate: row.isPrivate,
   };
 }
 export { conversationDTO as whatsappConversationDTO };
@@ -103,6 +109,7 @@ function messageDTO(
     kind: row.kind as WhatsappMessageKind,
     body: row.body,
     status: row.status as WhatsappMessageStatus | null,
+    attention: (row.attention ?? []) as WhatsappAttention[],
     sentAt: row.sentAt.toISOString(),
     editedAt: iso(row.editedAt),
     deletedAt: iso(row.deletedAt),
@@ -322,8 +329,10 @@ export async function applyWhatsappEvents(
   events: WhatsappEvent[],
 ) {
   const conversationIds = new Set<string>();
+  const attention: { conversationId: string; messageId: string }[] = [];
   let connectionChanged = false;
-  if (!events.length) return { conversationIds: [], connectionChanged };
+  if (!events.length)
+    return { conversationIds: [], connectionChanged, attention };
   await db.transaction(async (tx) => {
     let listens: boolean | undefined;
     for (const event of events) {
@@ -347,6 +356,12 @@ export async function applyWhatsappEvents(
               ],
               set: { pushName: message.senderName, updatedAt: new Date() },
             });
+        const live = !message.fromMe && !history;
+        // GUI-55 (R2, R4): conversa privada não é classificada.
+        const reasons =
+          live && !conversation.isPrivate
+            ? classifyWhatsappAttention(message.body)
+            : [];
         const [inserted] = await tx
           .insert(schema.whatsappMessages)
           .values({
@@ -360,12 +375,15 @@ export async function applyWhatsappEvents(
             kind: message.kind,
             body: message.body,
             status: message.status,
+            attention: reasons,
             sentAt: message.sentAt,
           })
           .onConflictDoNothing()
           .returning({ id: schema.whatsappMessages.id });
         if (!inserted) continue;
-        const counts = !message.fromMe && !history;
+        const counts = live;
+        if (reasons.length && !message.isGroup)
+          attention.push({ conversationId: conversation.id, messageId: inserted.id });
         const c = schema.whatsappConversations;
         const isNewer = sql`(${c.lastMessageAt} is null or ${c.lastMessageAt} <= ${message.sentAt})`;
         await tx
@@ -376,13 +394,13 @@ export async function applyWhatsappEvents(
             lastMessagePreview: sql`case when ${isNewer} then ${previewOf(message)} else ${c.lastMessagePreview} end`,
           })
           .where(eq(c.id, conversation.id));
-        if (counts && conversation.ownerKind === 'agent')
+        if (counts && conversation.ownerKind === 'agent' && !conversation.isPrivate)
           // GUI-54 (R8): mensagens seguidas do contato esperam a janela fechar.
           await tx
             .update(c)
             .set({ replyDueAt: new Date(Date.now() + WHATSAPP_REPLY_WINDOW_MS) })
             .where(and(eq(c.id, conversation.id), eq(c.ownerKind, 'agent')));
-        if (counts) {
+        if (counts && !conversation.isPrivate) {
           listens ??= await someRoutineListens(tx, orgId);
           if (listens)
             await tx.insert(schema.routineEventOutbox).values({
@@ -481,7 +499,7 @@ export async function applyWhatsappEvents(
       }
     }
   });
-  return { conversationIds: [...conversationIds], connectionChanged };
+  return { conversationIds: [...conversationIds], connectionChanged, attention };
 }
 
 export async function listWhatsappConversations(
