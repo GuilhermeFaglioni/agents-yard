@@ -6937,6 +6937,7 @@ export function createApp({
     {
       db,
       requireOwner,
+      requireOrg,
       HttpError,
       publish: publishTeamEvent,
       embedder: semanticEmbedder,
