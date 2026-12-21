@@ -83,6 +83,7 @@ import { loadMyDay } from './my-day';
 import { type PushRouteDeps, registerPushRoutes } from './push/routes';
 import type { EventBus, EventReference } from './realtime/events';
 import { registerScreenRoutes, type ScreenRouteDeps } from './screen-routes';
+import { registerWorkflowRoutes, type WorkflowEngine } from './workflow-routes';
 import {
   pendingApprovalsFor,
   SEARCH_DEFAULT_LIMIT,
@@ -404,7 +405,7 @@ type Engine = {
       answer: string;
     }): Promise<unknown>;
   };
-};
+} & WorkflowEngine;
 
 const messageInput = z.object({
   body: z.string().trim().min(1).max(20_000),
@@ -6733,6 +6734,7 @@ export function createApp({
     );
   if (push)
     registerPushRoutes(app as never, { db, requireOrg, HttpError }, push);
+  registerWorkflowRoutes(app, { engine, requireOrg, requireOwner, HttpError });
   return app;
 }
 

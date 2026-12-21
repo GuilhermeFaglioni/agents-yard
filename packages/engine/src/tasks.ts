@@ -1254,9 +1254,17 @@ export async function createTask(
     channelDisplay?: ChannelDisplay;
     dueAt?: Date | null;
     reminderOffsetMinutes?: number;
-    originKind?: 'manual' | 'routine' | 'webhook' | 'app_event' | 'agent';
+    originKind?:
+      | 'manual'
+      | 'routine'
+      | 'webhook'
+      | 'app_event'
+      | 'agent'
+      | 'workflow';
     originId?: string | null;
     routineRunId?: string;
+    /** Passo de workflow que criou a tarefa; único, torna a criação idempotente (GUI-49). */
+    workflowStepId?: string;
     eventDepth?: number;
     eventContext?: string;
   },
@@ -1338,6 +1346,13 @@ export async function createTask(
       ? { kind: 'member', id: input.author.memberId }
       : { kind: 'agent', id: input.author.agentId };
   const result = await deps.db.transaction(async (tx) => {
+    if (input.workflowStepId) {
+      const [existingTask] = await tx
+        .select({ id: schema.tasks.id })
+        .from(schema.tasks)
+        .where(eq(schema.tasks.workflowStepId, input.workflowStepId));
+      if (existingTask) return { taskId: existingTask.id, changes: [] };
+    }
     if (input.routineRunId) {
       const [routineRun] = await tx
         .select()
@@ -1689,6 +1704,7 @@ export async function createTask(
           originKind: item.isRoot ? (input.originKind ?? 'manual') : 'manual',
           originId: item.isRoot ? (input.originId ?? null) : null,
           routineRunId: item.isRoot ? (input.routineRunId ?? null) : null,
+          workflowStepId: item.isRoot ? (input.workflowStepId ?? null) : null,
           eventDepth: input.eventDepth ?? 0,
           eventContext: item.isRoot ? (input.eventContext ?? null) : null,
         })

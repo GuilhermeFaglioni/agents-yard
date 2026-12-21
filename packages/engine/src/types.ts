@@ -246,7 +246,7 @@ export type TaskDTO = {
   dueAt: string | null;
   overdueAt: string | null;
   reminderOffsetMinutes: number;
-  originKind: 'manual' | 'routine' | 'webhook' | 'app_event' | 'agent';
+  originKind: 'manual' | 'routine' | 'webhook' | 'app_event' | 'agent' | 'workflow';
   followUp: 'live' | 'checkups' | 'result_only';
   followUpInterval: 5 | 15 | 30 | 60;
   channelDisplay: 'running' | 'done' | 'message' | 'hidden';

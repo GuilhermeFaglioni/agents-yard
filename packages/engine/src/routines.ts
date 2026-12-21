@@ -17,6 +17,7 @@ import { syncSemanticIndex } from './semantic';
 import { createTask, insertTaskEvent } from './tasks';
 import type { EngineDeps } from './types';
 import { EngineError } from './types';
+import { processWorkflowTimers } from './workflows';
 
 type CronField = { values: Set<number>; wildcard: boolean };
 const NO_CRON_OCCURRENCE = 'Cron has no occurrence in the next 8 years';
@@ -1715,6 +1716,11 @@ export async function maintenanceTick(deps: EngineDeps, now = new Date()) {
     }
   }
   await processRoutineEventOutbox(deps, now);
+  try {
+    await processWorkflowTimers(deps, now);
+  } catch (error) {
+    console.error('maintenance workflow timers failed', { error });
+  }
   try {
     return await processTaskDeadlines(deps, now);
   } catch (error) {
