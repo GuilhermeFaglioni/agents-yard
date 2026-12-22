@@ -297,3 +297,65 @@ it('GUI-68 A8: aprovação de workflow aparece nos pendentes e é decidida pela 
     ['depois', 'pending'],
   ]);
 });
+
+it('GUI-53 A6: dispara em ensaio com payload de exemplo e lê o relatório', async () => {
+  const { call } = await fixture();
+  const created = await call('owner', 'POST', '/workflows', {
+    name: 'Aviso',
+    definition: {
+      version: 1,
+      trigger: { kind: 'manual' },
+      start: 'm',
+      nodes: [
+        {
+          id: 'm',
+          type: 'message',
+          channel: 'whatsapp',
+          to: '5531999990000',
+          text: 'Oi {{ input.nome }}',
+        },
+      ],
+      edges: [],
+    },
+  });
+  expect(created.status).toBe(201);
+  const { workflow } = (await created.json()) as { workflow: { id: string } };
+  expect(
+    (
+      await call('member', 'POST', `/workflows/${workflow.id}/runs`, {
+        rehearsal: true,
+      })
+    ).status,
+  ).toBe(403);
+  const started = await call(
+    'owner',
+    'POST',
+    `/workflows/${workflow.id}/runs`,
+    {
+      input: { nome: 'Ana' },
+      rehearsal: true,
+    },
+  );
+  expect(started.status).toBe(202);
+  const { run } = (await started.json()) as {
+    run: { id: string; rehearsal: boolean };
+  };
+  expect(run.rehearsal).toBe(true);
+  const report = await call(
+    'member',
+    'GET',
+    `/workflow-runs/${run.id}/rehearsal`,
+  );
+  expect(report.status).toBe(200);
+  expect(await report.json()).toEqual({ writes: [] });
+  const normal = await call(
+    'owner',
+    'POST',
+    `/workflows/${workflow.id}/runs`,
+    {},
+  );
+  const { run: normalRun } = (await normal.json()) as {
+    run: { rehearsal: boolean };
+  };
+  expect(normalRun.rehearsal).toBe(false);
+});

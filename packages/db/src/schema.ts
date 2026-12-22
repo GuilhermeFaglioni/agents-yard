@@ -908,6 +908,8 @@ export const tasks = pgTable(
     originId: text('origin_id'),
     routineRunId: text('routine_run_id'),
     workflowStepId: text('workflow_step_id'),
+    // GUI-53: tarefa em ensaio (escritas simuladas, ver rehearsalWrites).
+    rehearsal: boolean('rehearsal').notNull().default(false),
     eventDepth: integer('event_depth').notNull().default(0),
     eventContext: text('event_context'),
   },
@@ -1830,6 +1832,8 @@ export const workflowRuns = pgTable(
     parentStepId: text('parent_step_id'),
     depth: integer('depth').notNull().default(0),
     itemIndex: integer('item_index'),
+    // GUI-53: execução em ensaio.
+    rehearsal: boolean('rehearsal').notNull().default(false),
     createdAt: createdAt(),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
   },
@@ -2218,10 +2222,7 @@ export const conversations = pgTable(
       .defaultNow(),
   },
   (table) => [
-    index('conversations_channel_status_idx').on(
-      table.channelId,
-      table.status,
-    ),
+    index('conversations_channel_status_idx').on(table.channelId, table.status),
     check(
       'conversations_status_check',
       sql`${table.status} in ('active', 'done', 'stopped')`,
@@ -2293,6 +2294,37 @@ export const conversationEdges = pgTable(
     check(
       'conversation_edges_kind_check',
       sql`${table.kind} in ('responds_to', 'passes_turn_to', 'spawns_task', 'cites')`,
+    ),
+  ],
+);
+
+/** Escritas que uma tarefa ou workflow em ensaio teria feito (GUI-53). */
+export const rehearsalWrites = pgTable(
+  'rehearsal_writes',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    taskId: text('task_id').references(() => tasks.id),
+    workflowRunId: text('workflow_run_id').references(() => workflowRuns.id),
+    agentRunId: text('agent_run_id'),
+    agentId: text('agent_id'),
+    source: text('source').notNull(),
+    tool: text('tool').notNull(),
+    summary: text('summary').notNull(),
+    input: jsonb('input').notNull().default({}),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index('rehearsal_writes_task_index').on(table.taskId, table.createdAt),
+    index('rehearsal_writes_workflow_run_index').on(
+      table.workflowRunId,
+      table.createdAt,
+    ),
+    check(
+      'rehearsal_writes_source_check',
+      sql`${table.source} in ('tool', 'workflow_node')`,
     ),
   ],
 );

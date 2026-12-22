@@ -806,3 +806,24 @@ Próxima: fase "Próximo" (GUI-53, 61, 62) e o resto do backlog que dependia dos
   (3) turno com `stay_silent` descarta uma inferência já calculada; (4) ramo não enviado, sem PR.
 - Próxima fatia sugerida: validar com o dono o cartão da conversa (criar o wireframe e ajustar a UI), configurar uma
   chave de inferência e testar uma conversa real de ponta a ponta; depois, GUI-53, 61 e 62 ("Próximo").
+
+## GUI-53 · modo ensaio (21/12/2026)
+- Ramo `claude/project-thread-31esl0` a partir da `claude/conversas-entre-agentes` (o push novo do dono está nela,
+  não na `claude/eager-tesla-ab5qmm`); PR em rascunho contra a `claude/conversas-entre-agentes`.
+- Spec `docs/specs/workflows/06-modo-ensaio.md` (R1–R6, A1–A7). **Migração 0061_rehearsal** (`when` 1797800800000):
+  `tasks.rehearsal`, `workflow_runs.rehearsal` e a tabela `rehearsal_writes`. Blocos reservados em paralelo:
+  GUI-53 0061–0064, GUI-61 0065–0068, GUI-62 0069–0072.
+- Engine: `rehearsal.ts` (classificação leitura/escrita, `isReadOnlyBash`, resumo da escrita, registro e
+  `getRehearsalReport`). Gateway: `permission` nega escrita do runner em ensaio antes do YOLO (MCP sem
+  classificação conta como escrita); `call` devolve sucesso simulado para ferramentas do Yard que escrevem.
+  `execute-run`: em ensaio nenhum MCP é confiável (todo pedido passa pela permissão). Workflow: execução em
+  ensaio passa a flag para tarefas dos passos, filhas e workflow de erro; Mensagem não envia, Aprovação segue
+  por `approved` sem pedido, espera por tempo termina na hora.
+- Rotas: `POST /workflows/:id/runs` com `rehearsal`; `POST /tasks` com `rehearsal`;
+  `GET /workflow-runs/:runId/rehearsal` e `GET /tasks/:taskId/rehearsal`.
+- Web: botão "Ensaiar" na lista de execuções, com dados de exemplo em JSON; marca "Ensaio" na execução e
+  bloco "O que teria acontecido" acima da linha do tempo.
+- Fora: marca e relatório na tela da tarefa (a rota existe); classificar ferramentas MCP pela tela; resultado
+  simulado plausível para MCP (o agente recebe só o aviso do ensaio).
+- Lint: o ramo do dono já chega com erros de formatação/imports em arquivos que esta issue não toca
+  (`app.test.ts`, `realtime/*.ts`, `ChannelPage.tsx` etc.); os arquivos desta issue passam.

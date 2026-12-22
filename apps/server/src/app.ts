@@ -624,6 +624,7 @@ const taskCreateInput = z
     originChannelId: z.string().min(1).optional(),
     originMessageId: z.string().min(1).optional(),
     parentTaskId: z.string().min(1).optional(),
+    rehearsal: z.boolean().optional(),
     subtasks: z
       .array(
         z
@@ -2826,6 +2827,15 @@ export function createApp({
     });
     return c.json({ tasks });
   });
+  app.get('/api/orgs/:orgId/tasks/:taskId/rehearsal', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const task = await engine.loadTask(orgId, c.req.param('taskId'));
+    await requireVisibleTask(orgId, task, member.id);
+    return c.json({
+      writes: await engine.getRehearsalReport(orgId, { taskId: task.id }),
+    });
+  });
   app.get('/api/orgs/:orgId/tasks/:taskId', async (c) => {
     const orgId = c.req.param('orgId');
     const taskId = c.req.param('taskId');
@@ -3097,6 +3107,7 @@ export function createApp({
       ...(body.data.parentTaskId
         ? { parentTaskId: body.data.parentTaskId }
         : {}),
+      ...(body.data.rehearsal ? { rehearsal: true } : {}),
       ...(body.data.subtasks
         ? {
             subtasks: body.data.subtasks.map((subtask) => ({
@@ -3268,17 +3279,14 @@ export function createApp({
     return c.json({ task });
   });
   // Passo 12 · 24: conversas entre agentes do canal.
-  app.get(
-    '/api/orgs/:orgId/channels/:channelId/conversations',
-    async (c) => {
-      const orgId = c.req.param('orgId');
-      const channelId = c.req.param('channelId');
-      await requireChannel(orgId, channelId, c.get('session').user.id);
-      return c.json({
-        conversations: await engine.listConversations(orgId, channelId, 50),
-      });
-    },
-  );
+  app.get('/api/orgs/:orgId/channels/:channelId/conversations', async (c) => {
+    const orgId = c.req.param('orgId');
+    const channelId = c.req.param('channelId');
+    await requireChannel(orgId, channelId, c.get('session').user.id);
+    return c.json({
+      conversations: await engine.listConversations(orgId, channelId, 50),
+    });
+  });
   app.post('/api/orgs/:orgId/conversations/:conversationId/stop', async (c) => {
     const orgId = c.req.param('orgId');
     const conversationId = c.req.param('conversationId');

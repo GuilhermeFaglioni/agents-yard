@@ -381,4 +381,89 @@ describe('workflows na web', () => {
     );
     expect(fixed.filter((px) => px > 375)).toEqual([]);
   });
+  it('GUI-53 A7: ensaia com dados de exemplo, marca a execução e mostra o que teria acontecido', async () => {
+    const started: unknown[] = [];
+    const definition: WorkflowDefinition = {
+      version: 1,
+      trigger: { kind: 'manual' },
+      start: 'm',
+      nodes: [
+        {
+          id: 'm',
+          type: 'message',
+          channel: 'whatsapp',
+          to: '5531999990000',
+          text: 'Oi',
+        },
+      ],
+      edges: [],
+    };
+    const wf = fakeWorkflowApi({
+      workflow: async () => ({
+        workflow: { id: 'w1', name: 'Aviso', triggerKind: 'manual' } as never,
+        version: { id: 'v1', version: 1, definition, createdAt: ISO },
+      }),
+      workflowRuns: async () => [run({ id: 'r9', rehearsal: true })],
+      workflowRun: async () => ({
+        run: run({ id: 'r9', rehearsal: true }),
+        steps: [],
+      }),
+      startWorkflowRun: async (_o, id, input, options) => {
+        started.push({ id, input, options });
+        return run({ id: 'r9', rehearsal: true, status: 'running' });
+      },
+      rehearsalReport: async () => [
+        {
+          id: 'w1',
+          source: 'workflow_node',
+          tool: 'message:whatsapp',
+          summary: 'Enviaria no WhatsApp para 5531999990000: Oi',
+          taskId: null,
+          agentId: null,
+          createdAt: ISO,
+        },
+      ],
+    });
+    render(
+      <Harness shell={false}>
+        <WorkflowEditorView
+          api={api(wf)}
+          orgId="o1"
+          workflowId="w1"
+          isOwner
+          onBack={() => {}}
+          onCreated={() => {}}
+        />
+      </Harness>,
+    );
+    const report = await screen.findByRole('region', {
+      name: T('wfRehearsalReportLabel'),
+    });
+    expect(
+      await within(report).findByText(
+        'Enviaria no WhatsApp para 5531999990000: Oi',
+      ),
+    ).toBeTruthy();
+    expect(screen.getAllByText(T('wfRehearsalTag')).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: T('wfRehearse') }));
+    const form = screen.getByRole('form', { name: T('wfRehearsalTitle') });
+    const field = within(form).getByLabelText(T('wfRehearsalPayload'));
+    fireEvent.change(field, { target: { value: '[1]' } });
+    fireEvent.click(
+      within(form).getByRole('button', { name: T('wfRehearsalStart') }),
+    );
+    expect(
+      await within(form).findByText(T('wfRehearsalPayloadInvalid')),
+    ).toBeTruthy();
+    expect(started).toEqual([]);
+    fireEvent.change(field, { target: { value: '{"nome": "Ana"}' } });
+    fireEvent.click(
+      within(form).getByRole('button', { name: T('wfRehearsalStart') }),
+    );
+    await waitFor(() =>
+      expect(started).toEqual([
+        { id: 'w1', input: { nome: 'Ana' }, options: { rehearsal: true } },
+      ]),
+    );
+  });
 });

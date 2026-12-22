@@ -26,16 +26,16 @@ import {
   settleRunBudget,
 } from './budget';
 import { getUnreadCount } from './channels';
-import { roundUsd } from './costs';
-import { approvalDeliveryLine } from './gateway/gateway';
 import {
+  type ConversationRef,
   completeConversationTurn,
+  conversationPromptLines,
   conversationUpdatedEvent,
   endConversationForRun,
-  type ConversationRef,
   inferConversationDecision,
-  conversationPromptLines,
 } from './conversations';
+import { roundUsd } from './costs';
+import { approvalDeliveryLine } from './gateway/gateway';
 import { discoverOAuth, refreshOAuthToken } from './mcp-oauth';
 import { nextRunHeartbeat } from './run-transition';
 import { buildScreenTurn, formatClock } from './screen';
@@ -1584,11 +1584,7 @@ async function commitFailure({
         );
     }
     if (!retry && run.reason === 'conversation')
-      conversationEnded = await endConversationForRun(
-        tx,
-        runId,
-        'turn_failed',
-      );
+      conversationEnded = await endConversationForRun(tx, runId, 'turn_failed');
     if (retry) {
       const approvalIds = deliveredItemIds
         .filter((item) => item.kind === 'approval')
@@ -2713,6 +2709,7 @@ export function createRunHandlers({
           .select({
             assigneeTeamId: schema.tasks.assigneeTeamId,
             assigneeAgentId: schema.tasks.assigneeAgentId,
+            rehearsal: schema.tasks.rehearsal,
             rootTaskId: schema.tasks.rootTaskId,
             followUp: schema.tasks.followUp,
             followUpInterval: schema.tasks.followUpInterval,
@@ -3093,9 +3090,11 @@ export function createRunHandlers({
       description: tool.description,
       ...(tool.presetKey ? { presetKey: tool.presetKey } : {}),
     }));
+    // Ensaio (GUI-53, R3): nenhum MCP confiável, todo pedido passa pela permissão do gateway.
+    const rehearsal = taskWorkspace?.rehearsal === true;
     const trustedTools = {
       mcpServerIds: linkedMcp
-        .filter(({ server }) => server.trusted)
+        .filter(({ server }) => server.trusted && !rehearsal)
         .map(({ server }) => server.id),
       cliCommands: linkedCli
         .filter(({ tool }) => tool.trusted)
@@ -3213,7 +3212,7 @@ export function createRunHandlers({
         triggerMemberId: trigger.authorMemberId,
         turnSeq: run.turnSeq,
         trustedMcpServers: linkedMcp
-          .filter(({ server }) => server.trusted)
+          .filter(({ server }) => server.trusted && !rehearsal)
           .map(({ server }) => ({ id: server.id, name: server.name })),
         trustedCliCommands: linkedCli
           .filter(({ tool }) => tool.trusted)

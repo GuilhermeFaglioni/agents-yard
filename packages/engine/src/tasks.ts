@@ -777,6 +777,7 @@ export async function loadTask(
     overdueAt: task.overdueAt?.toISOString() ?? null,
     reminderOffsetMinutes: task.reminderOffsetMinutes,
     originKind: task.originKind as TaskDTO['originKind'],
+    ...(task.rehearsal ? { rehearsal: true } : {}),
     subtasks,
     progress: {
       done: subtasks.filter(({ status }) => status === 'done').length,
@@ -1267,6 +1268,8 @@ export async function createTask(
     workflowStepId?: string;
     eventDepth?: number;
     eventContext?: string;
+    /** Modo ensaio (GUI-53): vale para a raiz e as subtarefas. */
+    rehearsal?: boolean;
   },
 ): Promise<TaskDTO> {
   const draft = validateTaskDraft(input);
@@ -1705,6 +1708,7 @@ export async function createTask(
           originId: item.isRoot ? (input.originId ?? null) : null,
           routineRunId: item.isRoot ? (input.routineRunId ?? null) : null,
           workflowStepId: item.isRoot ? (input.workflowStepId ?? null) : null,
+          rehearsal: input.rehearsal === true,
           eventDepth: input.eventDepth ?? 0,
           eventContext: item.isRoot ? (input.eventContext ?? null) : null,
         })

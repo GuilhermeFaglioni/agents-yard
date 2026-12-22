@@ -428,6 +428,13 @@
       "when": 1797800700000,
       "tag": "0060_whatsapp_drop_empty",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1797800800000,
+      "tag": "0061_rehearsal",
+      "breakpoints": true
     }
   ]
 }

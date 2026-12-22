@@ -5,12 +5,24 @@ import { and, desc, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { isGoalTool, runAgentGoalTool } from '../agent-goals';
 import { getUnreadCount } from '../channels';
+import {
+  CONVERSATION_MAX_PARTICIPANTS,
+  startConversation,
+} from '../conversations';
 import type { JobQueue, Tx } from '../queue';
 import {
   isRecordsTool,
   type RecordsToolName,
   runRecordsTool,
 } from '../records';
+import {
+  classifyRehearsalTool,
+  REHEARSAL_NOTICE,
+  REHEARSAL_REAL_YARD_TOOLS,
+  recordRehearsalWrite,
+  rehearsalContextForRun,
+  summarizeRehearsalWrite,
+} from '../rehearsal';
 import { nextRunHeartbeat } from '../run-transition';
 import {
   createDesktopSessionTx,
@@ -21,10 +33,6 @@ import {
   type ScreenEvent,
   type Validity,
 } from '../screen';
-import {
-  CONVERSATION_MAX_PARTICIPANTS,
-  startConversation,
-} from '../conversations';
 import { RECALL_TOOL_NAME, runRecallTool } from '../semantic';
 import {
   approveTask,
@@ -1414,6 +1422,31 @@ async function memberCanSeeTask(
   return Boolean(membership);
 }
 
+const KNOWN_YARD_WRITE_TOOLS = new Set([
+  'ask_user',
+  'delegate',
+  'send_message',
+  'create_task',
+  'resume_task',
+  'approve_task',
+  'reject_task',
+  'update_memory',
+  'update_team_memory',
+  'add_rule',
+  'request_human_help',
+  'desktop_request_session',
+  'yard_request_approval',
+  'start_conversation',
+]);
+function isKnownYardTool(name: string) {
+  return (
+    KNOWN_YARD_WRITE_TOOLS.has(name) ||
+    isRecordsTool(name) ||
+    isGoalTool(name) ||
+    isWhatsappTool(name)
+  );
+}
+
 export function createToolGateway(deps: {
   db: Db;
   queue: JobQueue;
@@ -2478,6 +2511,28 @@ export function createToolGateway(deps: {
       !validPermissionInput(req.tool, req.input)
     )
       return { behavior: 'deny' as const, message: 'Entrada inválida.' };
+    // Modo ensaio (GUI-53, R2/R3): escrita não roda, nem em YOLO; MCP sem classificação conta como escrita.
+    if (classifyRehearsalTool(req.tool, req.input) === 'write') {
+      const rehearsal = await rehearsalContextForRun(db, ctx.orgId, ctx.runId);
+      if (rehearsal) {
+        const summary = summarizeRehearsalWrite(req.tool, req.input);
+        await recordRehearsalWrite(db, {
+          orgId: ctx.orgId,
+          source: 'tool',
+          tool: req.tool,
+          input: req.input,
+          summary,
+          taskId: rehearsal.taskId,
+          workflowRunId: rehearsal.workflowRunId,
+          agentRunId: ctx.runId,
+          agentId: ctx.agentId,
+        });
+        return {
+          behavior: 'deny' as const,
+          message: `${REHEARSAL_NOTICE} (${summary})`,
+        };
+      }
+    }
     // Modo YOLO (só o dono liga): o agente executa tudo sem aprovação. Não vale para runs de
     // verificação. Bloqueios de sistema do Bash (sudo, shutdown, reboot etc.) continuam valendo.
     {
@@ -4451,6 +4506,25 @@ export function createToolGateway(deps: {
     const name = req.name.startsWith('mcp__yard__')
       ? req.name.slice('mcp__yard__'.length)
       : req.name;
+    // Modo ensaio (GUI-53, R2): ferramenta do Yard que escreve devolve sucesso simulado.
+    if (!REHEARSAL_REAL_YARD_TOOLS.has(name) && isKnownYardTool(name)) {
+      const rehearsal = await rehearsalContextForRun(db, ctx.orgId, ctx.runId);
+      if (rehearsal) {
+        const summary = summarizeRehearsalWrite(name, req.input);
+        await recordRehearsalWrite(db, {
+          orgId: ctx.orgId,
+          source: 'tool',
+          tool: name,
+          input: req.input,
+          summary,
+          taskId: rehearsal.taskId,
+          workflowRunId: rehearsal.workflowRunId,
+          agentRunId: ctx.runId,
+          agentId: ctx.agentId,
+        });
+        return { content: `${REHEARSAL_NOTICE} (${summary})`, isError: false };
+      }
+    }
     if (isRecordsTool(name)) return callRecordsTool(ctx, name, req.input);
     if (isGoalTool(name)) return callGoalTool(ctx, name, req.input);
     if (name === RECALL_TOOL_NAME) return callRecall(ctx, req.input);
