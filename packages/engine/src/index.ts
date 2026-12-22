@@ -71,6 +71,15 @@ import {
 } from './teams';
 import type { EngineDeps } from './types';
 import {
+  createWorkflowDraft,
+  discardWorkflowDraft,
+  getWorkflowDraft,
+  listWorkflowDrafts,
+  publishWorkflowDraft,
+  type WorkflowDraftCreate,
+  workflowContext,
+} from './workflow-drafts';
+import {
   createWorkflow,
   decideWorkflowApproval,
   executeWorkflowStep,
@@ -249,6 +258,39 @@ export function createEngine(deps: EngineDeps) {
         now ?? deps.clock?.(),
       ),
     listWorkflows: (orgId: string) => listWorkflows(deps.db, orgId),
+    createWorkflowDraft: (input: WorkflowDraftCreate, now?: Date) =>
+      createWorkflowDraft(deps, input, now ?? deps.clock?.()),
+    listWorkflowDrafts: (orgId: string) => listWorkflowDrafts(deps.db, orgId),
+    getWorkflowDraft: (orgId: string, draftId: string) =>
+      getWorkflowDraft(deps.db, orgId, draftId),
+    publishWorkflowDraft: (
+      orgId: string,
+      draftId: string,
+      memberId: string,
+      now?: Date,
+    ) =>
+      publishWorkflowDraft(
+        deps,
+        orgId,
+        draftId,
+        memberId,
+        now ?? deps.clock?.(),
+      ),
+    discardWorkflowDraft: (
+      orgId: string,
+      draftId: string,
+      memberId: string,
+      now?: Date,
+    ) =>
+      discardWorkflowDraft(
+        deps,
+        orgId,
+        draftId,
+        memberId,
+        now ?? deps.clock?.(),
+      ),
+    workflowContext: (orgId: string, workflowId?: string) =>
+      workflowContext(deps.db, orgId, workflowId),
     getWorkflow: (orgId: string, workflowId: string) =>
       getWorkflow(deps.db, orgId, workflowId),
     listWorkflowRuns: (orgId: string, workflowId: string) =>
@@ -505,6 +547,7 @@ export type {
 } from './types';
 export { EngineError, enginePackage, TOOL_NAMES } from './types';
 export * from './whatsapp';
+export type { WorkflowDraftCreate, WorkflowDraftRow } from './workflow-drafts';
 export type {
   PendingWorkflowApproval,
   WorkflowApprovalDecision,

@@ -1,6 +1,7 @@
 # Passo 12 · Fatia 11 — Paleta de comandos (⌘/Ctrl+K), busca global e atalhos (GUI-26)
 
 ## Objetivo
+
 A paleta ⌘K de hoje (`apps/web/src/shell/CommandPalette.tsx`) só filtra, no cliente, canais, agentes,
 times e tarefas, numa lista sem grupos. A fatia a transforma no ponto único de "ir a qualquer lugar e
 fazer qualquer coisa": grupos rotulados, páginas e configurações, ações rápidas, busca global por
@@ -8,6 +9,7 @@ palavra-chave em mensagens, tarefas e agentes no servidor, destaque do termo e u
 teclado, tudo só por teclado, com leitor de tela, em PT-BR e EN-US.
 
 ## Decisões (autonomia do dono, 17/12)
+
 - **Estender, não reescrever.** `filterItems`, `goPalette` e o padrão combobox + listbox continuam; o
   `PaletteItem` ganha tipos novos (`page`, `action`, `message`) e campos opcionais (`snippet`, `run`,
   `keywords`).
@@ -50,12 +52,14 @@ teclado, tudo só por teclado, com leitor de tela, em PT-BR e EN-US.
   língua em `i18n/index.ts`, para conflitar o mínimo com os PRs #9 e #10).
 
 ## Fora de escopo
+
 - Busca semântica (GUI-31), acento-insensível, ranking por relevância, paginação de resultados.
 - Pausar/retomar agente; aprovar ou negar direto pela paleta.
 - Link profundo para uma mensagem dentro do canal.
 - Atalhos globais novos além de ⌘K e `[` (ex.: `g c` para canais).
 
 ## Requisitos
+
 - R1 (servidor): `GET /api/orgs/:orgId/search?q=&limit=` devolve `{ messages, tasks, agents }`.
   `messages[]`: `{ id, channelId, author: { kind: 'member'|'agent', id, name }, createdAt, snippet }`.
   `tasks[]`: `{ id, title, status, snippet: string|null }`. `agents[]`: `{ id, name, handle, snippet: string|null }`.
@@ -85,14 +89,37 @@ teclado, tudo só por teclado, com leitor de tela, em PT-BR e EN-US.
 - R11 (web): todos os textos novos existem em PT-BR e EN-US com as mesmas chaves; CSS novo só com tokens.
 
 ## Contratos
+
 ```ts
 // apps/web/src/chat/api.ts
 export type SearchResultsDTO = {
-  messages: { id: string; channelId: string; author: { kind: 'member' | 'agent'; id: string; name: string }; createdAt: string; snippet: string }[];
-  tasks: { id: string; title: string; status: TaskStatus; snippet: string | null }[];
-  agents: { id: string; name: string; handle: string; snippet: string | null }[];
+  messages: {
+    id: string;
+    channelId: string;
+    author: { kind: 'member' | 'agent'; id: string; name: string };
+    createdAt: string;
+    snippet: string;
+  }[];
+  tasks: {
+    id: string;
+    title: string;
+    status: TaskStatus;
+    snippet: string | null;
+  }[];
+  agents: {
+    id: string;
+    name: string;
+    handle: string;
+    snippet: string | null;
+  }[];
 };
-export type PendingApprovalDTO = { id: string; channelId: string; agent: { id: string; name: string }; title: string; risk: 'low' | 'medium' | 'high' | null };
+export type PendingApprovalDTO = {
+  id: string;
+  channelId: string;
+  agent: { id: string; name: string };
+  title: string;
+  risk: 'low' | 'medium' | 'high' | null;
+};
 // ChatApi: search(orgId, q, limit?) e pendingApprovals(orgId)
 
 // apps/web/src/shell/CommandPalette.tsx
@@ -109,6 +136,7 @@ export type PaletteItem = {
 ```
 
 ## Casos de borda
+
 - `q` só com espaços, 1 caractere ou `#a`: vazio sem consulta ao banco (servidor) e sem chamada (web).
 - `q = "50%"` não casa "500" (o `%` é literal); `q = "a_b"` não casa "axb".
 - Canal apagado (`deleted_at`) não aparece na busca de mensagens.
@@ -116,6 +144,7 @@ export type PaletteItem = {
 - Resposta da busca que chega depois de a pessoa já ter digitado outra coisa é descartada.
 
 ## Critérios de aceite
+
 - A1 (R1, R2): a busca devolve a mensagem de um canal em que a pessoa é membro, com autor, canal e trecho
   ao redor do termo; não devolve mensagem de canal em que ela não é membro nem de canal apagado; quem não é
   da org recebe 403 `not_member`.
@@ -142,6 +171,7 @@ export type PaletteItem = {
   aparecem em inglês; o CSS novo da paleta (`mark`, grupos, atalhos) não tem cor solta.
 
 ## Seams
+
 - Servidor: `apps/server/src/search.ts` (`searchOrg`, `pendingApprovalsFor`: funções puras sobre o `db`),
   rotas em `apps/server/src/app.ts`; testes em `apps/server/src/search.test.ts` (via `app.request`,
   `createTestDb`).
@@ -152,4 +182,5 @@ export type PaletteItem = {
   `apps/web/src/shell/passo12.palette.test.tsx` e no teste de tarefas existente.
 
 ## Ordem de trabalho (TDD)
+
 Para cada critério: commit `test:` com o teste em vermelho, depois `feat:` mínimo que o torna verde.

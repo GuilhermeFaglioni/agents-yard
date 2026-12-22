@@ -77,7 +77,7 @@ async function fixture() {
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-  return { call, agentId, engine, queue };
+  return { call, agentId, engine, queue, orgId };
 }
 
 const definition = (agentId: string, title = 'Pesquisar') => ({
@@ -358,4 +358,81 @@ it('GUI-53 A6: dispara em ensaio com payload de exemplo e lê o relatório', asy
     run: { rehearsal: boolean };
   };
   expect(normalRun.rehearsal).toBe(false);
+});
+
+// Workflows · 06 · workflow por conversa (GUI-61): rascunhos.
+it('A10: membro lê rascunhos; só owner publica e descarta; publicado não volta', async () => {
+  const { call, agentId, engine, orgId } = await fixture();
+  const { draft } = await engine.createWorkflowDraft({
+    orgId,
+    name: 'Leads',
+    request: 'monta o fluxo de leads',
+    definition: definition(agentId),
+  });
+  const other = await engine.createWorkflowDraft({
+    orgId,
+    name: 'Outro',
+    request: 'outro fluxo',
+    definition: definition(agentId),
+  });
+
+  const list = await call('member', 'GET', '/workflow-drafts');
+  expect(list.status).toBe(200);
+  const listed = (await list.json()) as { drafts: { id: string }[] };
+  expect(listed.drafts.map((d) => d.id).sort()).toEqual(
+    [draft.id, other.draft.id].sort(),
+  );
+  const read = await call('member', 'GET', `/workflow-drafts/${draft.id}`);
+  expect(read.status).toBe(200);
+  const body = (await read.json()) as {
+    draft: { id: string; definition: { start: string } };
+    current: unknown;
+    diff: { addedNodes: unknown[] };
+    stale: boolean;
+  };
+  expect(body.draft.definition.start).toBe('aprovacao');
+  expect(body.current).toBeNull();
+  expect(body.diff.addedNodes).toHaveLength(2);
+  expect(body.stale).toBe(false);
+
+  expect(
+    (await call('member', 'POST', `/workflow-drafts/${draft.id}/publish`))
+      .status,
+  ).toBe(403);
+  expect(
+    (await call('member', 'POST', `/workflow-drafts/${draft.id}/discard`))
+      .status,
+  ).toBe(403);
+
+  const published = await call(
+    'owner',
+    'POST',
+    `/workflow-drafts/${draft.id}/publish`,
+  );
+  expect(published.status).toBe(201);
+  const result = (await published.json()) as { workflowId: string };
+  const workflow = await call(
+    'member',
+    'GET',
+    `/workflows/${result.workflowId}`,
+  );
+  expect(workflow.status).toBe(200);
+  expect(
+    (await call('owner', 'POST', `/workflow-drafts/${draft.id}/publish`))
+      .status,
+  ).toBe(409);
+
+  const discarded = await call(
+    'owner',
+    'POST',
+    `/workflow-drafts/${other.draft.id}/discard`,
+  );
+  expect(discarded.status).toBe(200);
+  const after = (await (
+    await call('member', 'GET', '/workflow-drafts')
+  ).json()) as { drafts: unknown[] };
+  expect(after.drafts).toEqual([]);
+  expect(
+    (await call('member', 'GET', '/workflow-drafts/nao-existe')).status,
+  ).toBe(404);
 });

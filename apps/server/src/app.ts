@@ -1632,6 +1632,12 @@ export function createApp({
           )) ||
         (c.req.method === 'DELETE' &&
           /^\/api\/orgs\/[^/]+\/whatsapp\/outbox\/[^/]+$/.test(c.req.path));
+      // Publicar ou descartar um rascunho de workflow do bot (GUI-61): sem corpo.
+      const bodylessWorkflowDraftAction =
+        c.req.method === 'POST' &&
+        /^\/api\/orgs\/[^/]+\/workflow-drafts\/[^/]+\/(?:publish|discard)$/.test(
+          c.req.path,
+        );
       const bodylessMcpTokenDelete =
         c.req.method === 'DELETE' &&
         /^\/api\/orgs\/[^/]+\/mcp-tokens\/[^/]+$/.test(c.req.path);
@@ -1665,6 +1671,7 @@ export function createApp({
         !bodylessSkillDelete &&
         !bodylessMcpTokenDelete &&
         !bodylessWhatsappAction &&
+        !bodylessWorkflowDraftAction &&
         !multipartSkillImport
       )
         return c.json(

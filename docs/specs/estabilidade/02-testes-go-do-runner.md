@@ -1,7 +1,9 @@
 # Estabilidade · 02 — Dois testes Go do runner que oscilam (GUI-38)
 
 ## Objetivo
+
 Dois testes do runner (de 20/11) falham de vez em quando sem que o código mude:
+
 - `TestA12TurnScheduler…`: a metade "sessões diferentes rodam em paralelo" só passa se os dois processos do
   CLI falso se cruzarem dentro de um `sleep 0.25`. Em máquina lenta (CI), o segundo processo pode nascer
   depois que o primeiro já terminou, e o teste acusa falta de paralelismo que não existe.
@@ -9,9 +11,11 @@ Dois testes do runner (de 20/11) falham de vez em quando sem que o código mude:
   antigo. Como a porta é efêmera, outro teste do mesmo pacote pode tê-la reaberto, e a discagem conecta.
 
 ## Fora de escopo
+
 Mudar o agendador de turnos, a ponte MCP ou o tempo-limite global do `go test`.
 
 ## Requisitos
+
 - R1: A12 prova o paralelismo com um encontro (barreira) entre os dois processos, não com a duração de um
   `sleep`: cada processo marca que começou e só termina depois de ver a marca do outro. Se o agendador
   serializasse sessões diferentes, o primeiro processo nunca veria o segundo e o teste falharia pelo
@@ -26,6 +30,7 @@ Mudar o agendador de turnos, a ponte MCP ou o tempo-limite global do `go test`.
   sem discar um número de porta que o sistema pode reaproveitar.
 
 ## Critérios de aceite
+
 - A1: A12 passa 20 de 20 vezes com `-count=20`, também com `-cpu 1` e sob `-race`.
 - A2: A6 passa 20 de 20 vezes com `-count=20` rodando o pacote inteiro, e falha se `close()` não fechar o
   listener.

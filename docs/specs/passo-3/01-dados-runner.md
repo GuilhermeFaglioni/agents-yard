@@ -3,6 +3,7 @@
 **Dono:** back-end (GPT-6 Luna). **Depende de:** nada. **Branch:** `passo-3-01-dados-runner`.
 
 ## Requisitos
+
 - **R1** Migração `0003_passo3_time` exatamente como contratos §1 (inclui `deleted_at`, `reason`,
   `root_message_id`, índice único parcial do bot), com migração de dados do bot do workspace. Journal com
   timestamp crescente. Schema Drizzle atualizado.
@@ -16,6 +17,7 @@
   e `MessageDTO.rootMessageId` preenchidos com o que já existe: `reason` da coluna, `rootMessageId` da coluna).
 
 ## Critérios de aceite
+
 - **A1** Migração aplica em PGlite limpo e em banco com dados do passo 2; org com 1 agente → ele vira bot;
   segunda inserção de `workspace_bot` na mesma org falha.
 - **A2** Checks de `effort`, `role`, `reason`, `description ≤ 280`, `topic ≤ 280`.
@@ -23,4 +25,5 @@
 - **A4** Paridade Go↔TS v5; `hello` v4 recusado.
 
 ## Verificação
+
 `bun run typecheck && bun run lint && bun run test`; `cd runner && go build -o /dev/null ./... && go test ./... -race && go vet ./...`.

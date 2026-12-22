@@ -3,6 +3,7 @@
 **Dono:** back-end (GPT-6 Luna). **Depende de:** 01. **Branch:** `passo-3-02-motor`.
 
 ## Requisitos
+
 - **R1** `postMessage` aplica contratos §2 para mensagem de pessoa (menção → `mention`; sem menção +
   opção → chefe/bot, `chief`). Agentes com `deleted_at` são ignorados.
 - **R2** Ao concluir execução com mensagem final, aplica §2 para mensagem de agente na mesma transação
@@ -17,6 +18,7 @@
   cadeia → no máximo uma execução nova (trave a raiz da cadeia, ex.: `FOR UPDATE` na mensagem raiz).
 
 ## Critérios de aceite
+
 - **A1** Pessoa sem menção, opção desligada → 0 execuções; ligada sem chefe → 1 do bot (`chief`), mesmo
   sem o bot ser membro; ligada com chefe membro → 1 do chefe; chefe que deixou de ser membro → bot.
 - **A2** Pessoa com `@a @b` → 2 execuções `mention`; menção a agente não membro ou apagado → nada.
@@ -29,4 +31,5 @@
 - **A7** R5 com duas transações concorrentes (PGlite ou Postgres de teste).
 
 ## Verificação
+
 `bun run typecheck && bun run lint && bun run test`.

@@ -15,15 +15,15 @@ Implementa o que `00-contratos.md` §6–§7 atribui à fatia 04 (A34–A42), so
 
 ## Seams de teste
 
-| Seam | Arquivo |
-|---|---|
-| Modelo puro (entradas, tempo, erros) | `apps/web/src/screen/model.ts`, teste `screen/model.test.ts` |
-| Aba e assistente | `components/AgentBrowserDesktopTab.tsx`, teste `components/passo10.tab.test.tsx` |
-| Painel Tela, ajuda, controle | `components/ScreenPanel.tsx`, teste `components/passo10.screenPanel.test.tsx` |
-| Aprovações | `components/ApprovalCard.tsx` (+ `ScreenApproval.tsx`), teste `components/passo10.approval.test.tsx` |
-| Barra fixa | `components/DesktopBar.tsx`, teste `components/passo10.deskbar.test.tsx` |
-| Passos e `waiting_human` | `components/StepsList.tsx`, `chat/runState.ts`, teste `components/passo10.steps.test.tsx` |
-| CSS, tokens, i18n, foco | `screen.css`, `packages/ui/src/styles/tokens.css`, `i18n/passo10.ts`, teste `passo10.a11y.test.tsx` |
+| Seam                                 | Arquivo                                                                                              |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| Modelo puro (entradas, tempo, erros) | `apps/web/src/screen/model.ts`, teste `screen/model.test.ts`                                         |
+| Aba e assistente                     | `components/AgentBrowserDesktopTab.tsx`, teste `components/passo10.tab.test.tsx`                     |
+| Painel Tela, ajuda, controle         | `components/ScreenPanel.tsx`, teste `components/passo10.screenPanel.test.tsx`                        |
+| Aprovações                           | `components/ApprovalCard.tsx` (+ `ScreenApproval.tsx`), teste `components/passo10.approval.test.tsx` |
+| Barra fixa                           | `components/DesktopBar.tsx`, teste `components/passo10.deskbar.test.tsx`                             |
+| Passos e `waiting_human`             | `components/StepsList.tsx`, `chat/runState.ts`, teste `components/passo10.steps.test.tsx`            |
+| CSS, tokens, i18n, foco              | `screen.css`, `packages/ui/src/styles/tokens.css`, `i18n/passo10.ts`, teste `passo10.a11y.test.tsx`  |
 
 ## Requisitos
 
@@ -92,18 +92,18 @@ quebra linha mantendo "Parar", painel abaixo da conversa. Ordem de foco: barra (
 
 ## Critérios de aceite → testes
 
-| ID | Critério | Teste |
-|---|---|---|
-| A34 | Aba entre Regras e Memória; dono edita (toggles, domínios com "ações livres", apps, permissões); outros em `fieldset disabled`; assistente com Chromium e nota do app | `passo10.tab.test.tsx` "A34*", `model.test.ts` "A34*" |
-| A35 | "Limpar perfil" pede confirmação; 409 `browser_session_active`/`runner_offline`/`reset_in_progress` e evento `browser.profile.reset` (ok/erro) | `passo10.tab.test.tsx` "A35*" |
-| A36 | Painel Tela: quadros, segmentado, Assumir/Devolver, 409 `screen_control_taken`, devolução automática, entrada nunca vaza, só dono/iniciador | `passo10.screenPanel.test.tsx` "A36*" |
-| A37 | Banner de ajuda com nome e motivo rotulado, `help_timeout` | `passo10.screenPanel.test.tsx` "A37*" |
-| A38 | Aprovação de desktop: validade 15 min/1 h/fim da execução, só dono, perigosa sem validade, navegador, estados finais | `passo10.approval.test.tsx` "A38*" |
-| A39 | Barra em toda tela com sessão; some ao terminar; Parar só com direito; "expirando" ≤ 60 s | `passo10.deskbar.test.tsx` "A39*", `model.test.ts` "A39*" |
-| A40 | Estados do wireframe: runner off-line, Chromium, não-macOS, permissões, expirando/expirada, negada/expirada, ajuda expirada, sensitive_focus, carregando | `passo10.tab.test.tsx`, `passo10.screenPanel.test.tsx` "A40*" |
-| A41 | Evidência: miniatura de navegador; desktop oculta quando `hidden` ou falha | `passo10.steps.test.tsx` "A41*" |
-| A42 | Tokens ≥ 4.5:1, sem hex solto, bottom sheet mobile, ordem de foco, Esc/foco devolvido, alvos ≥ 32px, PT/EN | `passo10.a11y.test.ts` "A42*", `passo10.approval.test.tsx` |
-| A44 | `waiting_human` tratado (estado do agente, execução viva, rótulo) | `passo10.steps.test.tsx` "A44*" |
+| ID  | Critério                                                                                                                                                              | Teste                                                         |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| A34 | Aba entre Regras e Memória; dono edita (toggles, domínios com "ações livres", apps, permissões); outros em `fieldset disabled`; assistente com Chromium e nota do app | `passo10.tab.test.tsx` "A34*", `model.test.ts` "A34*"         |
+| A35 | "Limpar perfil" pede confirmação; 409 `browser_session_active`/`runner_offline`/`reset_in_progress` e evento `browser.profile.reset` (ok/erro)                        | `passo10.tab.test.tsx` "A35*"                                 |
+| A36 | Painel Tela: quadros, segmentado, Assumir/Devolver, 409 `screen_control_taken`, devolução automática, entrada nunca vaza, só dono/iniciador                           | `passo10.screenPanel.test.tsx` "A36*"                         |
+| A37 | Banner de ajuda com nome e motivo rotulado, `help_timeout`                                                                                                            | `passo10.screenPanel.test.tsx` "A37*"                         |
+| A38 | Aprovação de desktop: validade 15 min/1 h/fim da execução, só dono, perigosa sem validade, navegador, estados finais                                                  | `passo10.approval.test.tsx` "A38*"                            |
+| A39 | Barra em toda tela com sessão; some ao terminar; Parar só com direito; "expirando" ≤ 60 s                                                                             | `passo10.deskbar.test.tsx` "A39*", `model.test.ts` "A39*"     |
+| A40 | Estados do wireframe: runner off-line, Chromium, não-macOS, permissões, expirando/expirada, negada/expirada, ajuda expirada, sensitive_focus, carregando              | `passo10.tab.test.tsx`, `passo10.screenPanel.test.tsx` "A40*" |
+| A41 | Evidência: miniatura de navegador; desktop oculta quando `hidden` ou falha                                                                                            | `passo10.steps.test.tsx` "A41*"                               |
+| A42 | Tokens ≥ 4.5:1, sem hex solto, bottom sheet mobile, ordem de foco, Esc/foco devolvido, alvos ≥ 32px, PT/EN                                                            | `passo10.a11y.test.ts` "A42*", `passo10.approval.test.tsx`    |
+| A44 | `waiting_human` tratado (estado do agente, execução viva, rótulo)                                                                                                     | `passo10.steps.test.tsx` "A44*"                               |
 
 ## Notas e divergências conhecidas do wireframe
 

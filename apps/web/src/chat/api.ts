@@ -1371,6 +1371,22 @@ export const fetchApi: ChatApi = {
         postJson({ decision }),
       );
     },
+    workflowDrafts: async (orgId) =>
+      (await getJson<{ drafts: never[] }>(`/api/orgs/${orgId}/workflow-drafts`))
+        .drafts,
+    workflowDraft: (orgId, draftId) =>
+      getJson(`/api/orgs/${orgId}/workflow-drafts/${draftId}`),
+    publishWorkflowDraft: (orgId, draftId) =>
+      getJson(
+        `/api/orgs/${orgId}/workflow-drafts/${draftId}/publish`,
+        postJson({}),
+      ),
+    discardWorkflowDraft: async (orgId, draftId) => {
+      await getJson(
+        `/api/orgs/${orgId}/workflow-drafts/${draftId}/discard`,
+        postJson({}),
+      );
+    },
   },
   costs: (orgId, period) =>
     getJson(`/api/orgs/${orgId}/costs?period=${encodeURIComponent(period)}`),

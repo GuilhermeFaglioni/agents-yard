@@ -4,6 +4,7 @@ Fonte única. Mudou algo → atualizar aqui no mesmo commit. UI: seguir `docs/de
 checklist de `docs/design/instrucoes-agente-principal.md`.
 
 ## §1 Dados (migrações `0010_passo5_times`, `0011_curly_killer_shrike`, `0012_dry_ronan`)
+
 - `teams`: `id, org_id, name (1–80, único por org), description (≤280), avatar jsonb null, leader_agent_id (FK agents, not null),
   created_at, deleted_at null`. `team_members`: `team_id, agent_id` (PK composta; o líder é sempre membro).
 - `tasks`:
@@ -17,6 +18,7 @@ checklist de `docs/design/instrucoes-agente-principal.md`.
 - Nomes de times são únicos por organização entre times ativos; um time apagado não impede reutilizar seu nome.
 
 ## §2 Motor
+
 - **Atribuição e início:** agente → execução `task` desse agente (como hoje). Time → execução `task` do **líder**, com prompt
   extra: "Você lidera o time <nome> (membros: @a, @b…). Distribua o trabalho criando subtarefas com `create_task` para os
   membros (ou faça você mesmo o que for seu). Conclua a tarefa principal quando as subtarefas estiverem prontas."
@@ -40,6 +42,7 @@ checklist de `docs/design/instrucoes-agente-principal.md`.
   canal de origem; tarefas sem canal de origem são visíveis a todos os membros da org. Documente e teste.
 
 ## §3 API
+
 - Times: `GET/POST /api/orgs/:orgId/teams`, `PATCH/DELETE /teams/:id` (dono), `POST/DELETE /teams/:id/members/:agentId`.
   `TeamDTO = {id,name,description,avatar,leader:{id,handle,name},members:{id,handle,name,avatar}[],activeTasks:number}`.
 - Tarefas: `POST /tasks` aceita `{title, description?, criteria, assignee:{kind,id}, verifierAgentId?, originChannelId?,
@@ -55,6 +58,7 @@ checklist de `docs/design/instrucoes-agente-principal.md`.
 - Eventos: `team.updated {team}`, `team.deleted {teamId}`, `agent.activity {agentId, activity}`; `run.delta`, `run.step`, aprovações e perguntas incluem `taskId` quando vinculados a uma tarefa. Sem canal, a entrega realtime segue a visibilidade da tarefa; `activity.taskId` só é enviado a quem também pode ver essa tarefa. `task.*` como hoje.
 
 ## §4 Fatia 04 — trabalho em time
+
 - **Pasta compartilhada:** cada árvore de tarefas usa `RUNNER_HOME/tasks/<rootTaskId-prefixo-12-hex>/`, criada pelo runner com modo `0700`. Execuções `task` e `verify` da árvore recebem `turn.addDirs: ["tasks/<prefixo>"]`, caminho relativo a `RUNNER_HOME`; o runner aceita somente `tasks/<id>` e rejeita caminhos inválidos, symlinks e escapes. O caminho é incluído no prompt como local dos entregáveis compartilhados. O diretório de trabalho individual do agente continua sendo o cwd.
 - **CLI e sandbox confirmados:** no Claude Code `2.1.323`, `claude --help` confirma `--add-dir <directories...>` e `--settings <file-or-json>`. O runner passa o caminho absoluto por `--add-dir` e carrega settings temporários por `--settings`. A escrita extra é concedida pela chave `sandbox.filesystem.allowWrite` com o caminho absoluto da pasta, somente em turnos com ferramentas de escrita; `verify` recebe o diretório por `--add-dir`, mas não recebe `allowWrite` e mantém apenas leitura. O gateway permite Read/Write/Edit/Glob/Grep dentro da pasta para execuções `task` da árvore, só leitura para `verify`, e retorna `ask` a agentes fora dela.
 - **Espera por subtarefas:** ao terminar um turno `task` sem `complete_task` ou `report_blocker`, se houver filha direta em `open|in_progress|in_review|blocked`, fecha a execução sem lembrete nem impedimento; a tarefa mãe permanece `in_progress` e registra `waiting_children`. Quando a última filha direta fecha em `done|canceled`, o motor agenda uma única nova execução para o responsável da mãe (líder, se atribuída a time), com status e resumo das filhas e orientação para conferir a pasta e concluir ou reportar impedimento. A espera não é impedimento.
@@ -62,6 +66,7 @@ checklist de `docs/design/instrucoes-agente-principal.md`.
 - **Compatibilidade:** protocolo v6 inclui `turn.addDirs` opcional; handshake v5 ou anterior é recusado. A migração `0012_dry_ronan` permite o evento `waiting_children`.
 
 ## Decisões da fatia 01 — backend
+
 - A conclusão humana usa `{summary, evidence:[{criterionId,text}]}`; a evidência precisa cobrir todos os critérios. `POST /tasks/:id/complete` só é permitido ao membro responsável. Se ele também criou a tarefa, o motor registra submissão e aprovação e conclui sem execução de verificação; se outra pessoa a criou, a tarefa vai para `in_review` e cria uma execução `verify` do verificador obrigatório. Sem `verifierAgentId`, usa o `workspace_bot` ativo da organização.
 - `POST /tasks/:id/review` aceita o mesmo corpo e é permitido ao criador ou dono da organização. Essa ação sempre envia para `in_review`, inclusive quando o solicitante criou a tarefa; cancela execuções de trabalho ainda ativas e cria a verificação imediatamente. Ao concluir diretamente uma tarefa própria, o criador também conclui todos os descendentes ainda não concluídos.
 - Ao enviar uma mãe para revisão, qualquer filha `open|in_progress|blocked` e seus descendentes no mesmo estado passam para `in_review`; execuções ativas dessas filhas são canceladas. O prompt de verificação percorre a árvore em ordem de criação, inclui critérios e a submissão mais recente de cada tarefa, e escreve “sem entrega” quando não há evidência submetida. Aprovar conclui todos os descendentes não concluídos. Reprovar reabre todos os descendentes não concluídos; agentes/times recebem novas execuções na transação da reprovação e pessoas voltam à pendência sem execução.

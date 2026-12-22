@@ -1,6 +1,7 @@
 # Passo 12 · Fatia 10 — Linha do tempo ao vivo do trabalho do agente (GUI-25)
 
 ## Objetivo
+
 Quem acompanha uma run vê, em tempo real, cada passo do agente: ferramentas chamadas (nome e entrada
 resumida), arquivos tocados, comandos e o resultado de cada um, erros, e o texto sendo escrito. Passos
 novos entram com animação curta, a run que ainda não produziu nada mostra um esqueleto, e passos antigos
@@ -10,6 +11,7 @@ Critério de pronto da issue: sem salto de layout durante o streaming; o log da 
 do tempo; teste com run longa.
 
 ## Fora de escopo
+
 - Mudança no servidor, no engine ou no protocolo: os eventos que a fatia precisa já existem
   (`run.step` com `tool_call`/`tool_result`/passos especiais e `run.delta` com o texto). Nenhum polling.
 - Painel "Atividade" da tarefa (`TaskActivity`): continua com a lista resumida `StepsList` ("N passos"),
@@ -19,6 +21,7 @@ do tempo; teste com run longa.
   (`formatStepSummary`), e é ela que aparece.
 
 ## Dependência: PR #4 (GUI-33)
+
 O PR #4, ainda sem merge nesta base, acrescenta `transcript` ao `GET /runs/:id/log`
 (`{ attempt, endedAt, text, tools: { name, input, ok, output }[] }[]`). Esta fatia declara o mesmo tipo
 como campo **opcional** de `RunLogDTO` (`RunLogTurnDTO`, mesmo formato) e já o converte em itens da
@@ -28,6 +31,7 @@ Com o PR, a transcrição (texto e ferramentas com entrada e saída) substitui o
 No merge, o conflito esperado é só na declaração do tipo e no corpo de `RunFailureActions`.
 
 ## Decisões de produto e design
+
 - **Nível de visibilidade.** Já existe: `followUp` da tarefa (`live`, `checkups`, `result_only`), que
   herda `defaultFollowUp` do agente na criação. A linha do tempo respeita o modo efetivo que `rows.ts` já
   calcula: ao vivo mostra a linha do tempo no canal; check-ups e só resultado não mostram passos no canal
@@ -59,6 +63,7 @@ No merge, o conflito esperado é só na declaração do tipo e no corpo de `RunF
   transcrição é um item da linha do tempo.
 
 ## Requisitos
+
 - R1 (modelo): `timelineFromSteps(steps)` devolve itens `command`, `file`, `tool` ou `step`, um por
   chamada; o `tool_result` é pareado pela `toolUseId` (sem ela, com a primeira chamada sem par) e põe
   `ok` e `result` (resumo) no item da chamada; resultado sozinho não vira item.
@@ -87,6 +92,7 @@ No merge, o conflito esperado é só na declaração do tipo e no corpo de `RunF
 - R12 (i18n): todo texto novo em PT-BR e EN-US com as mesmas chaves.
 
 ## Contratos
+
 ```ts
 // apps/web/src/chat/timeline.ts
 export const TIMELINE_VISIBLE = 8;
@@ -111,6 +117,7 @@ export type RunLogDTO = { …; transcript?: RunLogTurnDTO[] };
 ```
 
 ## Critérios de aceite
+
 - A1 (R1): `Bash`, `Read`, `Edit`, `Grep` e uma ferramenta MCP viram `command`, `file` (read/edit/search)
   e `tool` (nome sem prefixo); o resultado pareado por `toolUseId` fica no item da chamada (`ok`, `result`),
   mesmo fora de ordem; passos especiais viram `step`.
@@ -139,6 +146,7 @@ export type RunLogDTO = { …; transcript?: RunLogTurnDTO[] };
 - A13 (R12): as chaves novas existem em PT-BR e EN-US.
 
 ## Seams
+
 - Modelo: `apps/web/src/chat/timeline.ts` (teste `chat/timeline.test.ts`).
 - Componente: `apps/web/src/components/RunTimeline.tsx` (teste `components/runTimeline.test.tsx`).
 - Canal: `apps/web/src/components/MessageList.tsx` via `ChannelView` com `createFakeChat` e `emit`
@@ -146,9 +154,11 @@ export type RunLogDTO = { …; transcript?: RunLogTurnDTO[] };
 - Log: `RunFailureActions` em `MessageList.tsx` (teste no mesmo arquivo de página).
 
 ## Ordem de trabalho (TDD)
+
 Para cada grupo de critérios: commit `test:` com os testes em vermelho, depois `feat:` que os torna verdes.
 
 ## Resultado (17/12/2026)
+
 - Medição (`bun scripts/measure-timeline.tsx 500`, happy-dom): 500 passos → 8 linhas no DOM e nenhuma
   animando na montagem; depois de mais 50 passos, um por vez, seguem 8 linhas e só 1 animando; render
   de cada passo novo com mediana ~3 ms (p95 ~8 ms) neste container.

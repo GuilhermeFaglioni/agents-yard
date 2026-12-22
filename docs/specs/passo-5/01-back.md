@@ -1,7 +1,9 @@
 # Fatia 01 — Modelo e motor: times, responsável polimórfico, subtarefas
 
 **Dono:** GPT-6 Luna. **Branch:** `passo-5-01-back`. Contratos §1–§3.
+
 ## Critérios de aceite
+
 - **A1** Migração 0010 em banco populado (tarefas antigas com channel → origin; runs/mensagens antigos intactos).
 - **A2** CRUD de times com líder sempre membro; apagar líder do time → 409; time apagado some de seletores.
 - **A3** Tarefa para time → execução do líder com o prompt de distribuição; líder cria subtarefas para membros via `create_task`.
@@ -14,4 +16,5 @@
 - **A9** `AgentDTO.activity`/`openTasks`/`teams` corretos e `agent.activity` publicado nas transições de execução.
 - **A10** Concorrência: mãe indo para revisão enquanto filha conclui → estado consistente, uma única verify.
 ## Verificação
+
 `bun run typecheck && bun run lint && bun run test`.

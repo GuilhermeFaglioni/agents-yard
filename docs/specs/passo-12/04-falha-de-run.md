@@ -1,6 +1,7 @@
 # Passo 12 · Fatia 4 — "Tentar de novo" e "Ver log" da falha de run
 
 ## Objetivo
+
 O cartão de falha de run do canal (wireframe 05, item 6: "A execução foi interrompida", com
 "↻ Tentar de novo" e "Ver log") hoje só mostra o motivo. A fatia põe os dois botões para
 funcionar em runs de canal que falharam.
@@ -8,6 +9,7 @@ funcionar em runs de canal que falharam.
 ## Decisões
 
 ### Como "Tentar de novo" reexecuta
+
 - Reexecuta a **mesma run** (mesmo `agent_runs.id`), com a mesma `trigger_message_id` e o mesmo agente.
   Não cria run nova: o índice único `agent_runs_trigger_message_agent_unique` (mensagem + agente, sem
   tarefa) impede uma segunda run para a mesma mensagem.
@@ -20,7 +22,9 @@ funcionar em runs de canal que falharam.
 - Quem pode: membro do canal da run (`requireChannel`).
 
 ### De onde vem "Ver log"
+
 Dados que já existem e são persistidos:
+
 - `agent_runs.error_code` e `agent_runs.error_message` (a mensagem de falha).
 - `agent_run_steps` com `kind = 'error'` (`data`: `{ code, message, retryable }`), um por tentativa falha.
 
@@ -29,6 +33,7 @@ Não há log de ferramentas de run falha exposto: os passos visíveis (`VISIBLE_
 log completo (transcrição, todos os passos) fica como lacuna.
 
 ## Requisitos
+
 - R1 (engine): `retryRun(runId)` reenfileira uma run `failed` de canal, sem tarefa e sem pai. Devolve
   `{ ok: true }` ou `{ ok: false, code }` com `not_found`, `not_failed` ou `task_run`.
 - R2 (servidor): `POST /api/orgs/:orgId/runs/:runId/retry` reenfileira a run. 200 com `{ run: { id, status } }`;
@@ -41,6 +46,7 @@ log completo (transcrição, todos os passos) fica como lacuna.
   nenhum dos dois.
 
 ## Critérios de aceite
+
 - A1 (R1, engine): `retryRun` numa run `failed` põe a mesma run em `queued`, incrementa `turn_seq`,
   limpa `error_code`/`error_message`, e enfileira `agent_run.execute` com a chave `run:<id>:<turnSeq>`.
 - A2 (R1, engine): `retryRun` numa run `done` devolve `not_failed`; numa run com `task_id` devolve `task_run`; sem alterar a linha.
@@ -52,6 +58,7 @@ log completo (transcrição, todos os passos) fica como lacuna.
 - A8 (R4, web): run sem falha (`done`) não mostra "Tentar de novo" nem "Ver log".
 
 ## Seams
+
 - Engine: `packages/engine/src/execute-run.ts` (função `retryRun` junto de `cancelRun`) e exposição em
   `packages/engine/src/index.ts`. Testes em `packages/engine/src/execute-run.test.ts`.
 - Servidor: `apps/server/src/app.ts` (duas rotas, perto das rotas de canal) e `app.test.ts`.
@@ -60,6 +67,7 @@ log completo (transcrição, todos os passos) fica como lacuna.
   (liga as props), e o teste em `apps/web/src/pages/passo12.runFailure.test.tsx`.
 
 ## Lacunas (fora desta fatia)
+
 - Runs de tarefa (`reason` task/verify) e runs filhas de delegação: reexecução exige reconciliar a árvore
   da tarefa e o pai em `waiting_agents`. Hoje devolvem `task_run` e o botão não aparece para elas.
 - Log completo: transcrição, passos de ferramenta e de modelo de runs falhas não são expostos. "Ver log"
@@ -67,4 +75,5 @@ log completo (transcrição, todos os passos) fica como lacuna.
 - Anti-URL e falhas reais de sandbox não são validadas aqui (dependem de execução real).
 
 ## Ordem de trabalho (TDD)
+
 Para cada critério: commit `test:` com o teste em vermelho, depois `feat:` mínimo que o torna verde.

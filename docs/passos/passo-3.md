@@ -6,17 +6,17 @@ quem for mais adequado, e agentes **chamando uns aos outros** com limite contra 
 
 ## Decisões
 
-| Tema | Decisão |
-|---|---|
-| Agentes | CRUD pela interface (dono da org): nome, @handle, descrição curta, instruções, modelo, esforço, avatar |
-| Bot do workspace | O Yardie vira o **bot do workspace** (`role = 'workspace_bot'`, um por org, não pode ser apagado). É o chefe padrão |
-| Chefe do canal | Opcional por canal (`channels.chief_agent_id`, precisa ser membro do canal). Sem chefe → bot do workspace |
-| "Agentes respondem sempre" | Opção por canal, desligada por padrão. Ligada: mensagem de pessoa **sem menção a agente** aciona o chefe do canal → senão o bot do workspace. Chefe de time fica para quando existir time |
-| Repasse | Por **@menção na resposta**: mensagem de agente que menciona outro agente do canal aciona esse agente (o chefe recebe o elenco do canal no prompt) |
-| Silêncio | Ferramenta nativa `stay_silent` (ponte MCP): o chefe conclui sem mensagem quando é papo entre pessoas. Execução `done`, sem erro `empty_reply` |
-| Anti-loop | `hop` da cadeia: mensagem de agente com `hop ≥ 4` não aciona ninguém e o servidor posta mensagem de sistema "limite de repasses". Agente nunca aciona a si mesmo; o mesmo agente não é acionado duas vezes pela mesma cadeia |
-| Esforço | Por agente (`agents.effort`), enviado no turno (protocolo v4) → `--effort`. Some a env `CLAUDE_EFFORT` |
-| Canais | Criar canal e gerenciar membros (pessoas e agentes) pela interface |
+| Tema                       | Decisão                                                                                                                                                                                                                      |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Agentes                    | CRUD pela interface (dono da org): nome, @handle, descrição curta, instruções, modelo, esforço, avatar                                                                                                                       |
+| Bot do workspace           | O Yardie vira o **bot do workspace** (`role = 'workspace_bot'`, um por org, não pode ser apagado). É o chefe padrão                                                                                                          |
+| Chefe do canal             | Opcional por canal (`channels.chief_agent_id`, precisa ser membro do canal). Sem chefe → bot do workspace                                                                                                                    |
+| "Agentes respondem sempre" | Opção por canal, desligada por padrão. Ligada: mensagem de pessoa **sem menção a agente** aciona o chefe do canal → senão o bot do workspace. Chefe de time fica para quando existir time                                    |
+| Repasse                    | Por **@menção na resposta**: mensagem de agente que menciona outro agente do canal aciona esse agente (o chefe recebe o elenco do canal no prompt)                                                                           |
+| Silêncio                   | Ferramenta nativa `stay_silent` (ponte MCP): o chefe conclui sem mensagem quando é papo entre pessoas. Execução `done`, sem erro `empty_reply`                                                                               |
+| Anti-loop                  | `hop` da cadeia: mensagem de agente com `hop ≥ 4` não aciona ninguém e o servidor posta mensagem de sistema "limite de repasses". Agente nunca aciona a si mesmo; o mesmo agente não é acionado duas vezes pela mesma cadeia |
+| Esforço                    | Por agente (`agents.effort`), enviado no turno (protocolo v4) → `--effort`. Some a env `CLAUDE_EFFORT`                                                                                                                       |
+| Canais                     | Criar canal e gerenciar membros (pessoas e agentes) pela interface                                                                                                                                                           |
 
 ## Entra
 

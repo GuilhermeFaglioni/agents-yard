@@ -1,10 +1,12 @@
 # Workflows · 05 · Decidir com IA, Ferramenta, Aprovação humana e Mensagem (GUI-68)
 
 ## Objetivo
+
 Os quatro nós que ficaram fora da GUI-52: um agente escolhe a saída do workflow, um agente usa uma ferramenta
 ou conector como passo, uma pessoa aprova ou recusa antes de seguir, e o workflow envia uma mensagem.
 
 ## Fora de escopo
+
 - Envio real por WhatsApp: o nó Mensagem fala com uma porta (`EngineDeps.messaging`) que o servidor ainda não
   liga. Quem liga é a GUI-54, junto com a regra de liberar conversa por conversa. Sem a porta o passo falha com
   `channel_unavailable`. Testes só com porta falsa.
@@ -13,6 +15,7 @@ ou conector como passo, uma pessoa aprova ou recusa antes de seguir, e o workflo
   paleta) e na linha do tempo da execução; Meu dia e push ficam para depois.
 
 ## Decisões
+
 - **Ferramentas só rodam dentro de agentes.** Conectores (MCP e CLI) e credenciais vivem na máquina do agente,
   atrás do gateway e das regras de aprovação. Por isso **Decidir com IA** e **Ferramenta** criam uma tarefa para o
   agente indicado, do mesmo jeito que o nó Agente (`workflowStepId` único, retomada sem duplicar), com título,
@@ -45,6 +48,7 @@ ou conector como passo, uma pessoa aprova ou recusa antes de seguir, e o workflo
   migração nova.
 
 ## Contratos
+
 - Protocolo: nós `decide`, `tool`, `approval`, `message`; `WorkflowEdge.branch` vira `string`, validada pelo tipo
   do nó de origem; `renderWorkflowTemplate(texto, dados)`; constantes `WORKFLOW_APPROVAL_DEFAULT_SECONDS`,
   `WORKFLOW_APPROVAL_MAX_SECONDS`.
@@ -55,6 +59,7 @@ ou conector como passo, uma pessoa aprova ou recusa antes de seguir, e o workflo
   Aprovar/Recusar no passo da linha do tempo.
 
 ## Requisitos
+
 - R1 O protocolo valida os nós novos e as setas com nome.
 - R2 Decidir com IA segue pela opção que o agente escolheu e falha com opção inválida.
 - R3 Ferramenta cria uma tarefa para o agente com a ferramenta e a entrada, e devolve o resultado.
@@ -63,6 +68,7 @@ ou conector como passo, uma pessoa aprova ou recusa antes de seguir, e o workflo
 - R6 O canvas cria e configura os nós novos e a linha do tempo decide aprovações.
 
 ## Critérios de aceite
+
 - A1 (R1) Definição com os quatro nós válida passa; Decidir com uma opção só, seta de Decidir sem `branch` de
   opção, seta de Aprovação com `branch` desconhecido, prazo fora de 60 s–7 dias, Mensagem com canal desconhecido e
   `{{ }}` inválido são recusados.

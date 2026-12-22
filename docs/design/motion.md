@@ -9,19 +9,19 @@ overshoot. Nenhuma animação de ação frequente passa de 300 ms.
 
 ## Tokens
 
-| Token | Valor | Uso |
-|---|---|---|
-| `--ay-ease` / `--ay-ease-out` | `cubic-bezier(0.16, 1, 0.3, 1)` | entradas, hover, painéis |
-| `--ay-ease-in` | `cubic-bezier(0.7, 0, 0.84, 0)` | saídas (toast) |
-| `--ay-ease-in-out` | `cubic-bezier(0.65, 0, 0.35, 1)` | movimento contínuo (marcador entre paradas) |
-| `--ay-dur-fast` | 100 ms | hover, pressionar (`.ay-btn:active`, `.ay-icon-btn:active`) |
-| `--ay-dur` | 160 ms | troca de estado (cor, borda), caixa de seleção, interruptor do chat, sugestão |
-| `--ay-dur-slow` | 240 ms | marcador, cartão, modal, toast entrando, barra de progresso, aba deslizante |
-| `--ay-dur-enter` | 240 ms | mensagem nova, cartão de tarefa ou de agente, atividade do agente |
-| `--ay-dur-exit` | 160 ms | toast saindo (igual a `TOAST_EXIT_MS` em `Toast.tsx`) |
-| `--ay-dur-page` | 240 ms | corpo do painel e telas de configuração |
-| `--ay-dur-panel` | 280 ms | painel lateral abrindo e fechando |
-| `--ay-dur-rail` | 240 ms | barra lateral recolhendo |
+| Token                         | Valor                            | Uso                                                                           |
+| ----------------------------- | -------------------------------- | ----------------------------------------------------------------------------- |
+| `--ay-ease` / `--ay-ease-out` | `cubic-bezier(0.16, 1, 0.3, 1)`  | entradas, hover, painéis                                                      |
+| `--ay-ease-in`                | `cubic-bezier(0.7, 0, 0.84, 0)`  | saídas (toast)                                                                |
+| `--ay-ease-in-out`            | `cubic-bezier(0.65, 0, 0.35, 1)` | movimento contínuo (marcador entre paradas)                                   |
+| `--ay-dur-fast`               | 100 ms                           | hover, pressionar (`.ay-btn:active`, `.ay-icon-btn:active`)                   |
+| `--ay-dur`                    | 160 ms                           | troca de estado (cor, borda), caixa de seleção, interruptor do chat, sugestão |
+| `--ay-dur-slow`               | 240 ms                           | marcador, cartão, modal, toast entrando, barra de progresso, aba deslizante   |
+| `--ay-dur-enter`              | 240 ms                           | mensagem nova, cartão de tarefa ou de agente, atividade do agente             |
+| `--ay-dur-exit`               | 160 ms                           | toast saindo (igual a `TOAST_EXIT_MS` em `Toast.tsx`)                         |
+| `--ay-dur-page`               | 240 ms                           | corpo do painel e telas de configuração                                       |
+| `--ay-dur-panel`              | 280 ms                           | painel lateral abrindo e fechando                                             |
+| `--ay-dur-rail`               | 240 ms                           | barra lateral recolhendo                                                      |
 
 Regra: todo `transition` e toda animação finita usam esses tokens (o teste A2 falha com duração literal).
 `transition: all` é proibido (A3): liste as propriedades.
@@ -60,12 +60,12 @@ Laços `infinite` são indicadores de estado e podem usar duração literal: gir
 Listas longas foram medidas contando quantos itens animam ao montar, com o CSS real resolvido pelo
 happy-dom (`cd apps/web && bun scripts/measure-motion.ts 500`):
 
-| Lista | Antes (base) | Depois |
-|---|---|---|
-| 50 mensagens no canal | 50 | 1 |
-| 500 mensagens no canal | 500 | 1 |
-| 50 cartões de tarefa numa coluna | 50 | 12 |
-| 500 cartões de tarefa numa coluna | 500 | 12 |
+| Lista                             | Antes (base) | Depois |
+| --------------------------------- | ------------ | ------ |
+| 50 mensagens no canal             | 50           | 1      |
+| 500 mensagens no canal            | 500          | 1      |
+| 50 cartões de tarefa numa coluna  | 50           | 12     |
+| 500 cartões de tarefa numa coluna | 500          | 12     |
 
 Todas as animações de entrada mexem só em `opacity` e `transform` (camada de composição). A barra de
 progresso anima `width`, mas é um elemento pequeno por cartão. Quadros por segundo em navegador real não

@@ -1,4 +1,4 @@
-import type { WorkflowDefinition } from '@agents-yard/protocol';
+import type { WorkflowDefinition, WorkflowDiff } from '@agents-yard/protocol';
 
 /** Contratos da API de workflows (GUI-49/51). Datas chegam como texto ISO. */
 export type WorkflowDTO = {
@@ -66,6 +66,27 @@ export type WorkflowStepDTO = {
   createdAt: string;
   finishedAt: string | null;
 };
+/** Rascunho proposto pelo bot do workspace (GUI-61). */
+export type WorkflowDraftDTO = {
+  id: string;
+  workflowId: string | null;
+  baseVersionId: string | null;
+  name: string;
+  request: string;
+  definition: WorkflowDefinition;
+  status: 'pending' | 'published' | 'discarded';
+  proposedByAgentId: string | null;
+  channelId: string | null;
+  publishedVersionId: string | null;
+  createdAt: string;
+  decidedAt: string | null;
+};
+export type WorkflowDraftDetailDTO = {
+  draft: WorkflowDraftDTO;
+  current: WorkflowDefinition | null;
+  diff: WorkflowDiff;
+  stale: boolean;
+};
 export type WorkflowApi = {
   workflows(orgId: string): Promise<WorkflowDTO[]>;
   workflow(
@@ -105,4 +126,15 @@ export type WorkflowApi = {
     approvalId: string,
     decision: 'approve' | 'deny',
   ): Promise<void>;
+  /** Rascunhos do bot (GUI-61): opcionais para clientes e testes antigos. */
+  workflowDrafts?(orgId: string): Promise<WorkflowDraftDTO[]>;
+  workflowDraft?(
+    orgId: string,
+    draftId: string,
+  ): Promise<WorkflowDraftDetailDTO>;
+  publishWorkflowDraft?(
+    orgId: string,
+    draftId: string,
+  ): Promise<{ workflowId: string; versionId: string }>;
+  discardWorkflowDraft?(orgId: string, draftId: string): Promise<void>;
 };

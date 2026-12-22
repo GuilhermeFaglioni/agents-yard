@@ -5,6 +5,7 @@ web (Claude Sonnet 5.5). **Branches:** `passo-3-07-motor`, `passo-3-07-web`. Sub
 contratos §2/§3/§4 — este arquivo vence onde divergir (atualizar 00-contratos no mesmo commit).
 
 ## Problemas observados
+
 1. Execução que terminou em `stay_silent` aparece como "Yardie · como chefe · 1 passo" vazia.
 2. Qualquer `@handle` no texto de um agente vira repasse: citações ("a do @revisor") acordam agentes.
 3. Quem repassa nunca recebe o resultado ("vocês três montem um txt" → partes ficaram "pendentes").
@@ -13,6 +14,7 @@ contratos §2/§3/§4 — este arquivo vence onde divergir (atualizar 00-contrat
 ## Contrato novo
 
 ### D1 Ferramenta `delegate` (ponte MCP, gateway)
+
 - `listTools` → `ask_user`, `stay_silent`, `delegate`.
 - Entrada `{ agent: string /* handle sem @ */, task: string /* 1–4000 */ }`.
 - Valida: agente existe, não apagado, membro do canal, ≠ o próprio; anti-loop (hop da execução atual
@@ -30,8 +32,8 @@ contratos §2/§3/§4 — este arquivo vence onde divergir (atualizar 00-contrat
 
 > **Atualização (2026-12-21, passo 12 · 20–25, conversas entre agentes):** O teto de cadeia agora é `CONVERSATION_MAX_HOPS = 10` (era 4). O bloqueio "agente que já participou da cadeia" foi removido: um agente pode ser delegado de novo na mesma cadeia; só se recusa duplicata para a mesma mensagem-gatilho. Fora de conversa, @menção no texto final de agente continua inerte. Ver `docs/specs/passo-12/20-conversas-entre-agentes.md`.
 
-
 ### D2 Estado `waiting_agents` e retorno
+
 - Dados: `agent_runs.parent_run_id text null references agent_runs(id)`, `agent_runs.task text null`;
   status ganha `waiting_agents`.
 - Fim de turno com delegação pendente (filhas não terminais) → mãe vai para `waiting_agents` (texto do
@@ -47,7 +49,9 @@ contratos §2/§3/§4 — este arquivo vence onde divergir (atualizar 00-contrat
   a resposta final dela é postada no canal normalmente.
 
 ### D3 Prompt do turno (substitui §3)
+
 Ordem fixa:
+
 ```
 Contexto recente do canal (não responda a isto):
 [autor] …
@@ -62,12 +66,14 @@ mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir
 `delegate`; @menção no seu texto não chama ninguém. Se a pessoa pedir para você acionar outro agente ("pede pro X", "pergunta ao X"), use `delegate` em vez de responder você mesmo."
 
 ### D4 Silêncio invisível e fora da sessão
+
 - Execução `done` com `stay_silent` e sem mensagem não é exibida (ao vivo e na recarga); passos de
   `stay_silent` nunca são exibidos.
 - Execução silenciosa **não** grava `brain_session_id` e não conta como `doneBefore` para retomar
   sessão/contexto: a próxima execução retoma a última sessão não silenciosa.
 
 ### D5 Web
+
 - Bloco da execução em `waiting_agents`: avatar `waiting`, linha "aguardando @x, @y" (filhas ativas) que
   some quando retoma. Passo `delegate` mostra `agent` (handle) e `task` no `StepDTO`, com resumo
   "Delegou a @x: <task>" (recolhível com os passos).
@@ -75,6 +81,7 @@ mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir
 - `RunDTO += { parentRunId: string|null, task: string|null }`; status `waiting_agents`.
 
 ## Critérios de aceite
+
 - **A1** Chefe chama `delegate(revisor, …)` → filha `handoff` com `parent_run_id`; texto do chefe com
   "@revisor" sem `delegate` → nenhuma execução.
 - **A2** Delegar a si mesmo, a não membro, a apagado, a agente já na cadeia, hop > 4, 4ª delegação no
@@ -93,6 +100,7 @@ mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir
 - **A9** Web: `waiting_agents` com "aguardando @x"; passo delegate; selo "pedido por @mãe".
 
 ## Verificação do orquestrador (manual, Claude real)
+
 Repetir: "Oi pessoal" (nada no chat); "renato augusto, me manda um oi" (chefe delega, Renato responde,
 chefe fecha curto ou silencia); "vocês três montem um txt com uma mensagem de cada um" (chefe delega,
 recebe as partes e grava o arquivo completo numa resposta final); "@yardie qual comando eu rodo para

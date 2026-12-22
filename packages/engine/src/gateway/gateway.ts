@@ -58,6 +58,12 @@ import {
 } from '../whatsapp/agent-tools';
 import type { WhatsappSendLimits } from '../whatsapp/policy';
 import { searchWhatsappMessages } from '../whatsapp/search';
+import {
+  isWorkflowDraftTool,
+  runWorkflowDraftTool,
+  WORKFLOW_DRAFT_TOOL_DEFS,
+  type WorkflowDraftToolName,
+} from '../workflow-draft-tools';
 import { actionHash } from './hash';
 import { evaluate, resolvePhysicalPath } from './policy';
 import {
@@ -1114,6 +1120,7 @@ export type ToolDef = {
     | 'request_human_help'
     | 'desktop_request_session'
     | WhatsappToolName
+    | WorkflowDraftToolName
     | 'start_conversation'
     | 'conversation_control';
   description: string;
@@ -1896,6 +1903,50 @@ export function createToolGateway(deps: {
     };
   }
 
+  async function isWorkspaceBot(ctx: TurnCtx) {
+    const [agent] = await db
+      .select({ role: schema.agents.role })
+      .from(schema.agents)
+      .where(
+        and(
+          eq(schema.agents.id, ctx.agentId),
+          eq(schema.agents.orgId, ctx.orgId),
+        ),
+      );
+    return agent?.role === 'workspace_bot';
+  }
+
+  async function callWorkflowDraftTool(
+    ctx: TurnCtx,
+    name: WorkflowDraftToolName,
+    input: unknown,
+  ) {
+    const [run] = await db
+      .select({
+        reason: schema.agentRuns.reason,
+        status: schema.agentRuns.status,
+      })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.id, ctx.runId),
+          eq(schema.agentRuns.orgId, ctx.orgId),
+          eq(schema.agentRuns.agentId, ctx.agentId),
+        ),
+      );
+    if (
+      !run ||
+      run.reason === 'verify' ||
+      run.status !== 'running' ||
+      !(await isWorkspaceBot(ctx))
+    )
+      return {
+        content: 'Só o bot do workspace monta workflows por conversa.',
+        isError: true,
+      };
+    return runWorkflowDraftTool(db, ctx, name, input);
+  }
+
   async function listTools(ctx: TurnCtx): Promise<ToolDef[]> {
     const [run] = await db
       .select({
@@ -2005,6 +2056,9 @@ export function createToolGateway(deps: {
           ),
         );
     }
+    // Workflow por conversa (GUI-61, R1): só o bot do workspace, nunca em verify.
+    if (run && run.reason !== 'verify' && (await isWorkspaceBot(ctx)))
+      tools.push(...WORKFLOW_DRAFT_TOOL_DEFS);
     if (run && run.reason !== 'verify') {
       tools.push({
         name: 'update_memory',
@@ -4529,6 +4583,8 @@ export function createToolGateway(deps: {
     if (isGoalTool(name)) return callGoalTool(ctx, name, req.input);
     if (name === RECALL_TOOL_NAME) return callRecall(ctx, req.input);
     if (isWhatsappTool(name)) return callWhatsappTool(ctx, name, req.input);
+    if (isWorkflowDraftTool(name))
+      return callWorkflowDraftTool(ctx, name, req.input);
     if (name === 'update_memory' || name === 'update_team_memory')
       return callMemoryTool(ctx, name, req.input);
     if (name === 'add_rule') return callAddRule(ctx, req.input);

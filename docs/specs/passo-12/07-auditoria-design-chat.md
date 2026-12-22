@@ -1,6 +1,7 @@
 # Passo 12 · Fatia 7 — Auditoria final de design e UX do chat (GUI-17)
 
 ## Objetivo
+
 Rodar a auditoria final do chat depois do redesign "A Linha" (GUI-35) e corrigir, com teste, o que ela
 achou. Escopo decidido no handoff: só as superfícies do chat (canal, mensagens, compositor, cartões de
 aprovação, pergunta e falha de run, barra offline, estados vazio e de erro). Rotinas, configurações,
@@ -10,6 +11,7 @@ O relatório completo da skill `impeccable` (audit + polish), com notas e lista 
 [`docs/design/auditoria-chat-gui-17.md`](../../design/auditoria-chat-gui-17.md).
 
 ## Decisões
+
 - Correções no nível mais estreito: CSS do chat (`chat.css`, blocos do canal em `shell.css`) e os
   componentes do canal. Nenhum token global muda.
 - Ícones: `lucide-react` (já é a biblioteca do projeto), sempre `aria-hidden`. O nome acessível do
@@ -21,6 +23,7 @@ O relatório completo da skill `impeccable` (audit + polish), com notas e lista 
   texto com 16 px, para o Safari do iPhone não dar zoom ao focar.
 
 ## Requisitos
+
 - R1 (cabeçalho no celular): o nome do canal encolhe com reticências e mostra o nome inteiro no `title`;
   até 767 px a pilha de avatares e a contagem de membros somem, para nada empurrar "Nova tarefa" e o
   botão do painel para fora da tela.
@@ -43,6 +46,7 @@ O relatório completo da skill `impeccable` (audit + polish), com notas e lista 
   cartão; a regra `.ay-error` duplicada em `chat.css` sai.
 
 ## Critérios de aceite
+
 - A1 (R1): o `h2` do cabeçalho do canal tem `title` com o nome do canal; o CSS do celular dá ao `h2`
   `min-width: 0` e `text-overflow: ellipsis` e esconde `.ay-stack` e a contagem de membros.
 - A2 (R2): o botão "Ver detalhes" do cartão de aprovação tem nome acessível igual ao texto traduzido,
@@ -65,6 +69,7 @@ O relatório completo da skill `impeccable` (audit + polish), com notas e lista 
 - A10 (R8): `.ay-card-detail` usa `--ay-surface-2`; `chat.css` declara `.ay-error {` uma vez só.
 
 ## Seams
+
 - Web: `apps/web/src/pages/ChannelPage.tsx` (cabeçalho, estados), `components/MessageList.tsx` (menu,
   falha de run, linha silenciosa), `components/ApprovalCard.tsx` ("Ver detalhes"), `chat.css` e
   `shell.css` (blocos do canal), `i18n/index.ts`.
@@ -72,6 +77,7 @@ O relatório completo da skill `impeccable` (audit + polish), com notas e lista 
   `apps/web/src/chat.audit.css.test.ts` (CSS).
 
 ## Fora desta fatia
+
 - Verificação visual renderizada (`impeccable shot`): o ambiente desta sessão não tem Chromium e o
   download foi bloqueado. A auditoria é de código; a próxima sessão com navegador deve conferir
   desktop 1440 e celular 390 no modo demo.

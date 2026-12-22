@@ -1809,6 +1809,53 @@ export const workflowVersions = pgTable(
   ],
 );
 
+/** Rascunho de workflow proposto pelo bot do workspace; publicar é sempre um clique de pessoa (GUI-61). */
+export const workflowDrafts = pgTable(
+  'workflow_drafts',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    workflowId: text('workflow_id').references(() => workflows.id),
+    baseVersionId: text('base_version_id').references(
+      () => workflowVersions.id,
+    ),
+    name: text('name').notNull(),
+    request: text('request').notNull(),
+    definition: jsonb('definition').notNull(),
+    status: text('status').notNull().default('pending'),
+    proposedByAgentId: text('proposed_by_agent_id').references(
+      () => agents.id,
+      { onDelete: 'set null' },
+    ),
+    channelId: text('channel_id'),
+    publishedVersionId: text('published_version_id'),
+    decidedByMemberId: text('decided_by_member_id'),
+    createdAt: createdAt(),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('workflow_drafts_org_status_idx').on(
+      table.orgId,
+      table.status,
+      table.createdAt,
+    ),
+    check(
+      'workflow_drafts_status_check',
+      sql`${table.status} in ('pending', 'published', 'discarded')`,
+    ),
+    check(
+      'workflow_drafts_name_length_check',
+      sql`char_length(${table.name}) between 1 and 120`,
+    ),
+    check(
+      'workflow_drafts_request_length_check',
+      sql`char_length(${table.request}) between 1 and 4000`,
+    ),
+  ],
+);
+
 export const workflowRuns = pgTable(
   'workflow_runs',
   {

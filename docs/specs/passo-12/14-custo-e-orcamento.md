@@ -1,11 +1,13 @@
 # Passo 12 · Fatia 14 — Painel de custo e orçamento por agente (GUI-30)
 
 ## Objetivo
+
 Mostrar quanto cada agente gasta: por agente, por time e por dia, num período escolhido; orçamento
 mensal restante, projeção do mês e alertas antes de estourar. Gráficos acessíveis (sem depender só de
 cor). Cada pessoa vê só o custo dos próprios agentes; o owner da org vê tudo.
 
 ## Constatação (o que existe hoje)
+
 - A issue diz que o "Model Gateway já reserva orçamento antes". **Nesta base não existe reserva nem
   orçamento.** `packages/engine/src/gateway/` é o gateway de ferramentas (aprovações, políticas), não
   de modelo.
@@ -19,6 +21,7 @@ cor). Cada pessoa vê só o custo dos próprios agentes; o owner da org vê tudo
   O painel soma tudo e mostra à parte quanto foi `api` (cobrado por uso).
 
 ## Decisões de produto
+
 - **Orçamento mensal por agente**, opcional: `agents.monthly_budget_usd` (`numeric`, `null` = sem
   orçamento; > 0 e ≤ 1.000.000). Mês = mês civil no fuso da org (`organizations.timezone`).
   Não há orçamento por org nem por time: o painel mostra a soma dos orçamentos dos agentes visíveis.
@@ -36,7 +39,7 @@ cor). Cada pessoa vê só o custo dos próprios agentes; o owner da org vê tudo
   2. `warning`: `g ≥ t% × B` (passou do limiar);
   3. `projected`: `p ≥ B` (a projeção estoura antes do fim do mês);
   4. `ok`: nenhum dos anteriores.
-  Sem orçamento: `none`. Alerta = `over`, `warning` ou `projected`.
+     Sem orçamento: `none`. Alerta = `over`, `warning` ou `projected`.
 - **Alerta só na interface** (sem evento novo nem realtime): aviso no topo da página de custos com uma
   linha por agente em alerta, e contador âmbar no item "Custos" da lateral. A página e o contador
   recarregam a cada 60 s e ao voltar o foco para a janela. Motivo: o uso entra no fim de cada turno; um
@@ -57,6 +60,7 @@ cor). Cada pessoa vê só o custo dos próprios agentes; o owner da org vê tudo
   ícone + rótulo, barras têm o valor ao lado, a parte projetada do medidor é tracejada.
 
 ## Fora de escopo
+
 - Bloquear ou pausar o agente ao estourar o orçamento; reserva de orçamento antes da chamada ao modelo.
 - Orçamento por org ou por time; outros períodos de orçamento (semanal, anual).
 - Custo por modelo, por canal ou por tarefa; exportar CSV.
@@ -65,6 +69,7 @@ cor). Cada pessoa vê só o custo dos próprios agentes; o owner da org vê tudo
 - Conversão de moeda.
 
 ## Requisitos
+
 - R1 (dados): migração `0045_agent_budget` adiciona `agents.monthly_budget_usd numeric` (nulo, CHECK
   `> 0 and <= 1000000`) e `agents.budget_alert_percent integer not null default 80` (CHECK 1–100).
   Journal à mão, sem snapshot.
@@ -91,30 +96,55 @@ cor). Cada pessoa vê só o custo dos próprios agentes; o owner da org vê tudo
   reduzido respeitado, tudo operável por teclado e com nomes acessíveis.
 
 ## Contrato
+
 ```ts
 type CostTotals = {
-  costUsd: number; apiCostUsd: number;
-  inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number;
+  costUsd: number;
+  apiCostUsd: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
   runs: number; // runs distintas com uso
 };
 type CostReport = {
   currency: 'USD';
   timezone: string;
   period: 'month' | 'last_month' | '7d' | '30d' | 'custom';
-  from: string; to: string;            // AAAA-MM-DD, inclusivos
-  scope: 'all' | 'own';                // owner | membro comum
+  from: string;
+  to: string; // AAAA-MM-DD, inclusivos
+  scope: 'all' | 'own'; // owner | membro comum
   totals: CostTotals;
-  byAgent: Array<CostTotals & { agentId: string | null; name: string | null; handle: string | null; deleted: boolean }>; // custo desc
-  byTeam: Array<CostTotals & { teamId: string | null; name: string | null }>;   // custo desc; null = Sem time
-  byDay: Array<{ day: string; costUsd: number }>;                                // um por dia, em ordem
+  byAgent: Array<
+    CostTotals & {
+      agentId: string | null;
+      name: string | null;
+      handle: string | null;
+      deleted: boolean;
+    }
+  >; // custo desc
+  byTeam: Array<CostTotals & { teamId: string | null; name: string | null }>; // custo desc; null = Sem time
+  byDay: Array<{ day: string; costUsd: number }>; // um por dia, em ordem
   budget: {
-    month: string; dayOfMonth: number; daysInMonth: number;
-    totals: { budgetUsd: number; spentUsd: number; projectedUsd: number; remainingUsd: number };
+    month: string;
+    dayOfMonth: number;
+    daysInMonth: number;
+    totals: {
+      budgetUsd: number;
+      spentUsd: number;
+      projectedUsd: number;
+      remainingUsd: number;
+    };
     agents: Array<{
-      agentId: string; name: string; handle: string;
-      monthlyBudgetUsd: number | null; alertPercent: number;
-      spentUsd: number; projectedUsd: number;
-      remainingUsd: number | null; usedPercent: number | null;
+      agentId: string;
+      name: string;
+      handle: string;
+      monthlyBudgetUsd: number | null;
+      alertPercent: number;
+      spentUsd: number;
+      projectedUsd: number;
+      remainingUsd: number | null;
+      usedPercent: number | null;
       status: 'none' | 'ok' | 'projected' | 'warning' | 'over';
     }>;
   };
@@ -125,12 +155,14 @@ Valores em dólar arredondados a 6 casas. `budget.totals` soma só os agentes co
 (`remainingUsd` pode ser negativo). `usedPercent = gasto ÷ orçamento × 100` (1 casa).
 
 ## Casos de borda
+
 - Sem uso no período: totais zero, `byAgent`/`byTeam` vazios, `byDay` com zeros.
 - Uso de agente apagado: aparece em `byAgent` com `deleted: true`, fora do bloco de orçamento.
 - `from > to`, data malformada, mais de 366 dias ou `period` desconhecido → 400.
 - Fuso da org: um uso às 01:00 UTC do dia 2 conta no dia 1 em `America/Sao_Paulo`.
 
 ## Critérios de aceite
+
 - A1 (R2): uso gravado pelo caminho real (`executeRun` com cérebro falso emitindo eventos `usage`) em
   dois agentes: `totals` e `byAgent` batem com a soma dos eventos (custo, custo de API, tokens, runs).
 - A2 (R2): com usos em dias diferentes, `byDay` tem um item por dia do intervalo (zeros incluídos) no
@@ -156,6 +188,7 @@ Valores em dólar arredondados a 6 casas. `budget.totals` soma só os agentes co
 - A12 (R7): estados vazio e erro ("Tentar de novo" refaz a consulta).
 
 ## Seams
+
 - Engine: `packages/engine/src/costs.ts` (exportado em `index.ts`); testes em `costs.test.ts` com
   `createEngineFixture` (PGlite) e cérebro falso.
 - Banco: `packages/db/src/schema.ts` e `packages/db/drizzle/0045_agent_budget.sql`.

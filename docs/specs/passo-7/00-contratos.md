@@ -18,8 +18,8 @@ Migração `0015_*` ou posterior:
   - `memory_updated` com `data={mode:'append'|'replace',chars:number}`;
   - `team_memory_updated` com `data={teamId,mode:'append'|'replace',chars:number}`;
   - `skill_used` com `data={skillId,name}`.
-  Nenhum passo armazena texto de memória ou instruções. Os resumos são “Atualizou a memória do
-  agente”, “Atualizou a memória do time” e “Usou a skill <nome>”.
+    Nenhum passo armazena texto de memória ou instruções. Os resumos são “Atualizou a memória do
+    agente”, “Atualizou a memória do time” e “Usou a skill <nome>”.
 - Cadastro de skills por organização:
   - `skills`: `id,org_id,name,when_to_use,instructions_markdown,scope,created_at,updated_at`,
     com `scope in ('workspace','teams','agents')`.
@@ -198,24 +198,72 @@ por `message.created {type,message}` após commit.
 
 ```ts
 type TaskRefDTO = { id: string; status: 'done' | 'blocked' | 'canceled' };
-type BrainErrorCode = 'machine_offline'|'cli_missing'|'cli_not_logged_in'|
-  'plan_limit'|'session_lost'|'timeout'|'crashed'|'canceled'|'protocol'|
-  'empty_reply'|'unknown';
+type BrainErrorCode =
+  | 'machine_offline'
+  | 'cli_missing'
+  | 'cli_not_logged_in'
+  | 'plan_limit'
+  | 'session_lost'
+  | 'timeout'
+  | 'crashed'
+  | 'canceled'
+  | 'protocol'
+  | 'empty_reply'
+  | 'unknown';
 type RunDTO = {
-  id:string; agentId:string; channelId:string|null; triggerMessageId:string;
-  status:'queued'|'running'|'waiting_approval'|'waiting_input'|'waiting_agents'|
-    'done'|'failed'|'canceled';
-  errorCode:BrainErrorCode|'stale'|null;
-  reason:'mention'|'chief'|'handoff'|'task'|'verify'|'dm'|'message'|`child_${string}`;
-  taskId:string|null; parentRunId:string|null; task:string|null; updatedAt:string;
+  id: string;
+  agentId: string;
+  channelId: string | null;
+  triggerMessageId: string;
+  status:
+    | 'queued'
+    | 'running'
+    | 'waiting_approval'
+    | 'waiting_input'
+    | 'waiting_agents'
+    | 'done'
+    | 'failed'
+    | 'canceled';
+  errorCode: BrainErrorCode | 'stale' | null;
+  reason:
+    | 'mention'
+    | 'chief'
+    | 'handoff'
+    | 'task'
+    | 'verify'
+    | 'dm'
+    | 'message'
+    | `child_${string}`;
+  taskId: string | null;
+  parentRunId: string | null;
+  task: string | null;
+  updatedAt: string;
 };
 type StepDTO = {
-  runId:string; channelId:string|null; taskId:string|null; seq:number;
-  kind:'tool_call'|'tool_result'|'delegate'|'message_sent'|'final'|
-    'memory_updated'|'team_memory_updated'|'skill_used';
-  to?:string; targetChannelId?:string; messageId?:string; toolUseId:string|null;
-  name:string|null; agent:string|null; task:string|null; summary:string;
-  data?:unknown; ok:boolean|null; createdAt:string;
+  runId: string;
+  channelId: string | null;
+  taskId: string | null;
+  seq: number;
+  kind:
+    | 'tool_call'
+    | 'tool_result'
+    | 'delegate'
+    | 'message_sent'
+    | 'final'
+    | 'memory_updated'
+    | 'team_memory_updated'
+    | 'skill_used';
+  to?: string;
+  targetChannelId?: string;
+  messageId?: string;
+  toolUseId: string | null;
+  name: string | null;
+  agent: string | null;
+  task: string | null;
+  summary: string;
+  data?: unknown;
+  ok: boolean | null;
+  createdAt: string;
 };
 type TaskRunDTO = RunDTO & { steps: StepDTO[] };
 type TaskRunsDTO = { rootTaskId: string; runs: TaskRunDTO[] };
@@ -249,11 +297,11 @@ type TaskRunsDTO = { rootTaskId: string; runs: TaskRunDTO[] };
   - `PUT /files/content` `{root,path,contentBase64}`; `POST /files/directories`
     `{root,path}`; `POST /files/move` `{root,from,to}`; `DELETE /files`
     `?root=...&path=...` → 204.
-  Todas as operações encaminham ao runner canônico online. Qualquer membro da organização pode
-  listar, ler, criar, escrever, renomear/mover e apagar nos três escopos; associação inválida ou
-  raiz de outra org retorna `404 not_found`. Offline retorna `503 machine_offline`. Caminho
-  inválido `400 invalid_path`; conteúdo acima do limite `413 too_large`. Mutação sem sucesso
-  não publica evento nem deixa estado parcial.
+    Todas as operações encaminham ao runner canônico online. Qualquer membro da organização pode
+    listar, ler, criar, escrever, renomear/mover e apagar nos três escopos; associação inválida ou
+    raiz de outra org retorna `404 not_found`. Offline retorna `503 machine_offline`. Caminho
+    inválido `400 invalid_path`; conteúdo acima do limite `413 too_large`. Mutação sem sucesso
+    não publica evento nem deixa estado parcial.
 - Memória do agente:
   `GET/PATCH /agents/:agentId/memory` retorna `{agentId,memory}`; GET exige membro da org e
   PATCH exige owner. Texto acima de 8.000 é `400 invalid_body`. A ferramenta `update_memory`

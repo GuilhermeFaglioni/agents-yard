@@ -513,3 +513,114 @@
   gap: 4px;
   overflow-wrap: anywhere;
 }
+
+/* Rascunhos do bot (GUI-61): lista, pedido, passos, diferença e ações. */
+.ay-wf-drafts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ay-wf-drafts h3,
+.ay-wf-draft h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 15px;
+}
+.ay-wf-draft-card {
+  gap: 4px;
+}
+.ay-wf-draft-card .ay-tag {
+  align-self: flex-start;
+}
+.ay-wf-draft-request {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ay-wf-draft {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.ay-wf-draft section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ay-wf-draft-request-box {
+  padding: 12px;
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-surface);
+}
+.ay-wf-draft-request-box p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.ay-wf-draft-request-box .ay-tag {
+  align-self: flex-start;
+}
+.ay-wf-draft-steps,
+.ay-wf-diff {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ay-wf-draft-steps li {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-surface);
+}
+.ay-wf-draft-steps li > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--ay-accent);
+}
+.ay-wf-draft-steps p {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+.ay-wf-draft-branch {
+  color: var(--ay-info);
+  font-size: 13px;
+}
+.ay-wf-diff li {
+  padding: 8px 12px;
+  border-radius: var(--ay-radius-md);
+  border: 1px solid var(--ay-line);
+  overflow-wrap: anywhere;
+}
+.ay-wf-diff li[data-sign="+"] {
+  border-left: 3px solid var(--ay-ok);
+}
+.ay-wf-diff li[data-sign="−"] {
+  border-left: 3px solid var(--ay-danger);
+}
+.ay-wf-diff li[data-sign="~"] {
+  border-left: 3px solid var(--ay-warn);
+}
+.ay-wf-diff-sign {
+  font-weight: 600;
+}
+.ay-wf-draft-canvas .ay-wf-flow {
+  height: 480px;
+}
+.ay-wf-draft-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ay-wf-draft-soon {
+  font-size: 13px;
+}

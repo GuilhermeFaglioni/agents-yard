@@ -3,6 +3,7 @@
 **Dono:** back-end (GPT-6 Luna). **Depende de:** nada. **Branch:** `passo-4-01-dados-servidor`.
 
 ## Requisitos
+
 - **R1** Migração `0007_passo4_tarefas` (contratos §1), schema Drizzle, journal crescente.
 - **R2** Módulo `packages/engine/src/tasks.ts` com as transições do §2 que **não** dependem de execução de
   agente terminar: criar (inclui âncora e início → execução `task` enfileirada), comentar/destravar,
@@ -12,6 +13,7 @@
 - **R4** Lock na ordem `tasks → agent_runs → messages`; uma execução ativa por tarefa.
 
 ## Critérios de aceite
+
 - **A1** Criar por pessoa: tarefa `in_progress`, evento `created`+`started`, âncora, execução `task` com
   `task_id` e job enfileirado; verificador padrão = bot.
 - **A2** Validações: critérios 0 ou >20, título vazio, agente fora do canal → 400 com código.
@@ -22,4 +24,5 @@
 - **A6** Eventos WS só para membros do canal.
 
 ## Verificação
+
 `bun run typecheck && bun run lint && bun run test`.
