@@ -1,9 +1,9 @@
+import type { Db } from '@agents-yard/db';
 import { newId, schema } from '@agents-yard/db';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
-import type { Db } from '@agents-yard/db';
-import type { EngineEvent } from './types';
 import type { InferenceLayer, InferenceQuestion } from './inference';
 import type { JobQueue, Tx } from './queue';
+import type { EngineEvent } from './types';
 
 /** Conversa entre agentes (passo 12 · 20): o servidor decide a vez, cria o run do turno e encerra. */
 
@@ -261,7 +261,9 @@ export async function inferConversationDecision(
       ?.text;
     const state = [
       `Tema: ${conversation.topic}`,
-      ...(conversation.objective ? [`Objetivo: ${conversation.objective}`] : []),
+      ...(conversation.objective
+        ? [`Objetivo: ${conversation.objective}`]
+        : []),
       ...(typeof summaryText === 'string' && summaryText.trim()
         ? [`Resumo: ${summaryText}`]
         : []),
@@ -727,9 +729,7 @@ async function toConversationDTOs(
     endedReason: row.endedReason,
     participants: row.participantAgentIds.flatMap((agentId) => {
       const agent = byId.get(agentId);
-      return agent
-        ? [{ agentId, handle: agent.handle, name: agent.name }]
-        : [];
+      return agent ? [{ agentId, handle: agent.handle, name: agent.name }] : [];
     }),
     nextAgentId: row.nextAgentId,
     startedByAgentId: row.startedByAgentId,
@@ -755,7 +755,10 @@ export async function listConversations(
         eq(schema.conversations.channelId, channelId),
       ),
     )
-    .orderBy(desc(schema.conversations.createdAt), desc(schema.conversations.id))
+    .orderBy(
+      desc(schema.conversations.createdAt),
+      desc(schema.conversations.id),
+    )
     .limit(limit);
   return toConversationDTOs(db, rows);
 }
@@ -872,7 +875,10 @@ export async function stopConversation(
           isNull(schema.conversationTurns.messageId),
         ),
       );
-    return { row, runIds: pending.flatMap((turn) => (turn.runId ? [turn.runId] : [])) };
+    return {
+      row,
+      runIds: pending.flatMap((turn) => (turn.runId ? [turn.runId] : [])),
+    };
   });
   if ('code' in outcome) return { ok: false, code: outcome.code };
   for (const runId of outcome.runIds) await deps.cancelRun(runId);

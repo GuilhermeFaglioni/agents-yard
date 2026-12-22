@@ -15,8 +15,8 @@ import {
   isWhatsappEvent,
   type ServerEvent,
 } from '../chat/types';
-import { conversationsKey } from '../conversations/model';
 import { applyConnectionEvent } from '../connections/cache';
+import { conversationsKey } from '../conversations/model';
 import { applyGoalEvent } from '../goals/cache';
 import { applyRoutineEvent } from '../routines/cache';
 import { applyRuleEvent } from '../rules/cache';

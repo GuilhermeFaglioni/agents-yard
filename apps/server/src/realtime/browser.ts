@@ -964,14 +964,17 @@ export function createBrowserRealtime({
               run: await engine.loadRun(reference.runId),
             };
           else if (reference.type === 'conversation.updated') {
-            const conversation = await ignoreMissing(async () =>
-              (await loadConversation(db, reference.orgId, reference.conversationId)) ??
-                undefined,
+            const conversation = await ignoreMissing(
+              async () =>
+                (await loadConversation(
+                  db,
+                  reference.orgId,
+                  reference.conversationId,
+                )) ?? undefined,
             );
             if (!conversation) return '';
             event = { type: reference.type, conversation };
-          }
-          else if (
+          } else if (
             reference.type === 'channel.created' ||
             reference.type === 'channel.updated'
           ) {

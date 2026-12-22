@@ -47,8 +47,15 @@ const openNew = async (kind: 'mcp' | 'cli') => {
 };
 // A aba nasce em about:blank no clique (contra bloqueio de pop-up) e depois navega para a autorização.
 const stubOpen = () => {
-  const tab = { opener: {} as unknown, location: { href: '' }, close: mock(() => {}) };
-  const open = Object.assign(mock(() => tab), { tab });
+  const tab = {
+    opener: {} as unknown,
+    location: { href: '' },
+    close: mock(() => {}),
+  };
+  const open = Object.assign(
+    mock(() => tab),
+    { tab },
+  );
   window.open = open as unknown as typeof window.open;
   return open;
 };

@@ -26,9 +26,6 @@ import { offlineAgents } from '../chat/offline';
 import type { Realtime } from '../chat/realtime';
 import type { ChannelDTO, MemberRef } from '../chat/types';
 import { useChannel } from '../chat/useChannel';
-import { ConversationCard } from '../conversations/ConversationCard';
-import { bannerConversations } from '../conversations/model';
-import { useConversations } from '../conversations/useConversations';
 import { AgentConnectionsTab } from '../components/AgentConnectionsTab';
 import { AgentConversations } from '../components/AgentConversations';
 import {
@@ -50,6 +47,9 @@ import { PersonAvatar } from '../components/PersonAvatar';
 import { ScreenPanel } from '../components/ScreenPanel';
 import { TaskActivity } from '../components/TaskActivity';
 import { TaskForm, type TaskFormInitial } from '../components/TaskForm';
+import { ConversationCard } from '../conversations/ConversationCard';
+import { bannerConversations } from '../conversations/model';
+import { useConversations } from '../conversations/useConversations';
 import { agentRulesKey } from '../rules/cache';
 import { ruleErrorKey } from '../rules/errors';
 import {
@@ -718,11 +718,7 @@ export function ChannelView({
         </header>
       )}
       {convBanner.length > 0 && (
-        <div
-          className="ay-conv-banners"
-          role="region"
-          aria-label={t('convBanner')}
-        >
+        <section className="ay-conv-banners" aria-label={t('convBanner')}>
           {convBanner.map((c) => (
             <ConversationCard
               key={c.id}
@@ -732,7 +728,7 @@ export function ChannelView({
               onStop={convs.stop}
             />
           ))}
-        </div>
+        </section>
       )}
       {loadStatus === 'loading' ? (
         <ChannelSkeleton />

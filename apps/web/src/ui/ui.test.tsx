@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, jest, mock } from 'bun:test';
 import { useState } from 'react';
 import { I18nextProvider } from 'react-i18next';
 import i18n from '../i18n';
-import { wheelToScrollLeft } from './useWheelScrollX';
 import { Button } from './Button';
 import { Dialog } from './Dialog';
 import { Modal } from './Modal';
@@ -12,6 +11,7 @@ import { Skeleton } from './Skeleton';
 import { Switch } from './Switch';
 import { Tag } from './Tag';
 import { ToastProvider, useToast } from './Toast';
+import { wheelToScrollLeft } from './useWheelScrollX';
 
 const { act, cleanup, fireEvent, render, within } = await import(
   '@testing-library/react'
@@ -271,9 +271,19 @@ describe('Switch, Tag, Skeleton', () => {
 });
 
 describe('wheelToScrollLeft (roda do mouse rola faixas horizontais)', () => {
-  const strip = (scrollLeft = 0) => ({ scrollLeft, scrollWidth: 500, clientWidth: 200 });
+  const strip = (scrollLeft = 0) => ({
+    scrollLeft,
+    scrollWidth: 500,
+    clientWidth: 200,
+  });
   const wheel = (deltaY: number, extra: Partial<WheelEvent> = {}) =>
-    ({ deltaX: 0, deltaY, deltaMode: 0, shiftKey: false, ...extra }) as WheelEvent;
+    ({
+      deltaX: 0,
+      deltaY,
+      deltaMode: 0,
+      shiftKey: false,
+      ...extra,
+    }) as WheelEvent;
   it('roda vertical vira rolagem horizontal e para na ponta', () => {
     const el = strip();
     expect(wheelToScrollLeft(el, wheel(120))).toBe(true);

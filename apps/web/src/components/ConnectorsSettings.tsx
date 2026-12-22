@@ -39,6 +39,7 @@ import { SegmentedControl } from '../ui/SegmentedControl';
 import { Switch } from '../ui/Switch';
 import { Tag, type TagTone } from '../ui/Tag';
 import { useToast } from '../ui/Toast';
+import { useWheelScrollX } from '../ui/useWheelScrollX';
 import {
   AgentCount,
   BinaryStatus,
@@ -74,7 +75,6 @@ import {
   trustedUnlinked,
 } from './TrustedUnlinked';
 import { Wizard, type WizardStep } from './Wizard';
-import { useWheelScrollX } from '../ui/useWheelScrollX';
 
 export type ConnectorKind = 'all' | 'mcp' | 'cli';
 type Os = 'macos' | 'linux';

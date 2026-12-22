@@ -2469,7 +2469,9 @@ it('A2: delegate rejeita self, não membro, apagado e hop acima do teto; agente 
       input: { agent: 'participou', task: 'Faça a revisão.' },
     });
     expect(sameMessageAgain).toMatchObject({ isError: true });
-    expect(sameMessageAgain.content).toContain('já foi acionado por esta mensagem');
+    expect(sameMessageAgain.content).toContain(
+      'já foi acionado por esta mensagem',
+    );
     await f.db
       .update(schema.agentRuns)
       .set({ hop: CONVERSATION_MAX_HOPS })

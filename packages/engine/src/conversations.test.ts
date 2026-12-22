@@ -5,8 +5,8 @@ import {
   type ConversationInference,
   completeConversationTurn,
 } from './conversations';
-import { createInferenceLayer, type InferenceProvider } from './inference';
 import { createToolGateway, type TurnCtx } from './gateway/gateway';
+import { createInferenceLayer, type InferenceProvider } from './inference';
 import { createEngineFixture } from './test-utils';
 
 type Fixture = Awaited<ReturnType<typeof createEngineFixture>>;
@@ -834,7 +834,10 @@ it('A4: objective_met alto encerra com objective_met; com fallback segue', async
       endedReason: 'objective_met',
     });
     const [d] = await turns(f, conversation.id);
-    expect(d!.decision).toMatchObject({ provider: 'fake', reason: 'objective_met' });
+    expect(d!.decision).toMatchObject({
+      provider: 'fake',
+      reason: 'objective_met',
+    });
   } finally {
     await f.close();
   }
@@ -983,7 +986,10 @@ it('A3: provider que lança vira rodízio (executeRun) e A6: inferência roda fo
     await f.engine.executeRun(t1!.runId);
     expect(locked).toBe('free');
     const [d] = await turns(f, convId);
-    expect(d!.decision).toMatchObject({ provider: 'fake', reason: 'inference' });
+    expect(d!.decision).toMatchObject({
+      provider: 'fake',
+      reason: 'inference',
+    });
   } finally {
     await f.close();
   }
