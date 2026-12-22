@@ -10,6 +10,33 @@ export {
   localDateAndHour,
   startOfDayIn,
 } from './digest';
+export type {
+  WhatsappInboxActor,
+  WhatsappInboxAssignee,
+  WhatsappInboxFilter,
+  WhatsappInboxItemDTO,
+  WhatsappInboxMetricsDTO,
+  WhatsappInboxNoteDTO,
+  WhatsappInboxStatus,
+} from './inbox';
+export {
+  addWhatsappInboxNote,
+  buildWhatsappInboxSummary,
+  cleanWhatsappInboxTags,
+  deleteWhatsappInboxNote,
+  getWhatsappInboxItem,
+  getWhatsappResponseSla,
+  listWhatsappInbox,
+  listWhatsappInboxMembers,
+  listWhatsappInboxNotes,
+  processWhatsappInboxDeadlines,
+  setWhatsappResponseSla,
+  updateWhatsappInbox,
+  WHATSAPP_INBOX_FILTERS,
+  WhatsappInboxError,
+  whatsappInboxAccess,
+  whatsappInboxMetrics,
+} from './inbox';
 export type { WhatsappMediaStore, WhatsappTranscriber } from './media';
 export {
   createFakeWhatsappTranscriber,

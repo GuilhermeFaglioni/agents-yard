@@ -1,19 +1,26 @@
 /**
  * WhatsApp · fatia 1 (docs/specs/whatsapp/01-pareamento-recebimento.md). Rotas do dono (R9) e o
- * webhook do provedor com token na URL (R6). O número é pessoal: tudo é só do dono da org.
+ * webhook do provedor com token na URL (R6). O número é pessoal: tudo é só do dono da org, menos a
+ * caixa de atendimento (GUI-62, R9), em que o membro responsável alcança as conversas atribuídas a ele.
  */
 import { type Db, newId, schema } from '@agents-yard/db';
 import {
+  addWhatsappInboxNote,
   applyWhatsappEvents,
   buildWhatsappDigest,
   cancelWhatsappOutbox,
+  deleteWhatsappInboxNote,
   deleteWhatsappInstance,
   ensureWhatsappInstance,
   findWhatsappInstanceByWebhook,
   getWhatsappConversation,
   getWhatsappInstance,
+  getWhatsappResponseSla,
   isValidTimeZone,
   listWhatsappConversations,
+  listWhatsappInbox,
+  listWhatsappInboxMembers,
+  listWhatsappInboxNotes,
   listWhatsappMessages,
   listWhatsappOutbox,
   localDateAndHour,
@@ -24,7 +31,12 @@ import {
   setWhatsappGroupTitles,
   setWhatsappInstanceStatus,
   updateWhatsappConversationSettings,
+  updateWhatsappInbox,
+  WHATSAPP_INBOX_FILTERS,
   WHATSAPP_MEDIA_MAX_BYTES,
+  type WhatsappInboxActor,
+  WhatsappInboxError,
+  type WhatsappInboxFilter,
   type WhatsappMediaStore,
   WhatsappOutboxError,
   type WhatsappProvider,
@@ -33,6 +45,8 @@ import {
   type WhatsappTranscriber,
   whatsappContactNotesFor,
   whatsappConversationDTO,
+  whatsappInboxAccess,
+  whatsappInboxMetrics,
   whatsappMediaKey,
   whatsappMediaKindOf,
 } from '@agents-yard/engine';
@@ -91,6 +105,11 @@ const safeFileName = (name: string) =>
 type Kit = {
   db: Db;
   requireOwner(orgId: string, userId: string): Promise<{ id: string }>;
+  /** GUI-62 (R9): membro da org com o papel; sem ele, só o dono entra. */
+  requireOrg?(
+    orgId: string,
+    userId: string,
+  ): Promise<{ id: string; role: string }>;
   HttpError: new (status: number, code: string, message: string) => Error;
   publish(event: EventReference): Promise<void>;
   /** GUI-56 (R6): embedder da busca semântica. */
@@ -117,13 +136,58 @@ export function registerWhatsappRoutes(
     await requireOwner(orgId, c.get('session').user.id);
     return orgId;
   };
-  const ownerMember = async (c: {
+
+  /** GUI-62 (R9): o dono, ou um membro (que só alcança as conversas atribuídas a ele). */
+  const actorFor = async (c: {
     req: { param(name: string): string };
     get(key: 'session'): { user: { id: string } };
   }) => {
     const orgId = c.req.param('orgId');
-    const member = await requireOwner(orgId, c.get('session').user.id);
-    return { orgId, memberId: member.id };
+    const userId = c.get('session').user.id;
+    const member = kit.requireOrg
+      ? await kit.requireOrg(orgId, userId)
+      : { ...(await requireOwner(orgId, userId)), role: 'owner' };
+    const actor: WhatsappInboxActor = {
+      memberId: member.id,
+      isOwner: member.role === 'owner',
+    };
+    return { orgId, actor };
+  };
+  const conversationActor = async (
+    c: {
+      req: { param(name: string): string };
+      get(key: 'session'): { user: { id: string } };
+    },
+    conversationId: string,
+  ) => {
+    const found = await actorFor(c);
+    if (
+      !found.actor.isOwner &&
+      !(await whatsappInboxAccess(db, found.orgId, conversationId, found.actor))
+    )
+      throw new HttpError(
+        403,
+        'not_owner',
+        'Only organization owners can manage agents',
+      );
+    return found;
+  };
+  const inboxCall = async <T>(run: () => Promise<T>) => {
+    try {
+      return await run();
+    } catch (error) {
+      if (error instanceof WhatsappInboxError)
+        throw new HttpError(
+          error.code === 'not_found'
+            ? 404
+            : error.code === 'forbidden'
+              ? 403
+              : 400,
+          error.code,
+          error.message,
+        );
+      throw error;
+    }
   };
   const outboxCall = async <T>(run: () => Promise<T>) => {
     try {
@@ -402,7 +466,10 @@ export function registerWhatsappRoutes(
   app.get(
     '/api/orgs/:orgId/whatsapp/conversations/:conversationId/messages',
     async (c) => {
-      const orgId = await owner(c);
+      const { orgId } = await conversationActor(
+        c,
+        c.req.param('conversationId'),
+      );
       const conversation = await getWhatsappConversation(
         db,
         orgId,
@@ -432,7 +499,10 @@ export function registerWhatsappRoutes(
   app.post(
     '/api/orgs/:orgId/whatsapp/conversations/:conversationId/read',
     async (c) => {
-      const orgId = await owner(c);
+      const { orgId } = await conversationActor(
+        c,
+        c.req.param('conversationId'),
+      );
       const conversationId = c.req.param('conversationId');
       if (!(await markWhatsappConversationRead(db, orgId, conversationId)))
         throw new HttpError(404, 'not_found', 'Conversation not found');
@@ -513,7 +583,11 @@ export function registerWhatsappRoutes(
   app.post(
     '/api/orgs/:orgId/whatsapp/conversations/:conversationId/messages',
     async (c) => {
-      const { orgId, memberId } = await ownerMember(c);
+      const { orgId, actor } = await conversationActor(
+        c,
+        c.req.param('conversationId'),
+      );
+      const memberId = actor.memberId;
       configured();
       const body = (await c.req.json().catch(() => null)) as {
         text?: unknown;
@@ -559,7 +633,11 @@ export function registerWhatsappRoutes(
       },
     }),
     async (c) => {
-      const { orgId, memberId } = await ownerMember(c);
+      const { orgId, actor } = await conversationActor(
+        c,
+        c.req.param('conversationId'),
+      );
+      const memberId = actor.memberId;
       const store = configured().media;
       if (!store)
         throw new HttpError(
@@ -641,12 +719,19 @@ export function registerWhatsappRoutes(
 
   // GUI-56 (R2): o arquivo de uma mensagem, só para o dono.
   app.get('/api/orgs/:orgId/whatsapp/messages/:messageId/media', async (c) => {
-    const orgId = await owner(c);
+    const { orgId, actor } = await actorFor(c);
     const m = schema.whatsappMessages;
     const [row] = await db
       .select()
       .from(m)
       .where(and(eq(m.orgId, orgId), eq(m.id, c.req.param('messageId'))));
+    // GUI-62 (R9): o membro responsável abre a mídia da conversa dele.
+    if (
+      row &&
+      !actor.isOwner &&
+      !(await whatsappInboxAccess(db, orgId, row.conversationId, actor))
+    )
+      throw new HttpError(403, 'not_owner', 'Conversation not assigned to you');
     const store = deps?.media;
     if (!row || row.mediaStatus !== 'stored' || !row.mediaKey || !store)
       throw new HttpError(404, 'not_found', 'Media not found');
@@ -685,7 +770,10 @@ export function registerWhatsappRoutes(
   app.get(
     '/api/orgs/:orgId/whatsapp/conversations/:conversationId/outbox',
     async (c) => {
-      const orgId = await owner(c);
+      const { orgId } = await conversationActor(
+        c,
+        c.req.param('conversationId'),
+      );
       return c.json({
         outbox: await listWhatsappOutbox(
           db,
@@ -697,7 +785,27 @@ export function registerWhatsappRoutes(
   );
 
   app.delete('/api/orgs/:orgId/whatsapp/outbox/:outboxId', async (c) => {
-    const orgId = await owner(c);
+    const { orgId, actor } = await actorFor(c);
+    if (!actor.isOwner) {
+      const [row] = await db
+        .select({ conversationId: schema.whatsappOutbox.conversationId })
+        .from(schema.whatsappOutbox)
+        .where(
+          and(
+            eq(schema.whatsappOutbox.orgId, orgId),
+            eq(schema.whatsappOutbox.id, c.req.param('outboxId')),
+          ),
+        );
+      if (
+        !row ||
+        !(await whatsappInboxAccess(db, orgId, row.conversationId, actor))
+      )
+        throw new HttpError(
+          403,
+          'not_owner',
+          'Conversation not assigned to you',
+        );
+    }
     const canceled = await outboxCall(() =>
       cancelWhatsappOutbox(db, orgId, c.req.param('outboxId')),
     );
@@ -735,26 +843,179 @@ export function registerWhatsappRoutes(
     });
   });
 
+  // GUI-55 (R6) e GUI-62 (R4): hora do resumo e prazo de resposta da caixa de atendimento.
   app.patch('/api/orgs/:orgId/whatsapp/settings', async (c) => {
     const orgId = await owner(c);
     const body = (await c.req.json().catch(() => null)) as {
       digestHour?: unknown;
+      responseSlaMinutes?: unknown;
     } | null;
-    const hour = body?.digestHour;
     if (
-      typeof hour !== 'number' ||
-      !Number.isInteger(hour) ||
-      hour < 0 ||
-      hour > 23
+      !body ||
+      (body.digestHour === undefined && body.responseSlaMinutes === undefined)
+    )
+      throw new HttpError(400, 'invalid_body', 'Nothing to change');
+    const hour = body.digestHour;
+    if (
+      hour !== undefined &&
+      (typeof hour !== 'number' ||
+        !Number.isInteger(hour) ||
+        hour < 0 ||
+        hour > 23)
     )
       throw new HttpError(400, 'invalid_body', 'digestHour must be 0 to 23');
+    const sla = body.responseSlaMinutes;
+    if (
+      sla !== undefined &&
+      (typeof sla !== 'number' ||
+        !Number.isInteger(sla) ||
+        sla < 1 ||
+        sla > 10_080)
+    )
+      throw new HttpError(
+        400,
+        'invalid_body',
+        'responseSlaMinutes must be 1 to 10080',
+      );
     const [updated] = await db
       .update(schema.whatsappInstances)
-      .set({ digestHour: hour, updatedAt: new Date() })
+      .set({
+        ...(hour !== undefined ? { digestHour: hour as number } : {}),
+        ...(sla !== undefined ? { responseSlaMinutes: sla as number } : {}),
+        updatedAt: new Date(),
+      })
       .where(eq(schema.whatsappInstances.orgId, orgId))
-      .returning({ digestHour: schema.whatsappInstances.digestHour });
+      .returning({
+        digestHour: schema.whatsappInstances.digestHour,
+        responseSlaMinutes: schema.whatsappInstances.responseSlaMinutes,
+      });
     if (!updated)
       throw new HttpError(404, 'not_found', 'WhatsApp is not connected');
     return c.json(updated);
   });
+
+  // GUI-62 (R10): fila da caixa de atendimento. O membro vê só as conversas dele (R9).
+  app.get('/api/orgs/:orgId/whatsapp/inbox', async (c) => {
+    const { orgId, actor } = await actorFor(c);
+    const raw = c.req.query('filter') ?? 'open';
+    if (!WHATSAPP_INBOX_FILTERS.includes(raw as WhatsappInboxFilter))
+      throw new HttpError(400, 'invalid_filter', 'Invalid filter');
+    return c.json({
+      items: await listWhatsappInbox(db, orgId, {
+        filter: raw as WhatsappInboxFilter,
+        memberId: actor.memberId,
+        ...(actor.isOwner ? {} : { restrictToMemberId: actor.memberId }),
+      }),
+      isOwner: actor.isOwner,
+      memberId: actor.memberId,
+      responseSlaMinutes: await getWhatsappResponseSla(db, orgId),
+    });
+  });
+
+  // GUI-62 (R8): métricas, só do dono.
+  app.get('/api/orgs/:orgId/whatsapp/inbox/metrics', async (c) => {
+    const orgId = await owner(c);
+    const days = Number(c.req.query('days') ?? 7);
+    if (!Number.isFinite(days) || days < 1 || days > 90)
+      throw new HttpError(400, 'invalid_days', 'days must be 1 to 90');
+    return c.json(await whatsappInboxMetrics(db, orgId, { days }));
+  });
+
+  // GUI-62 (R3): quem pode receber uma conversa.
+  app.get('/api/orgs/:orgId/whatsapp/inbox/members', async (c) => {
+    const orgId = await owner(c);
+    return c.json({ members: await listWhatsappInboxMembers(db, orgId) });
+  });
+
+  // GUI-62 (R2, R3, R6, R7): estado, responsável e etiquetas.
+  app.patch('/api/orgs/:orgId/whatsapp/inbox/:conversationId', async (c) => {
+    const { orgId, actor } = await actorFor(c);
+    const body = (await c.req.json().catch(() => null)) as Record<
+      string,
+      unknown
+    > | null;
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      throw new HttpError(400, 'invalid_body', 'Body must be an object');
+    const allowed = ['status', 'assignee', 'tags', 'lang'];
+    if (Object.keys(body).some((key) => !allowed.includes(key)))
+      throw new HttpError(400, 'invalid_body', 'Unknown field');
+    let assignee: Parameters<typeof updateWhatsappInbox>[3]['assignee'];
+    if (body.assignee === null) assignee = null;
+    else if (body.assignee !== undefined) {
+      const a = body.assignee as Record<string, unknown>;
+      if (a?.kind === 'member' && typeof a.memberId === 'string')
+        assignee = { kind: 'member', memberId: a.memberId };
+      else if (a?.kind === 'agent' && typeof a.agentId === 'string')
+        assignee = { kind: 'agent', agentId: a.agentId };
+      else throw new HttpError(400, 'invalid_assignee', 'Invalid assignee');
+    }
+    const item = await inboxCall(() =>
+      updateWhatsappInbox(
+        db,
+        orgId,
+        c.req.param('conversationId'),
+        {
+          ...(body.status !== undefined ? { status: body.status } : {}),
+          ...(assignee !== undefined ? { assignee } : {}),
+          ...(body.tags !== undefined ? { tags: body.tags } : {}),
+          ...(typeof body.lang === 'string' ? { lang: body.lang } : {}),
+        },
+        actor,
+      ),
+    );
+    await announce(orgId, [item.id], false);
+    return c.json({ item });
+  });
+
+  // GUI-62 (R5): notas internas. Ficam só nesta rota: nunca vão ao contato nem ao agente.
+  app.get(
+    '/api/orgs/:orgId/whatsapp/inbox/:conversationId/notes',
+    async (c) => {
+      const conversationId = c.req.param('conversationId');
+      const { orgId } = await conversationActor(c, conversationId);
+      if (!(await getWhatsappConversation(db, orgId, conversationId)))
+        throw new HttpError(404, 'not_found', 'Conversation not found');
+      return c.json({
+        notes: await listWhatsappInboxNotes(db, orgId, conversationId),
+      });
+    },
+  );
+  app.post(
+    '/api/orgs/:orgId/whatsapp/inbox/:conversationId/notes',
+    async (c) => {
+      const { orgId, actor } = await actorFor(c);
+      const body = (await c.req.json().catch(() => null)) as {
+        body?: unknown;
+      } | null;
+      const note = await inboxCall(() =>
+        addWhatsappInboxNote(
+          db,
+          orgId,
+          c.req.param('conversationId'),
+          { body: body?.body },
+          actor,
+        ),
+      );
+      await announce(orgId, [note.conversationId], false);
+      return c.json({ note }, 201);
+    },
+  );
+  app.delete(
+    '/api/orgs/:orgId/whatsapp/inbox/:conversationId/notes/:noteId',
+    async (c) => {
+      const { orgId, actor } = await actorFor(c);
+      const conversationId = c.req.param('conversationId');
+      await inboxCall(() =>
+        deleteWhatsappInboxNote(
+          db,
+          orgId,
+          conversationId,
+          c.req.param('noteId'),
+          actor,
+        ),
+      );
+      await announce(orgId, [conversationId], false);
+      return c.json({ ok: true });
+    },
+  );
 }

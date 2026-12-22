@@ -71,7 +71,12 @@ export type EventReference =
       taskId: string | null;
       questionId: string;
     }
-  | { type: 'conversation.updated'; orgId: string; channelId: string; conversationId: string }
+  | {
+      type: 'conversation.updated';
+      orgId: string;
+      channelId: string;
+      conversationId: string;
+    }
   | {
       type: 'channel.created' | 'channel.updated' | 'channel.members';
       orgId: string;
@@ -182,6 +187,13 @@ export type EventReference =
       orgId: string;
       conversationId: string;
       messageId: string;
+    }
+  /** GUI-62 (R4): prazo de resposta vencido na caixa de atendimento; para o push do responsável. */
+  | {
+      type: 'whatsapp.inbox_overdue';
+      orgId: string;
+      conversationId: string;
+      memberIds: string[];
     };
 export interface EventBus {
   publish(reference: EventReference): Promise<void>;
@@ -306,6 +318,7 @@ export function createPgEventBus(
               'agent.files_migration_conflict',
               'whatsapp.updated',
               'whatsapp.attention',
+              'whatsapp.inbox_overdue',
             ].includes(data.type)
           )
             void Promise.resolve()

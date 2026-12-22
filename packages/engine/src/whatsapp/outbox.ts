@@ -19,6 +19,7 @@ import {
 } from 'drizzle-orm';
 import { createTask } from '../tasks';
 import type { EngineDeps } from '../types';
+import { noteWhatsappInboxReply } from './inbox-hooks';
 import type { WhatsappMediaStore } from './media';
 import {
   DEFAULT_WHATSAPP_SEND_LIMITS,
@@ -678,6 +679,13 @@ export async function processWhatsappOutbox(deps: {
           .onConflictDoNothing()
           .returning({ id: schema.whatsappMessages.id });
         if (message) {
+          // GUI-62 (R4): a primeira resposta limpa o prazo da caixa de atendimento.
+          await noteWhatsappInboxReply(
+            tx,
+            conversation.id,
+            row.origin === 'agent' ? 'agent' : 'member',
+            now,
+          );
           const c = schema.whatsappConversations;
           await tx
             .update(c)

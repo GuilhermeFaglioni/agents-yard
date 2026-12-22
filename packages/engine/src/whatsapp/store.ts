@@ -4,6 +4,11 @@ import { newId, schema } from '@agents-yard/db';
 import { and, desc, eq, lt, sql } from 'drizzle-orm';
 import { decryptSecret, encryptSecret } from '../secrets';
 import { classifyWhatsappAttention, type WhatsappAttention } from './attention';
+import {
+  noteWhatsappInboxInbound,
+  noteWhatsappInboxReply,
+  whatsappSlaMinutes,
+} from './inbox-hooks';
 import { WHATSAPP_DOWNLOADABLE, WHATSAPP_MEDIA_MAX_BYTES } from './media';
 import type {
   WhatsappConnectionState,
@@ -402,6 +407,7 @@ export async function applyWhatsappEvents(
     };
   await db.transaction(async (tx) => {
     let listens: boolean | undefined;
+    let slaMinutes: number | undefined;
     for (const event of events) {
       if (event.type === 'message') {
         const { message, history } = event;
@@ -479,6 +485,22 @@ export async function applyWhatsappEvents(
               replyDueAt: new Date(Date.now() + WHATSAPP_REPLY_WINDOW_MS),
             })
             .where(and(eq(c.id, conversation.id), eq(c.ownerKind, 'agent')));
+        // GUI-62 (R1, R4): a caixa de atendimento acompanha o contato e as respostas pelo celular.
+        if (counts && !message.isGroup && !conversation.isPrivate) {
+          slaMinutes ??= await whatsappSlaMinutes(tx, orgId);
+          await noteWhatsappInboxInbound(
+            tx,
+            conversation,
+            message.sentAt,
+            slaMinutes,
+          );
+        } else if (message.fromMe && !history && !message.isGroup)
+          await noteWhatsappInboxReply(
+            tx,
+            conversation.id,
+            'member',
+            message.sentAt,
+          );
         if (counts && !conversation.isPrivate) {
           listens ??= await someRoutineListens(tx, orgId);
           if (listens)

@@ -4,6 +4,7 @@ import {
   CircleCheck,
   Coins,
   FolderOpen,
+  Inbox,
   MessageCircle,
   Moon,
   PanelLeftClose,
@@ -370,6 +371,16 @@ export function Sidebar(p: SidebarProps) {
               </span>
             ),
             badge: p.costAlerts ? { n: p.costAlerts, tone: 'warn' } : undefined,
+          })}
+          {item({
+            href: '/atendimento',
+            label: t('inboxNav'),
+            tip: t('inboxNav'),
+            icon: (
+              <span className="hash" aria-hidden="true">
+                <Inbox size={16} aria-hidden="true" />
+              </span>
+            ),
           })}
           {p.isOwner &&
             item({

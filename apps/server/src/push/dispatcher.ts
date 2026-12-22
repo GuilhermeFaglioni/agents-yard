@@ -378,7 +378,45 @@ export function createPushDispatcher(deps: {
     };
   };
 
+  // GUI-62 (R4): prazo vencido vai ao responsável (pessoa) ou aos donos, só uma vez por prazo.
+  const planInboxOverdue = async (
+    orgId: string,
+    conversationId: string,
+    memberIds: string[],
+  ): Promise<Plan | null> => {
+    const [row] = await db
+      .select({
+        title: schema.whatsappConversations.title,
+        jid: schema.whatsappConversations.jid,
+        isPrivate: schema.whatsappConversations.isPrivate,
+        dueAt: schema.whatsappConversations.responseDueAt,
+      })
+      .from(schema.whatsappConversations)
+      .where(
+        and(
+          eq(schema.whatsappConversations.id, conversationId),
+          eq(schema.whatsappConversations.orgId, orgId),
+        ),
+      );
+    if (!row || row.isPrivate || !memberIds.length) return null;
+    const name = row.title ?? row.jid.split('@')[0] ?? '';
+    return {
+      orgId,
+      key: `whatsapp-overdue:${conversationId}:${row.dueAt?.getTime() ?? 0}`,
+      kind: 'whatsapp',
+      tag: `whatsapp-overdue:${conversationId}`,
+      url: `/atendimento?c=${encodeURIComponent(conversationId)}`,
+      members: memberIds,
+      titleByLocale: {
+        'pt-BR': `Prazo de resposta vencido: ${name}`,
+        'en-US': `Reply time is up: ${name}`,
+      },
+    };
+  };
+
   const planFor = async (ref: EventReference): Promise<Plan | null> => {
+    if (ref.type === 'whatsapp.inbox_overdue')
+      return planInboxOverdue(ref.orgId, ref.conversationId, ref.memberIds);
     if (ref.type === 'whatsapp.attention')
       return planWhatsapp(ref.orgId, ref.conversationId, ref.messageId);
     if (ref.type === 'agent.budget_paused')

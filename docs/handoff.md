@@ -876,3 +876,21 @@ Próxima: fase "Próximo" (GUI-53, 61, 62) e o resto do backlog que dependia dos
 - Fora: ensaio antes de publicar (GUI-53), gatilho "mensagem recebida no WhatsApp" (o exemplo do lead usa gatilho
   manual com `input.contact`/`input.text`), editar o rascunho na tela.
 - Lint: os 18 erros que restam são de arquivos da `conversas-entre-agentes` (organizeImports e um a11y), não desta fatia.
+## Caixa de atendimento (GUI-62, 21/12/2026)
+- Ramo `claude/project-thread-on6xz8` (a mesma história foi enviada antes como `claude/gui-62-caixa-atendimento`,
+  que pode ser apagado), a partir da `claude/conversas-entre-agentes` (push do dono de 21/12, migrações 0057–0060).
+  PR em rascunho com base nessa branch. Spec `docs/specs/whatsapp/05-caixa-de-atendimento.md` (R1–R10, A1–A11),
+  wireframe `docs/design/wireframes/12-caixa-de-atendimento.html`.
+- Migração `0069_whatsapp_inbox` (`when` 1797801600000). Blocos combinados entre as sessões paralelas: GUI-53 usa
+  0061–0064, GUI-61 usa 0065–0068, GUI-62 usa 0069–0072 (só a 0069 foi usada).
+- Engine: `whatsapp/inbox.ts` (fila, atribuição via dono da GUI-54, prazo, alerta, notas, etiquetas, resumo por regra,
+  métricas, acesso) e `whatsapp/inbox-hooks.ts` (chamado no webhook e na fila de envio: entrada na fila e primeira
+  resposta). Ciclos em `whatsapp_inbox_cycles`; notas em `whatsapp_inbox_notes`, fora do histórico do agente.
+- Servidor: rotas `/whatsapp/inbox*`, `responseSlaMinutes` em `PATCH /whatsapp/settings`; o membro responsável (não
+  dono) passa a ler, responder, enviar mídia e abrir mídia só das conversas atribuídas a ele (`requireOrg` no kit).
+  O ciclo de 3 s publica `whatsapp.inbox_overdue`; o push vai ao responsável pessoa, ou aos donos.
+- Web: página `/atendimento` (`apps/web/src/inbox/`), item "Atendimento" na barra lateral para todos. Atualiza a cada
+  15 s (o aviso em tempo real do WhatsApp só vai aos donos).
+- Fora: resumo com modelo, ferramenta do agente para resolver sozinho, tempo real para membros.
+- Lint: os erros que restam são de arquivos da branch do dono (`conversations*.ts`, `chat/api.ts` import), não
+  desta fatia.

@@ -6,6 +6,7 @@ import type { Db } from '@agents-yard/db';
 import {
   type EngineDeps,
   processWhatsappAgentReplies,
+  processWhatsappInboxDeadlines,
   processWhatsappMedia,
   processWhatsappOutbox,
   type WhatsappMediaStore,
@@ -53,6 +54,14 @@ export async function runWhatsappTick(deps: WhatsappWorkerDeps) {
     ...(deps.media ? { media: deps.media } : {}),
     now,
   });
+  // GUI-62 (R4): prazos vencidos da caixa de atendimento.
+  const overdue = await processWhatsappInboxDeadlines({ db: deps.db, now });
+  for (const item of overdue)
+    await deps
+      .publish({ type: 'whatsapp.inbox_overdue', ...item })
+      .catch((error) =>
+        console.error('whatsapp inbox alert publish failed', error),
+      );
   for (const item of media.attention.slice(0, 20))
     await deps
       .publish({ type: 'whatsapp.attention', ...item })
@@ -66,7 +75,7 @@ export async function runWhatsappTick(deps: WhatsappWorkerDeps) {
         .catch((error) =>
           console.error('whatsapp realtime publish failed', error),
         );
-  return { tasks, touched, media };
+  return { tasks, touched, media, overdue };
 }
 
 export function startWhatsappWorker(
