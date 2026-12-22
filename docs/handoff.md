@@ -1,6 +1,7 @@
 # Estado da sessão autônoma (handoff vivo)
 
-Branch de trabalho: `claude/eager-tesla-ab5qmm` (nunca a main). Atualizar a cada marco.
+Branch de trabalho: `claude/conversas-entre-agentes` desde 21/12/2026 (contém a `claude/eager-tesla-ab5qmm`; nunca a
+main). Atualizar a cada marco.
 
 ## Decisões do dono (11/12/2026)
 
@@ -894,3 +895,22 @@ Próxima: fase "Próximo" (GUI-53, 61, 62) e o resto do backlog que dependia dos
 - Fora: resumo com modelo, ferramenta do agente para resolver sozinho, tempo real para membros.
 - Lint: os erros que restam são de arquivos da branch do dono (`conversations*.ts`, `chat/api.ts` import), não
   desta fatia.
+
+## Integração dos PRs #35, #36 e #37 e lint verde (22/12/2026)
+
+- Entraram na `claude/conversas-entre-agentes` (main intocada), nesta ordem: #35 (modo ensaio, GUI-53), #36 (workflow
+  por conversa, GUI-61) e #37 (caixa de atendimento, GUI-62). Conflitos só aditivos (tipo `WorkflowEngine` e testes
+  das rotas de workflow, `workflows.css`, journal do drizzle, este arquivo): ficaram as duas partes.
+- Migrações em ordem no journal: 0061_rehearsal, 0065_workflow_drafts, 0069_whatsapp_inbox (`when` crescente). Livres:
+  0062–0064, 0066–0068, 0070 em diante; a próxima migração nova deve usar 0070.
+- Lint: commit separado com `biome check --write` só de formatação e imports nos arquivos que já falhavam
+  (`app.test.ts`, `realtime/browser.ts`, `ConnectorsSettings.tsx`, `ChannelPage.tsx`, `useTeamRealtime.ts`,
+  `ui.test.tsx`, `conversations*.ts`, `gateway.test.ts`, `passo8.settingsConnections.test.tsx`) e a faixa de
+  conversas do `ChannelPage` virou `<section aria-label>` (a11y/useSemanticElements). `bun run lint`: 0 erros, só
+  avisos. As notas "Lint: os erros que restam…" das seções GUI-53/61/62 acima não valem mais.
+- Verde no HEAD local: typecheck da raiz, protocol 21, providers 7, ui 36, db 59, web 1412, engine 617, server 360,
+  `e2e/lib` 25, Go ok. O E2E roda no CI.
+- O ramo `claude/gui-62-caixa-atendimento` (cópia antiga da GUI-62) segue lá; apagar só com o ok do dono.
+
+Próxima: resto do backlog (GUI-47, 48, 57, 58, 59, 63–67). Fora destas fatias e ainda em aberto: ensaio antes de
+publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa, tempo real da caixa para membros.
