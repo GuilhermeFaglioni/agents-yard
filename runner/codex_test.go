@@ -294,6 +294,19 @@ func TestA8CodexDeviceLoginCompletesExpiresCancelsAndMasksEmail(t *testing.T) {
 	if got := maskCodexEmail("person.name@example.test"); got != "p***@example.test" {
 		t.Fatalf("A8: email was not masked: %q", got)
 	}
+	cancelHome := t.TempDir()
+	setupCodexFixture(t, cancelHome)
+	cancelBin, cancelCapture := fakeCodexAppServer(t, "login-pending")
+	cancelManager := newCodexProviderLoginManager(cancelBin)
+	if err := cancelManager.cancel(context.Background(), "cancel-before-start", func(providerLoginUpdateFrame) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := cancelManager.start(context.Background(), "cancel-before-start", "org-1", "provider-1", func(providerLoginUpdateFrame) error { return nil }); err != nil {
+		t.Fatalf("A8: pre-start cancel returned an error: %v", err)
+	}
+	if _, err := os.Stat(cancelCapture); !os.IsNotExist(err) {
+		t.Fatalf("A8: a pre-canceled login started the Codex process: %v", err)
+	}
 
 	for _, tc := range []struct {
 		mode, status string
