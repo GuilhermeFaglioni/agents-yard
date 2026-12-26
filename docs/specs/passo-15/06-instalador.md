@@ -55,7 +55,7 @@ Windows sem WSL, instalação sem Docker, atualização automática, assinatura 
 - R7 (atualizar): copia o banco antes de migrar; falha depois disso e antes de o servidor novo responder volta a
   versão e o banco e religa o runner. Com o servidor novo no ar não há mais volta, para não apagar o que a pessoa já
   gravou: se o runner não ligar, avisa e sai com 1. Interrupção (queda de energia) é desfeita na próxima execução,
-  banco e versão juntos. Guarda as 5 últimas cópias e a versão anterior. Duas execuções ao mesmo tempo: a segunda
+  banco e versão juntos. O banco trocado numa volta fica em `copias/descartado-*`. Guarda as 5 últimas cópias e a versão anterior. Duas execuções ao mesmo tempo: a segunda
   recusa.
 - R8 (`INSTALAR.md`): diz ao agente para conferir a máquina, explicar e pedir permissão antes de instalar programas,
   ler o script antes de rodar, nunca pedir senha ou token no chat, e como testar e resolver as falhas comuns.

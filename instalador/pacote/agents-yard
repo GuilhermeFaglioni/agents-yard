@@ -222,6 +222,17 @@ restaurar() { # restaurar <versão> <cópia>
     compose "$1" exec -T postgres createdb -U agents_yard agents_yard </dev/null &&
     compose "$1" exec -T postgres pg_restore -U agents_yard -d agents_yard --exit-on-error <"$2"
 }
+# Nada se perde numa volta: o banco que vai ser trocado pela cópia fica guardado ao lado dela.
+guardar_descartado() { # guardar_descartado <versão>
+  local destino
+  destino="$RAIZ/copias/descartado-$(date +%Y%m%d-%H%M%S).dump"
+  if (umask 077 && compose "$1" exec -T postgres pg_dump -U agents_yard -d agents_yard -Fc </dev/null >"$destino.parcial"); then
+    mv "$destino.parcial" "$destino"
+    echo "O banco da versão que falhou ficou guardado em $destino" >&2
+  else
+    rm -f "$destino.parcial"
+  fi
+}
 # Queda de energia ou interrupção no meio: banco e versão voltam juntos para antes da atualização.
 # estado/em-andamento tem duas linhas: a versão que estava valendo e a cópia do banco dela.
 desfeita=0
@@ -233,7 +244,8 @@ desfazer_interrompida() {
   [ -s "$dump" ] && [ -n "$versao" ] && [ -d "$RAIZ/versoes/$versao" ] ||
     erro "A atualização anterior foi interrompida e não dá para desfazer: falta a versão '$versao' ou a cópia '$dump'."
   echo "== desfazendo uma atualização interrompida (volta para $versao)"
-  compose "$versao" stop server && compose "$versao" up -d --wait postgres && restaurar "$versao" "$dump" ||
+  compose "$versao" stop server && compose "$versao" up -d --wait postgres && guardar_descartado "$versao" &&
+    restaurar "$versao" "$dump" ||
     erro "O banco não voltou. A cópia está em $dump. Confira o Docker e tente de novo."
   ln -sfn "versoes/$versao" "$RAIZ/atual"
   rm -f "$marca"
@@ -256,11 +268,12 @@ voltar() {
     compose "$nova" stop server
     if [ -n "$anterior" ]; then
       echo "== voltando para a versão $anterior" >&2
+      [ -z "$copia" ] || guardar_descartado "$anterior"
       if [ -n "$copia" ] && ! restaurar "$anterior" "$copia"; then
         erro "O banco não voltou. A cópia está em $copia e o Agents Yard ficou parado."
       fi
-      rm -f "$RAIZ/estado/em-andamento"
       ln -sfn "versoes/$anterior" "$RAIZ/atual"
+      rm -f "$RAIZ/estado/em-andamento"
       compose "$anterior" up -d postgres server
       no_ar "$anterior" || echo 'A versão anterior também não respondeu. Veja: agents-yard logs' >&2
       servico_iniciar
@@ -336,17 +349,24 @@ aplicar() {
   trap - ERR INT TERM
   rm -f "$RAIZ/estado/em-andamento"
   passo 'ligando os agentes'
-  local ligou=1
-  servico_parar
-  { servico_instalar && servico_iniciar; } || ligou=0
+  # Daqui em diante nada desfaz a instalação.
+  set +e
+  # Fora de `if` e de `||`, senão o bash ignora o `set -e` e uma falha no meio passaria por sucesso.
+  (
+    set -e
+    servico_parar
+    servico_instalar
+    servico_iniciar
+  )
+  local ligou=$?
   mkdir -p "$HOME/.local/bin"
   if [ "$(projeto)" = agents-yard ]; then ln -sfn "$RAIZ/atual/agents-yard" "$HOME/.local/bin/agents-yard"; fi
 
-  # Daqui em diante nada desfaz a instalação.
-  set +e
-  # shellcheck disable=SC2012
-  ls -1t "$RAIZ"/copias/*.dump 2>/dev/null | tail -n +6 | while IFS= read -r velha; do rm -f "$velha"; done
   local v
+  for v in antes-de descartado; do
+    # shellcheck disable=SC2012
+    ls -1t "$RAIZ/copias/$v"-*.dump 2>/dev/null | tail -n +6 | while IFS= read -r velha; do rm -f "$velha"; done
+  done
   for v in "$RAIZ"/versoes/*; do
     v=$(basename "$v")
     [ "$v" = "$nova" ] || [ "$v" = "$anterior" ] || {
@@ -369,7 +389,7 @@ aplicar() {
     compose "$nova" up -d --quiet-pull redis whatsmiau >"$RAIZ/registros/whatsapp.log" 2>&1 ||
       echo "Aviso: o WhatsApp não subiu (detalhes em $RAIZ/registros/whatsapp.log). O resto funciona. Tente de novo com: agents-yard iniciar"
   fi
-  [ $ligou = 1 ] ||
+  [ "$ligou" = 0 ] ||
     erro "A versão $nova está no ar, mas os agentes não ligaram. Tente: $RAIZ/atual/agents-yard iniciar"
 }
 

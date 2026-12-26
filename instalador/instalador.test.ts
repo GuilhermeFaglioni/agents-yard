@@ -392,7 +392,7 @@ it('A4: ferramenta opcional ausente não dispara a volta de versão', () => {
 it('A6: guarda as 5 últimas cópias e só a versão atual e a anterior', () => {
   instalar();
   for (let i = 1; i <= 6; i++)
-    writeFileSync(join(raiz, `copias/velha-${i}.dump`), 'x');
+    writeFileSync(join(raiz, `copias/antes-de-velha-${i}.dump`), 'x');
   for (const v of ['2026.1.2', '2026.1.3']) {
     publicar(v);
     expect(comando(['atualizar']).codigo).toBe(0);

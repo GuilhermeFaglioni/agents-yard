@@ -41,7 +41,7 @@ travar() {
     exit 1
   }
 }
-# Troca a pasta da versão pelos arquivos conferidos agora, mesmo que ela já exista.
+# Deixa a pasta da versão igual aos arquivos conferidos agora; se ela já existe e está certa, não mexe.
 colocar() { # colocar <pasta conferida> <versão>
   local versoes=$RAIZ/versoes velha nome
   # Troca interrompida antes: devolve a pasta que tinha saído do lugar.
@@ -50,6 +50,7 @@ colocar() { # colocar <pasta conferida> <versão>
     nome=${velha##*/.antiga-}
     if [ -d "$versoes/$nome" ]; then rm -rf "$velha"; else mv "$velha" "$versoes/$nome"; fi
   done
+  if diff -r "$1" "$versoes/$2" >/dev/null 2>&1; then return; fi
   rm -rf "$versoes/.nova"
   cp -R "$1" "$versoes/.nova"
   [ ! -d "$versoes/$2" ] || mv "$versoes/$2" "$versoes/.antiga-$2"

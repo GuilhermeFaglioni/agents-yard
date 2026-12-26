@@ -13,8 +13,8 @@ sql() { # sql <commit> <consulta>
   compose "$1" exec -T postgres psql -U agents_yard -d agents_yard -Atqc "$2" </dev/null
 }
 copiar_banco() { # copiar_banco <commit> <arquivo>: só aparece com o nome final se terminou
-  compose "$1" exec -T postgres pg_dump -U agents_yard -d agents_yard -Fc </dev/null >"$2.parcial"
-  mv "$2.parcial" "$2"
+  compose "$1" exec -T postgres pg_dump -U agents_yard -d agents_yard -Fc </dev/null >"$2.parcial" &&
+    mv "$2.parcial" "$2"
 }
 anotar() { # anotar <commit> <aplicando|ok|falhou> <etapa>: lido por GET /api/health
   printf '{"commit":"%s","resultado":"%s","etapa":"%s","em":"%s"}\n' "$1" "$2" "$3" "$(date -u +%FT%TZ)" \

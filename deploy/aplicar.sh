@@ -42,7 +42,7 @@ runner_online() {
 tem_maquina() { # só diz que não há com uma contagem válida igual a zero; na dúvida, o runner é conferido
   local i n
   for ((i = 0; i < 5; i++)); do
-    n=$(sql "$1" 'select count(*) from machines' 2>/dev/null || true)
+    n=$(sql "$1" 'select count(*) from machines' 2>/dev/null) || n=
     case $n in
       0) return 1 ;;
       '' | *[!0-9]*) sleep 2 ;;
@@ -74,6 +74,9 @@ voltar() {
   compose "$commit" stop server
   if [ "$migrou" = 1 ]; then
     echo '== voltando o banco' >&2
+    # O servidor novo pode ter recebido mensagens antes de falhar: o banco descartado fica guardado.
+    descartado="$RAIZ/backups/descartado-$(date +%Y%m%d-%H%M%S)-${commit:0:8}.dump"
+    if copiar_banco "$anterior" "$descartado"; then echo "Banco descartado guardado em $descartado" >&2; fi
     if ! restaurar "$anterior"; then
       # Não sobe código antigo sobre banco incompleto; a cópia fica guardada.
       anotar "$commit" falhou 'voltar o banco'
@@ -179,6 +182,7 @@ bash -n "$VERSAO_DIR/deploy/atualizar" && install -m 755 "$VERSAO_DIR/deploy/atu
 install -m 755 "$VERSAO_DIR/deploy/agents-yard" /usr/local/bin/agents-yard
 systemctl enable --now agents-yard-atualizar.timer agents-yard-backup.timer
 ls -1t backups/antes-*.dump 2>/dev/null | tail -n +11 | xargs -r rm -f
+ls -1t backups/descartado-*.dump 2>/dev/null | tail -n +6 | xargs -r rm -f
 ls -1t releases | grep -vxe "$commit" -e "${anterior:-nenhuma}" | tail -n +2 | while read -r velha; do
   rm -rf "releases/${velha:?}"
   docker image rm "agents-yard:$velha"
