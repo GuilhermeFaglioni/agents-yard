@@ -968,6 +968,10 @@ Próxima: fase "Próximo" (GUI-53, 61, 62) e o resto do backlog que dependia dos
   máquina já instalada com `SEED_PASSWORD`. No notebook, `agents-yard nova-senha` vem de `deploy/agents-yard`.
 - Instalador: `instalador/publico/` é a fonte do repositório público `agents-yard-instalador`; `instalador/pacote/` vai
   dentro do pacote. Gerar: `bash instalador/empacotar.sh AAAA.M.D` (num Mac). O pacote não leva fonte nem source map.
+- Volta de versão (instalador e `deploy/aplicar.sh`): o banco trocado pela cópia fica guardado em `copias/descartado-*`
+  ou `backups/descartado-*`; se não der para guardar, não restaura. `estado/em-andamento` do instalador tem duas linhas
+  (versão que valia e cópia). Três rodadas de revisão independente; as correções da terceira foram conferidas com
+  testes e uma atualização cortada de verdade no Mac, sem uma quarta revisão.
 - `RUNNER_DENY_READ` tira `config/` e `copias/` do alcance do Bash dos agentes.
 - O bun 1.4.4 ignora `bun --cwd X run Y` e sai com 0: usar `bun run --cwd X Y`.
 - Fora: convites, Windows sem WSL, assinatura da Apple, atualização automática. WSL não foi testado de verdade.
