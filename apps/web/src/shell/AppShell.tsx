@@ -13,6 +13,7 @@ import {
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { drawerInert, MOBILE_QUERY } from '../lib/drawer';
+import { Logo } from '../ui/Logo';
 import { SegmentedControl, type SegmentItem } from '../ui/SegmentedControl';
 import {
   panelOpenKey,
@@ -214,9 +215,7 @@ export function AppShell({
               >
                 <Menu size={20} aria-hidden="true" />
               </button>
-              <span className="ay-logo" aria-hidden="true">
-                Y
-              </span>
+              <Logo />
             </div>
             {children}
           </main>
