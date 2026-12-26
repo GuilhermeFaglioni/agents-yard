@@ -80,7 +80,8 @@ export type BrainErrorCode =
   | "git_operation_failed"
   | "invalid_repo_url"
   | "invalid_git_request"
-  | "unsafe_git_path";
+  | "unsafe_git_path"
+  | "provider_rejected";
 export type FsRoot =
   | {
       kind: "workspace";
@@ -93,7 +94,7 @@ export type FsRoot =
 export interface Hello {
   type: "hello";
   token: string;
-  protocolVersion: 11;
+  protocolVersion: 12;
   os: string;
   arch: string;
   runnerVersion: string;
@@ -127,7 +128,7 @@ export interface CapabilitiesUpdated {
 }
 export interface Welcome {
   type: "welcome";
-  protocolVersion: 11;
+  protocolVersion: 12;
   machineId: string;
 }
 export interface Ping {
@@ -176,6 +177,7 @@ export interface BrainTurnWire {
     mcpServerIds: string[];
     cliCommands: string[];
   };
+  provider?: ModelProviderWire;
   turnSeq?: number;
   rules?: RuleWire[];
   followUp: FollowUpWire;
@@ -212,6 +214,12 @@ export interface CliToolWire {
   command: string;
   description: string;
   presetKey?: string;
+}
+export interface ModelProviderWire {
+  kind: "anthropic" | "claude_subscription" | "anthropic_compatible";
+  key?: string;
+  baseUrl?: string;
+  model?: string;
 }
 export interface RuleWire {
   id: string;

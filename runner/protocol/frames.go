@@ -76,6 +76,7 @@ const BrainErrorCodeInvalidRepoUrl BrainErrorCode = "invalid_repo_url"
 const BrainErrorCodeMachineOffline BrainErrorCode = "machine_offline"
 const BrainErrorCodePlanLimit BrainErrorCode = "plan_limit"
 const BrainErrorCodeProtocol BrainErrorCode = "protocol"
+const BrainErrorCodeProviderRejected BrainErrorCode = "provider_rejected"
 const BrainErrorCodeSessionLost BrainErrorCode = "session_lost"
 const BrainErrorCodeTimeout BrainErrorCode = "timeout"
 const BrainErrorCodeUnknown BrainErrorCode = "unknown"
@@ -99,6 +100,7 @@ var enumValues_BrainErrorCode = []interface{}{
 	"invalid_repo_url",
 	"invalid_git_request",
 	"unsafe_git_path",
+	"provider_rejected",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -180,6 +182,9 @@ type BrainTurnWire struct {
 
 	// Prompt corresponds to the JSON schema field "prompt".
 	Prompt string `json:"prompt" yaml:"prompt" mapstructure:"prompt"`
+
+	// Provider corresponds to the JSON schema field "provider".
+	Provider *ModelProviderWire `json:"provider,omitempty,omitzero" yaml:"provider,omitempty" mapstructure:"provider,omitempty"`
 
 	// ResumeSessionId corresponds to the JSON schema field "resumeSessionId".
 	ResumeSessionId BrainTurnWireResumeSessionId `json:"resumeSessionId" yaml:"resumeSessionId" mapstructure:"resumeSessionId"`
@@ -2738,6 +2743,70 @@ func (j *McpServerWire) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	*j = McpServerWire(plain)
+	return nil
+}
+
+type ModelProviderWire struct {
+	// BaseUrl corresponds to the JSON schema field "baseUrl".
+	BaseUrl *string `json:"baseUrl,omitempty,omitzero" yaml:"baseUrl,omitempty" mapstructure:"baseUrl,omitempty"`
+
+	// Key corresponds to the JSON schema field "key".
+	Key *string `json:"key,omitempty,omitzero" yaml:"key,omitempty" mapstructure:"key,omitempty"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind ModelProviderWireKind `json:"kind" yaml:"kind" mapstructure:"kind"`
+
+	// Model corresponds to the JSON schema field "model".
+	Model *string `json:"model,omitempty,omitzero" yaml:"model,omitempty" mapstructure:"model,omitempty"`
+}
+
+type ModelProviderWireKind string
+
+const ModelProviderWireKindAnthropic ModelProviderWireKind = "anthropic"
+const ModelProviderWireKindAnthropicCompatible ModelProviderWireKind = "anthropic_compatible"
+const ModelProviderWireKindClaudeSubscription ModelProviderWireKind = "claude_subscription"
+
+var enumValues_ModelProviderWireKind = []interface{}{
+	"anthropic",
+	"claude_subscription",
+	"anthropic_compatible",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ModelProviderWireKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ModelProviderWireKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ModelProviderWireKind, v)
+	}
+	*j = ModelProviderWireKind(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ModelProviderWire) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in ModelProviderWire: required")
+	}
+	type Plain ModelProviderWire
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ModelProviderWire(plain)
 	return nil
 }
 

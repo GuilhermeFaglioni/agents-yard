@@ -1,6 +1,7 @@
 import {
   clamp,
   type InferenceAnswer,
+  InferenceHttpError,
   type InferenceProvider,
   type InferenceQuestion,
   scoreRange,
@@ -86,8 +87,11 @@ export function createJevProvider(opts: {
             req.questions.map((q) => [q.id, toJevQuestion(q)]),
           ),
         }),
+        ...(req.timeoutMs
+          ? { signal: AbortSignal.timeout(req.timeoutMs) }
+          : {}),
       });
-      if (!res.ok) throw new Error(`jev http ${res.status}`);
+      if (!res.ok) throw await InferenceHttpError.from('jev', res);
       const json = (await res.json()) as { answers?: Record<string, unknown> };
       const answers: InferenceAnswer[] = [];
       for (const q of req.questions) {

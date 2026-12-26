@@ -20,3 +20,4 @@ export type {
   InferenceRequest,
   InferenceResult,
 } from './types';
+export { InferenceHttpError, InvalidResponseError } from './types';

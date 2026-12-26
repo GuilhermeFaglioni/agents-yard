@@ -143,7 +143,7 @@
           "type": "string"
         },
         "protocolVersion": {
-          "const": 11
+          "const": 12
         },
         "os": {
           "type": "string"
@@ -197,7 +197,7 @@
           "const": "welcome"
         },
         "protocolVersion": {
-          "const": 11
+          "const": 12
         },
         "machineId": {
           "type": "string"
@@ -344,6 +344,26 @@
       "required": ["type", "id"],
       "additionalProperties": false
     },
+    "modelProviderWire": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["anthropic", "claude_subscription", "anthropic_compatible"]
+        },
+        "key": {
+          "type": "string"
+        },
+        "baseUrl": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        }
+      },
+      "required": ["kind"],
+      "additionalProperties": false
+    },
     "brainTurnWire": {
       "type": "object",
       "properties": {
@@ -464,6 +484,9 @@
           "required": ["mcpServerIds", "cliCommands"],
           "additionalProperties": false
         },
+        "provider": {
+          "$ref": "#/$defs/modelProviderWire"
+        },
         "turnSeq": {
           "type": "integer",
           "minimum": 0
@@ -517,7 +540,8 @@
         "git_operation_failed",
         "invalid_repo_url",
         "invalid_git_request",
-        "unsafe_git_path"
+        "unsafe_git_path",
+        "provider_rejected"
       ]
     },
     "brainError": {

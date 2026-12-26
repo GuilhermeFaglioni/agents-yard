@@ -336,10 +336,10 @@ describe('turno do agente', () => {
     const { runs } = await f.engine.postMessage({
       orgId: f.orgId,
       channelId: f.channelId,
-      author: { memberId: f.memberId },
+      author: { kind: 'member', memberId: f.memberId },
       body,
       clientId: newId(),
-    } as Parameters<Fixture['engine']['postMessage']>[0]);
+    });
     const runId = runs[0]!.id;
     await f.engine.executeRun(runId);
     const [row] = await f.db

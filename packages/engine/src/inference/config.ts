@@ -68,5 +68,9 @@ export function inferenceLayerFromEnv(
       ? { minConfidence }
       : {}),
     timeoutMs: positive(env.INFERENCE_TIMEOUT_MS),
+    onError: (error) =>
+      console.warn('decision provider failed; using rules', {
+        reason: error instanceof Error ? error.message : 'unknown',
+      }),
   });
 }

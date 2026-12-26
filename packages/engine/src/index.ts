@@ -443,6 +443,7 @@ export {
   newOAuthState,
   refreshOAuthToken,
 } from './mcp-oauth';
+export * from './model-providers';
 export type { EngineJob, JobQueue, Tx } from './queue';
 export { MemoryJobQueue } from './queue';
 export { createGraphileQueue, graphileTaskList } from './queue-graphile';

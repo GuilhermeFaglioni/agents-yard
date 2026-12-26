@@ -1,6 +1,7 @@
 import type { Db } from '@agents-yard/db';
 import { newId, schema } from '@agents-yard/db';
 import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
+import { assertProviderServes } from './model-providers';
 import { TeamError } from './team-error';
 import {
   type AgentActivity,
@@ -15,6 +16,8 @@ export type AgentInput = {
   description?: string;
   instructions: string;
   model?: string | null;
+  modelProviderMode?: AgentDTO['modelProviderMode'];
+  modelProviderId?: string | null;
   effort?: AgentDTO['effort'];
   avatar?: unknown | null;
   channelIds?: string[];
@@ -37,6 +40,28 @@ function validTools(tools: readonly string[]) {
   );
 }
 
+/** Escolha de provedor do agente, conferida contra a org; `{}` quando o pedido não mexe nisso. */
+async function providerChoice(
+  db: Db,
+  orgId: string,
+  input: Pick<AgentInput, 'modelProviderMode' | 'modelProviderId'>,
+) {
+  if (input.modelProviderMode === undefined) {
+    if (input.modelProviderId !== undefined)
+      throw new TeamError(400, 'invalid_provider', 'Provider mode is required');
+    return {};
+  }
+  if (input.modelProviderMode !== 'provider')
+    return { modelProviderMode: input.modelProviderMode, modelProviderId: null };
+  const row = await assertProviderServes(
+    db,
+    orgId,
+    input.modelProviderId,
+    'agents',
+  );
+  return { modelProviderMode: 'provider', modelProviderId: row.id };
+}
+
 const toAgentDTO = (row: typeof schema.agents.$inferSelect): AgentDTO => ({
   id: row.id,
   ownerMemberId: row.ownerMemberId,
@@ -46,6 +71,8 @@ const toAgentDTO = (row: typeof schema.agents.$inferSelect): AgentDTO => ({
   instructions: row.instructions,
   tools: (row.tools ?? [...TOOL_NAMES.slice(0, 6)]) as ToolName[],
   model: row.model,
+  modelProviderMode: row.modelProviderMode as AgentDTO['modelProviderMode'],
+  modelProviderId: row.modelProviderId,
   effort: row.effort as AgentDTO['effort'],
   defaultFollowUp: row.defaultFollowUp as AgentDTO['defaultFollowUp'],
   defaultFollowUpInterval:
@@ -295,6 +322,7 @@ export async function createAgent(
   if (duplicate)
     throw new TeamError(409, 'handle_taken', 'Agent handle is already taken');
 
+  const provider = await providerChoice(db, orgId, input);
   const channelIds = [...new Set(input.channelIds ?? [])];
   const agentId = newId();
   try {
@@ -329,6 +357,7 @@ export async function createAgent(
           tools: input.tools ?? [...TOOL_NAMES.slice(0, 6)],
           brain: 'claude_code',
           model: input.model ?? null,
+          ...provider,
           effort: input.effort ?? null,
           defaultFollowUp: input.defaultFollowUp ?? 'live',
           defaultFollowUpInterval: input.defaultFollowUpInterval ?? 15,
@@ -390,6 +419,7 @@ export async function updateAgent(
       throw new TeamError(409, 'handle_taken', 'Agent handle is already taken');
   }
 
+  const provider = await providerChoice(db, orgId, patch);
   try {
     const [updated] = await db
       .update(schema.agents)
@@ -403,6 +433,7 @@ export async function updateAgent(
           ? {}
           : { instructions: patch.instructions }),
         ...(patch.model === undefined ? {} : { model: patch.model }),
+        ...provider,
         ...(patch.effort === undefined ? {} : { effort: patch.effort }),
         ...(patch.avatar === undefined ? {} : { avatar: patch.avatar }),
         ...(patch.tools === undefined ? {} : { tools: patch.tools }),
