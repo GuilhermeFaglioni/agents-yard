@@ -19,6 +19,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       injectRegister: 'auto',
       manifest: pwaManifest,
+      // Atrás do Cloudflare Access o manifesto só carrega com o cookie da sessão (spec passo-15/01).
+      useCredentials: true,
       injectManifest: {
         rollupFormat: 'iife',
         globPatterns: ['**/*.{js,css,html,svg,png,woff2,webmanifest}'],

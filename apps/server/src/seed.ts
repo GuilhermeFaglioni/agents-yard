@@ -11,6 +11,8 @@ export async function seedDevWorkspace({
   baseURL,
   runnerToken,
   password,
+  email = process.env.SEED_EMAIL || 'dev@agents.yard',
+  name = process.env.SEED_NAME || 'Dev',
   timezone = process.env.SEED_TIMEZONE || 'America/Sao_Paulo',
   log = console.log,
 }: {
@@ -19,13 +21,15 @@ export async function seedDevWorkspace({
   baseURL: string;
   runnerToken: string;
   password: string;
+  /** Login do dono criado pelo seed. Padrão: `SEED_EMAIL`/`SEED_NAME` ou o usuário de desenvolvimento. */
+  email?: string;
+  name?: string;
   /** Fuso da org criada (IANA; inválido vira UTC). Padrão: `SEED_TIMEZONE` ou America/Sao_Paulo. */
   timezone?: string;
   log?: (message: string) => void;
 }) {
   if (!runnerToken) throw new Error('RUNNER_TOKEN is required to seed');
   if (!password) throw new Error('SEED_PASSWORD is required to seed');
-  const email = 'dev@agents.yard';
   let [existing] = await db
     .select()
     .from(schema.user)
@@ -43,7 +47,7 @@ export async function seedDevWorkspace({
       new Request(`${baseURL}/api/auth/sign-up/email`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', origin: baseURL },
-        body: JSON.stringify({ name: 'Dev', email, password }),
+        body: JSON.stringify({ name, email, password }),
       }),
     );
     if (!response.ok)

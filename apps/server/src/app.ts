@@ -79,6 +79,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { canManageAgent } from './agent-permissions';
 import type { createAuth } from './auth';
+import { healthPayload } from './health';
 import type { FileOperation } from './machines/hub';
 import { MachineFileError } from './machines/hub';
 import {
@@ -1531,7 +1532,14 @@ export function createApp({
       );
     return c.json({ accepted: true, deliveryId }, 202);
   });
-  app.get('/api/health', (c) => c.json({ status: 'ok' }));
+  app.get('/api/health', async (c) =>
+    c.json(
+      await healthPayload({
+        APP_VERSION: process.env.APP_VERSION,
+        DEPLOY_STATE_FILE: process.env.DEPLOY_STATE_FILE,
+      }),
+    ),
+  );
   app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw));
   app.use('/api/*', async (c, next) => {
     if (
