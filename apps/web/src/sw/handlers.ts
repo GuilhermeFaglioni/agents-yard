@@ -89,7 +89,8 @@ export function registerServiceWorker(
 ) {
   const origin = scope.location.origin;
   const precached = new Set(precacheUrls(entries));
-  const fetchFn = scope.fetch as unknown as (
+  // bind: o fetch do WorkerGlobalScope chamado fora do self lança "Illegal invocation".
+  const fetchFn = scope.fetch.bind(scope) as unknown as (
     r: RequestInfoLike | Request,
   ) => Promise<Response>;
   const deps = { caches: scope.caches, entries, fetch: fetchFn };

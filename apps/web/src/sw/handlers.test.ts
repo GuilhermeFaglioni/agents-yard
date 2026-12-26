@@ -106,6 +106,21 @@ describe('handlers do service worker (spec passo-12/16)', () => {
     });
     expect(f.shown.map((s) => s.title)).toEqual(['Agents Yard', 'Agents Yard']);
   });
+  it('fetch de /api chama o fetch do escopo com this = self (senão o navegador dá Illegal invocation)', async () => {
+    const f = fakeScope();
+    // Como o fetch real do WorkerGlobalScope: chamado fora do self, lança TypeError.
+    f.scope.fetch = function (this: unknown) {
+      if (this !== f.scope)
+        return Promise.reject(new TypeError('Illegal invocation'));
+      return Promise.resolve(json({ ok: true }));
+    } as SwScope['fetch'];
+    registerServiceWorker(f.scope, { entries: [] });
+    const res = await f.dispatch('fetch', {
+      request: { url: `${ORIGIN}/api/me`, method: 'GET', mode: 'cors' },
+    });
+    expect(res?.status).toBe(200);
+  });
+
   it('A3: fetch de navegação responde com o index.html do precache', async () => {
     const f = fakeScope();
     const entries = [{ url: 'index.html', revision: '1' }];
