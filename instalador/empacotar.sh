@@ -19,6 +19,8 @@ mkdir -p "$comum/servidor/apps/web"
 echo "$versao" >"$comum/VERSAO"
 for par in server:index migrar:migrar-cli conta:conta-cli; do
   bun build --minify --target=bun --outfile="$comum/servidor/${par%%:*}.js" "apps/server/src/${par#*:}.ts" >/dev/null
+  # O bun grava em __dirname o caminho das bibliotecas na máquina que gerou.
+  FONTE=$FONTE perl -pi -e 's/\Q$ENV{FONTE}\E/\/app/g' "$comum/servidor/${par%%:*}.js"
 done
 bun --cwd apps/web run build >/dev/null
 cp -R apps/web/dist "$comum/servidor/apps/web/dist"
