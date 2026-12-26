@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
 import {
@@ -87,6 +87,65 @@ it('A2: código vazio, incorreto ou com outro tamanho não cria usuário nem mem
 
   expect(await db.select().from(schema.user)).toHaveLength(0);
   expect(await db.select().from(schema.members)).toHaveLength(0);
+});
+
+it('A3: cadastro cria espaço completo, repassa sessão e permite login', async () => {
+  const { app, auth, db } = await fixture(undefined, {
+    setupCode: 'install-code-0123456789abcdef01234567',
+    runnerToken: 'runner-token-for-first-access',
+  });
+  const response = await app.request('/api/setup', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      origin: 'http://localhost:3000',
+    },
+    body: JSON.stringify({
+      code: 'install-code-0123456789abcdef01234567',
+      name: 'Dona',
+      email: 'dona@example.com',
+      password: 'senha-segura-para-teste',
+      timezone: 'Europe/Lisbon',
+    }),
+  });
+
+  expect(response.status).toBe(201);
+  expect(await response.json()).toEqual({ ok: true });
+  const cookies = response.headers.getSetCookie();
+  expect(cookies.length).toBeGreaterThan(0);
+  const cookie = cookies.map((value) => value.split(';', 1)[0]).join('; ');
+  const session = await auth.api.getSession({
+    headers: new Headers({ cookie }),
+  });
+  expect(session?.user.email).toBe('dona@example.com');
+
+  const [user] = await db.select().from(schema.user);
+  const [member] = await db.select().from(schema.members);
+  const [org] = await db.select().from(schema.organizations);
+  const [channel] = await db.select().from(schema.channels);
+  const [machine] = await db.select().from(schema.machines);
+  const [agent] = await db.select().from(schema.agents);
+  expect(user?.name).toBe('Dona');
+  expect(member).toMatchObject({ userId: user?.id, role: 'owner' });
+  expect(org?.timezone).toBe('Europe/Lisbon');
+  expect(channel?.name).toBe('geral');
+  expect(machine?.tokenHash).toBe(
+    createHash('sha256').update('runner-token-for-first-access').digest('hex'),
+  );
+  expect(agent).toMatchObject({ role: 'workspace_bot', handle: 'yardie' });
+
+  const login = await app.request('/api/auth/sign-in/email', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      origin: 'http://localhost:3000',
+    },
+    body: JSON.stringify({
+      email: 'dona@example.com',
+      password: 'senha-segura-para-teste',
+    }),
+  });
+  expect(login.status).toBe(200);
 });
 
 async function fixture(
