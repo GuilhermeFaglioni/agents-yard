@@ -12,6 +12,11 @@ BASE=${AGENTS_YARD_BASE:-https://github.com/GuilhermeFaglioni/agents-yard-instal
 RAIZ=${AGENTS_YARD_DIR:-$HOME/agents-yard}
 CLAUDE_MINIMO=__CLAUDE__
 FALTAS=
+# Terminal sem sessão de login (comum em ferramentas de IA): o systemd do usuário fica neste endereço.
+if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
+  XDG_RUNTIME_DIR=/run/user/$(id -u)
+  export XDG_RUNTIME_DIR
+fi
 
 falta() { FALTAS="$FALTAS
   - $1"; }
@@ -73,7 +78,7 @@ conferir_maquina() {
 
   if [ "$SO" = linux ]; then
     if ! systemctl --user show-environment >/dev/null 2>&1; then
-      falta 'systemd do usuário. No WSL, ponha "systemd=true" na seção [boot] de /etc/wsl.conf e rode "wsl --shutdown" no Windows.'
+      falta 'systemd do usuário (veja "systemd" no INSTALAR.md).'
     fi
     if ! tem bwrap || ! tem socat; then
       falta 'bubblewrap e socat, que isolam os comandos dos agentes (Ubuntu/Debian: sudo apt install bubblewrap socat).'

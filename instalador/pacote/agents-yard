@@ -14,6 +14,11 @@ AQUI=$(cd "$(dirname "$arquivo")" && pwd -P)
 RAIZ=$(dirname "$(dirname "$AQUI")")
 CONF=$RAIZ/config/.env
 case $(uname -s) in Darwin) SO=mac ;; *) SO=linux ;; esac
+# Terminal sem sessão de login (comum em ferramentas de IA): o systemd do usuário fica neste endereço.
+if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
+  XDG_RUNTIME_DIR=/run/user/$(id -u)
+  export XDG_RUNTIME_DIR
+fi
 
 erro() {
   echo "$*" >&2
