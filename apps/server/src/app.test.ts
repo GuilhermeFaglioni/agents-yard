@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
 import {
@@ -27,11 +27,330 @@ afterEach(async () => {
   for (const db of databases.splice(0)) await db.$client.close();
 });
 
+it('A1: sem código de instalação, setup fica pendente falso e cadastro encerrado', async () => {
+  const { app } = await fixture();
+
+  const status = await app.request('/api/setup');
+  expect(status.status).toBe(200);
+  expect(status.headers.get('cache-control')).toContain('no-store');
+  expect(await status.json()).toEqual({ pending: false });
+
+  const signup = await app.request('/api/setup', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      origin: 'http://localhost:3000',
+    },
+    body: JSON.stringify({
+      code: 'setup-code-that-is-long-enough-for-a-test',
+      name: 'Dona',
+      email: 'dona@example.com',
+      password: 'senha-segura-para-teste',
+    }),
+  });
+  expect(signup.status).toBe(409);
+  expect(await signup.json()).toEqual({
+    error: { code: 'already_done', message: expect.any(String) },
+  });
+});
+
+it('A2: código vazio, incorreto ou com outro tamanho não cria usuário nem membro', async () => {
+  const { app, db } = await fixture(undefined, {
+    setupCode: 'install-code-0123456789abcdef01234567',
+  });
+  const pending = await app.request('/api/setup');
+  expect(await pending.json()).toEqual({ pending: true });
+
+  for (const code of ['', 'install-code-0123456789abcdef01234568', 'curto']) {
+    const response = await app.request('/api/setup', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'http://localhost:3000',
+      },
+      body: JSON.stringify({
+        code,
+        name: 'Dona',
+        email: 'dona@example.com',
+        password: 'senha-segura-para-teste',
+      }),
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({
+      error: { code: 'invalid_code' },
+    });
+  }
+
+  expect(await db.select().from(schema.user)).toHaveLength(0);
+  expect(await db.select().from(schema.members)).toHaveLength(0);
+});
+
+it('A3: cadastro cria espaço completo, repassa sessão e permite login', async () => {
+  const { app, auth, db } = await fixture(undefined, {
+    setupCode: 'install-code-0123456789abcdef01234567',
+    runnerToken: 'runner-token-for-first-access',
+  });
+  const response = await app.request('/api/setup', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      origin: 'http://localhost:3000',
+    },
+    body: JSON.stringify({
+      code: 'install-code-0123456789abcdef01234567',
+      name: 'Dona',
+      email: 'dona@example.com',
+      password: 'senha-segura-para-teste',
+      timezone: 'Europe/Lisbon',
+    }),
+  });
+
+  expect(response.status).toBe(201);
+  expect(await response.json()).toEqual({ ok: true });
+  const cookies = response.headers.getSetCookie();
+  expect(cookies.length).toBeGreaterThan(0);
+  const cookie = cookies.map((value) => value.split(';', 1)[0]).join('; ');
+  const session = await auth.api.getSession({
+    headers: new Headers({ cookie }),
+  });
+  expect(session?.user.email).toBe('dona@example.com');
+
+  const [user] = await db.select().from(schema.user);
+  const [member] = await db.select().from(schema.members);
+  const [org] = await db.select().from(schema.organizations);
+  const [channel] = await db.select().from(schema.channels);
+  const [machine] = await db.select().from(schema.machines);
+  const [agent] = await db.select().from(schema.agents);
+  expect(user?.name).toBe('Dona');
+  expect(member).toMatchObject({ userId: user?.id, role: 'owner' });
+  expect(org?.timezone).toBe('Europe/Lisbon');
+  expect(channel?.name).toBe('geral');
+  expect(machine?.tokenHash).toBe(
+    createHash('sha256').update('runner-token-for-first-access').digest('hex'),
+  );
+  expect(agent).toMatchObject({ role: 'workspace_bot', handle: 'yardie' });
+
+  const login = await app.request('/api/auth/sign-in/email', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      origin: 'http://localhost:3000',
+    },
+    body: JSON.stringify({
+      email: 'dona@example.com',
+      password: 'senha-segura-para-teste',
+    }),
+  });
+  expect(login.status).toBe(200);
+});
+
+it('A4: cadastros simultâneos deixam um único dono', async () => {
+  const { app, db } = await fixture(undefined, {
+    setupCode: 'install-code-0123456789abcdef01234567',
+    runnerToken: 'runner-token-for-first-access',
+  });
+  const signup = (email: string) =>
+    app.request('/api/setup', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'http://localhost:3000',
+      },
+      body: JSON.stringify({
+        code: 'install-code-0123456789abcdef01234567',
+        name: 'Dona',
+        email,
+        password: 'senha-segura-para-teste',
+      }),
+    });
+  const responses = await Promise.all([
+    signup('dona1@example.com'),
+    signup('dona2@example.com'),
+  ]);
+
+  expect(responses.map(({ status }) => status).sort()).toEqual([201, 409]);
+  expect(await db.select().from(schema.members)).toHaveLength(1);
+  expect(await db.select().from(schema.user)).toHaveLength(1);
+});
+
+it('A5: retry conclui cadastro órfão com o mesmo e-mail e a senha nova', async () => {
+  const { app, auth, db } = await fixture(undefined, {
+    setupCode: 'install-code-0123456789abcdef01234567',
+    runnerToken: 'runner-token-for-first-access',
+  });
+  const signupAuth = createAuth({
+    db,
+    secret: 'test-secret-that-is-at-least-32-characters-long',
+    baseURL: 'http://localhost:3000',
+    trustedOrigins: ['http://localhost:3000'],
+    rateLimit: false,
+    disableSignUp: false,
+  });
+  const orphan = await signupAuth.handler(
+    new Request('http://localhost:3000/api/auth/sign-up/email', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'http://localhost:3000',
+      },
+      body: JSON.stringify({
+        name: 'Dona',
+        email: 'dona@example.com',
+        password: 'senha-anterior-segura',
+      }),
+    }),
+  );
+  expect(orphan.status).toBe(200);
+  const pending = await app.request('/api/setup');
+  expect(await pending.json()).toEqual({ pending: true });
+
+  const completed = await app.request('/api/setup', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      origin: 'http://localhost:3000',
+    },
+    body: JSON.stringify({
+      code: 'install-code-0123456789abcdef01234567',
+      name: 'Dona',
+      email: 'dona@example.com',
+      password: 'senha-nova-para-primeiro-acesso',
+    }),
+  });
+  expect(completed.status).toBe(201);
+  expect(await db.select().from(schema.user)).toHaveLength(1);
+  expect(await db.select().from(schema.members)).toHaveLength(1);
+  const oldLogin = await auth.handler(
+    new Request('http://localhost:3000/api/auth/sign-in/email', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'http://localhost:3000',
+      },
+      body: JSON.stringify({
+        email: 'dona@example.com',
+        password: 'senha-anterior-segura',
+      }),
+    }),
+  );
+  expect(oldLogin.status).toBe(401);
+  const newLogin = await auth.handler(
+    new Request('http://localhost:3000/api/auth/sign-in/email', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'http://localhost:3000',
+      },
+      body: JSON.stringify({
+        email: 'dona@example.com',
+        password: 'senha-nova-para-primeiro-acesso',
+      }),
+    }),
+  );
+  expect(newLogin.status).toBe(200);
+});
+
+it('A6: origem e campos inválidos são recusados sem revelar código ou senha', async () => {
+  const setupCode = 'install-code-0123456789abcdef01234567';
+  const password = 'senha-segura-para-teste';
+  const { app, db } = await fixture(undefined, {
+    setupCode,
+    runnerToken: 'runner-token-for-first-access',
+  });
+  const payload = {
+    code: setupCode,
+    name: 'Dona',
+    email: 'dona@example.com',
+    password,
+  };
+  const untrusted = await app.request('/api/setup', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      origin: 'https://nao-confiavel.example',
+    },
+    body: JSON.stringify(payload),
+  });
+  expect(untrusted.status).toBe(403);
+  expect(await untrusted.json()).toMatchObject({
+    error: { code: 'forbidden' },
+  });
+
+  const malformed = await app.request('/api/setup', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      origin: 'http://localhost:3000',
+    },
+    body: '{"code":',
+  });
+  expect(malformed.status).toBe(422);
+  expect(await malformed.json()).toMatchObject({ error: { code: 'invalid' } });
+
+  const invalidPayloads = [
+    { ...payload, password: '1234567' },
+    { ...payload, password: 'x'.repeat(129) },
+    { ...payload, email: 'e-mail-inválido' },
+    { ...payload, name: '   ' },
+  ];
+  for (const invalid of invalidPayloads) {
+    const response = await app.request('/api/setup', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'http://localhost:3000',
+      },
+      body: JSON.stringify(invalid),
+    });
+    const responseText = await response.text();
+    expect(response.status).toBe(422);
+    expect(responseText).toContain('"code":"invalid"');
+    expect(responseText).not.toContain(setupCode);
+    expect(responseText).not.toContain(password);
+  }
+  expect(await db.select().from(schema.user)).toHaveLength(0);
+  expect(await db.select().from(schema.members)).toHaveLength(0);
+});
+
+it('A7: signup público e pedido HTTP de reset continuam recusados', async () => {
+  const { app, db } = await fixture();
+  const signup = await app.request('/api/auth/sign-up/email', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      origin: 'http://localhost:3000',
+    },
+    body: JSON.stringify({
+      name: 'Bloqueada',
+      email: 'bloqueada@example.com',
+      password: 'senha-segura-para-teste',
+    }),
+  });
+  expect(signup.status).toBe(400);
+
+  const reset = await app.request('/api/auth/request-password-reset', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      origin: 'http://localhost:3000',
+    },
+    body: JSON.stringify({ email: 'bloqueada@example.com' }),
+  });
+  expect(reset.status).toBe(400);
+  expect(await db.select().from(schema.user)).toHaveLength(0);
+});
+
 async function fixture(
   cliCheck?: (
     machineId: string,
     command: string,
   ) => Promise<'installed' | 'missing' | null>,
+  setup?: {
+    setupCode?: string;
+    runnerToken?: string;
+    baseURL?: string;
+    secret?: string;
+  },
 ) {
   const db = await createTestDb();
   databases.push(db);
@@ -103,6 +422,11 @@ async function fixture(
       return fileResult;
     },
     ...(cliCheck ? { cliCheck } : {}),
+    setup: {
+      ...setup,
+      baseURL: setup?.baseURL ?? options.baseURL,
+      secret: setup?.secret ?? options.secret,
+    },
     trustedOrigins: ['http://localhost:3000'],
   });
   return {

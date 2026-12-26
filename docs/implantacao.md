@@ -65,13 +65,24 @@ sudo DEPLOY_KEY=$HOME/github bash deploy/instalar.sh
 
 O script pergunta:
 
-- o endereço (`yard.seudominio.com`), seu e-mail e seu nome;
+- o endereço (`yard.seudominio.com`);
 - o token do Claude: rode `claude setup-token` no Mac e cole;
 - o token do túnel, do passo 1;
 - a chave pública do Mac: `cat ~/.ssh/id_ed25519.pub`.
 
-No fim ele mostra onde ler a senha do primeiro login. Guarde também uma cópia de `/etc/agents-yard/app.env` no seu
-gerenciador de senhas: sem a `SECRETS_KEY` dali, as credenciais salvas em Conexões não abrem.
+No fim ele mostra o link de cadastro inicial. Abra esse link e crie sua conta. Para recuperar a senha mais tarde,
+gere um link no próprio notebook:
+
+```bash
+sudo docker compose --env-file /etc/agents-yard/app.env --project-directory /opt/agents-yard \
+  -f /opt/agents-yard/atual/docker-compose.yml \
+  -f /opt/agents-yard/atual/deploy/compose.producao.yml \
+  run --rm -T --no-deps server bun apps/server/src/conta-cli.ts link-senha
+```
+
+Se houver mais de uma pessoa cadastrada, repita o comando com o e-mail da conta. Guarde também uma cópia de
+`/etc/agents-yard/app.env` no seu gerenciador de senhas: sem a `SECRETS_KEY` dali, as credenciais salvas em Conexões
+não abrem.
 
 A instalação precisa de uma versão publicada. Faça antes o merge na `main` ou rode o workflow **Publicar**.
 
