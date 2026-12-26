@@ -74,7 +74,8 @@ case "$*" in
   "compose version --short") echo 2.40.0 ;;
   "volume inspect"*) [ -f "$ESTADO/volume" ] ;;
   "build "*) cat >/dev/null ;;
-  *pg_dump*) echo "banco de $(cat "$ESTADO/dados" 2>/dev/null)" ;;
+  *"from pg_database"*) [ ! -f "$ESTADO/banco-sumiu" ] && echo 1 || echo 0 ;;
+  *pg_dump*) [ ! -f "$ESTADO/dump-falha" ] || exit 1; echo "banco de $(cat "$ESTADO/dados" 2>/dev/null)" ;;
   *pg_restore*) sed 's/^banco de //' >"$ESTADO/dados" ;;
   *"count(*) from agent_runs"*) echo 0 ;;
   *"count(*) from machines"*) echo 1 ;;
@@ -322,6 +323,25 @@ it('A6: o banco descartado ao desfazer uma interrupção fica guardado', () => {
   expect(descartados()).toEqual(['banco de migrado 2026.1.1']);
 });
 
+it('A6: se o banco descartado não puder ser guardado, nada é restaurado por cima', () => {
+  instalar();
+  const copia = join(raiz, 'copias/antes.dump');
+  const marca = join(raiz, 'estado/em-andamento');
+  writeFileSync(copia, 'banco de conversas\n');
+  writeFileSync(marca, `2026.1.1\n${copia}\n`);
+  writeFileSync(join(estado, 'dump-falha'), '');
+  const r = comando(['iniciar']);
+  expect(r.codigo).toBe(1);
+  expect(r.saida).toContain('não foi restaurado');
+  expect(ler('dados')).toBe('migrado 2026.1.1');
+  expect(existsSync(marca)).toBe(true);
+  // Restauração cortada logo depois de remover o banco: não há o que guardar.
+  writeFileSync(join(estado, 'banco-sumiu'), '');
+  expect(comando(['iniciar']).codigo).toBe(0);
+  expect(ler('dados')).toBe('conversas');
+  expect(existsSync(marca)).toBe(false);
+});
+
 it('A6: não conseguir gravar a configuração do runner não passa por sucesso', () => {
   instalar();
   publicar('2026.1.2');
@@ -372,6 +392,14 @@ it('A3: reinstalar a mesma versão sem diferença não mexe na pasta em uso', ()
   const antes = statSync(pasta).ino;
   expect(instalar().codigo).toBe(0);
   expect(statSync(pasta).ino).toBe(antes);
+});
+
+it('A3: reinstalar a mesma versão repõe a permissão de execução', () => {
+  instalar();
+  const alvo = join(raiz, 'versoes/2026.1.1/agents-yard');
+  chmodSync(alvo, 0o644);
+  expect(instalar().codigo).toBe(0);
+  expect(statSync(alvo).mode & 0o777).toBe(0o755);
 });
 
 it('A4: fora de um terminal, o código do cadastro não vai para a saída', () => {

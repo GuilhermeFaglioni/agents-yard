@@ -55,3 +55,28 @@ it.each([
     expect(run.status).toBe(code);
   },
 );
+
+it.each([
+  ['banco presente e cópia boa', 'echo 1', 'true', 0],
+  ['banco presente e cópia com erro', 'echo 1', 'false', 1],
+  ['banco já removido', 'echo 0', 'false', 0],
+  ['consulta com erro', 'return 1', 'true', 1],
+])(
+  'A13: volta só restaura depois de guardar o banco: %s',
+  (_, consulta, copia, code) => {
+    const start = apply.indexOf('guardar_descartado() {');
+    expect(start).toBeGreaterThan(0);
+    const body = apply.slice(start, apply.indexOf('\n}', start) + 2);
+    const run = spawnSync('/bin/bash', [
+      '-c',
+      `RAIZ=/x commit=abc; compose() { ${consulta}; }; copiar_banco() { ${copia}; }; ${body}; guardar_descartado x`,
+    ]);
+    expect(run.status).toBe(code);
+    // Toda restauração passa antes por guardar.
+    const chamadas = apply
+      .split('\n')
+      .filter((l) => /\brestaurar "/.test(l) && !l.includes('restaurar() {'));
+    expect(chamadas.length).toBeGreaterThan(0);
+    for (const l of chamadas) expect(l).toContain('guardar_descartado');
+  },
+);
