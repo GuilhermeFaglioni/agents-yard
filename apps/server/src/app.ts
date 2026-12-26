@@ -5727,11 +5727,33 @@ export function createApp({
     }
   };
   /** Página estática do callback OAuth: nada da query é refletido; CSP restrita com nonce para o redirecionamento. */
+  /** O que fazer com cada recusa do provedor (códigos da RFC 6749 e do Google). */
+  const OAUTH_REASONS: Record<string, [string, string]> = {
+    invalid_client: [
+      'O provedor recusou o ID ou o segredo do cliente. Copie os dois de novo, remova o conector e adicione outra vez.',
+      'The provider refused the client ID or secret. Copy both again, remove the connector and add it back.',
+    ],
+    invalid_request: [
+      'O provedor recusou o pedido. Confira se o segredo do cliente foi informado ao adicionar o conector.',
+      'The provider refused the request. Check that the client secret was entered when adding the connector.',
+    ],
+    redirect_uri_mismatch: [
+      'O endereço de retorno não está autorizado no provedor.',
+      'The callback address is not authorized at the provider.',
+    ],
+  };
   const oauthPage = (
     c: Context,
     kind: 'connected' | 'failed',
     status: 200 | 400,
+    refusal?: string,
   ) => {
+    const reason = refusal
+      ? (OAUTH_REASONS[refusal] ?? [
+          `O provedor não concluiu a autorização${/^[a-z_]{1,60}$/.test(refusal) ? ` (${refusal})` : ''}. Tente conectar de novo.`,
+          'The provider did not complete the authorization. Try connecting again.',
+        ])
+      : undefined;
     const nonce = crypto.randomUUID().replaceAll('-', '');
     const target = oauthReturnUrl();
     const ok = kind === 'connected';
@@ -5742,7 +5764,8 @@ export function createApp({
         ]
       : [
           'Não foi possível conectar',
-          'A autorização falhou ou expirou. Voltando para o Agents Yard…',
+          reason?.[0] ??
+            'A autorização falhou ou expirou. Voltando para o Agents Yard…',
         ];
     const en = ok
       ? [
@@ -5751,7 +5774,8 @@ export function createApp({
         ]
       : [
           'Could not connect',
-          'Authorization failed or expired. Returning to Agents Yard…',
+          reason?.[1] ??
+            'Authorization failed or expired. Returning to Agents Yard…',
         ];
     const esc = (v: string) =>
       v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
@@ -5760,7 +5784,7 @@ export function createApp({
 <style nonce="${nonce}">body{font:16px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;background:#111;color:#eee}main{max-width:26rem;padding:1.5rem}h1{font-size:1.25rem}h2{font-size:1rem;margin-top:1.5rem}a{color:#8ab4ff}</style></head>
 <body><main data-status="${kind}"><h1>${esc(pt[0] ?? '')}</h1><p>${esc(pt[1] ?? '')}</p><h2>${esc(en[0] ?? '')}</h2><p>${esc(en[1] ?? '')}</p>
 <p><a href="${esc(target)}">Agents Yard</a></p></main>
-<script nonce="${nonce}">setTimeout(function(){try{window.close()}catch(e){}location.replace(${JSON.stringify(target).replace(/</g, '\\u003c')})},1500)</script></body></html>`;
+${reason ? '' : `<script nonce="${nonce}">setTimeout(function(){try{window.close()}catch(e){}location.replace(${JSON.stringify(target).replace(/</g, '\\u003c')})},1500)</script>`}</body></html>`;
     return c.body(html, status, {
       'content-type': 'text/html; charset=utf-8',
       'cache-control': 'no-store',
@@ -5928,7 +5952,12 @@ export function createApp({
         orgId: server.orgId,
         mcpServerId: server.id,
       });
-      return oauthPage(c, 'failed', 400);
+      return oauthPage(
+        c,
+        'failed',
+        400,
+        error instanceof Error ? error.message : 'unknown',
+      );
     }
   });
   app.patch('/api/orgs/:orgId/mcp-servers/:id', async (c) => {
@@ -6297,7 +6326,7 @@ export function createApp({
         oauthClient: z
           .object({
             clientId: z.string().trim().min(1).max(512),
-            clientSecret: z.string().min(1).max(4096).optional(),
+            clientSecret: z.string().trim().min(1).max(4096).optional(),
           })
           .strict()
           .optional(),
