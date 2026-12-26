@@ -54,11 +54,52 @@ it('A1: sem código de instalação, setup fica pendente falso e cadastro encerr
   });
 });
 
+it('A2: código vazio, incorreto ou com outro tamanho não cria usuário nem membro', async () => {
+  const { app, db } = await fixture(undefined, {
+    setupCode: 'install-code-0123456789abcdef01234567',
+  });
+  const pending = await app.request('/api/setup');
+  expect(await pending.json()).toEqual({ pending: true });
+
+  for (const code of [
+    '',
+    'install-code-0123456789abcdef01234568',
+    'curto',
+  ]) {
+    const response = await app.request('/api/setup', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'http://localhost:3000',
+      },
+      body: JSON.stringify({
+        code,
+        name: 'Dona',
+        email: 'dona@example.com',
+        password: 'senha-segura-para-teste',
+      }),
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({
+      error: { code: 'invalid_code' },
+    });
+  }
+
+  expect(await db.select().from(schema.user)).toHaveLength(0);
+  expect(await db.select().from(schema.members)).toHaveLength(0);
+});
+
 async function fixture(
   cliCheck?: (
     machineId: string,
     command: string,
   ) => Promise<'installed' | 'missing' | null>,
+  setup?: {
+    setupCode?: string;
+    runnerToken?: string;
+    baseURL?: string;
+    secret?: string;
+  },
 ) {
   const db = await createTestDb();
   databases.push(db);
@@ -130,6 +171,11 @@ async function fixture(
       return fileResult;
     },
     ...(cliCheck ? { cliCheck } : {}),
+    setup: {
+      ...setup,
+      baseURL: setup?.baseURL ?? options.baseURL,
+      secret: setup?.secret ?? options.secret,
+    },
     trustedOrigins: ['http://localhost:3000'],
   });
   return {
