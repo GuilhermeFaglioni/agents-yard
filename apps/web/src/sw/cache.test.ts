@@ -85,6 +85,7 @@ describe('rotas do service worker (spec passo-12/16)', () => {
     for (const p of [
       '/api/auth/get-session',
       '/api/orgs/o1/files',
+      '/api/orgs/o1/channels/c1/attachments/a1',
       '/api/orgs/o1/files/content',
       '/api/orgs/o1/agents/a1/screen',
       '/api/orgs/o1/push/subscription',
