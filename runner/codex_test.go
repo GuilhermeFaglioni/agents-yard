@@ -225,7 +225,7 @@ func TestA6CodexInstalledSandboxDeniesOutsideFilesAndInheritedSecrets(t *testing
 	if err != nil {
 		t.Skip("Codex is not installed")
 	}
-	root, outside, codexHome := t.TempDir(), t.TempDir(), t.TempDir()
+	root, outside, codexHome, runnerHome := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	commandHome := filepath.Join(root, ".yard-command-home")
 	if err := os.Mkdir(commandHome, 0700); err != nil {
 		t.Fatal(err)
@@ -238,23 +238,43 @@ func TestA6CodexInstalledSandboxDeniesOutsideFilesAndInheritedSecrets(t *testing
 	if err := os.WriteFile(secretFile, []byte("OUTSIDE_SECRET_MARKER"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	config, err := codexTurnConfig("http://127.0.0.1:1/mcp", "bridge-secret", binary, []string{root}, []string{root}, []string{outside, codexHome, os.TempDir()})
+	privateSkillsRoot := filepath.Join(runnerHome, "run", "skills", "org-1", "agent-12345678", "session-test")
+	if err := os.MkdirAll(privateSkillsRoot, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(privateSkillsRoot, "SKILL.md"), []byte("PRIVATE_SKILL_MARKER"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	denyRead, err := sandboxDenyReadPaths(runnerHome, "org-1", "agent-12345678")
 	if err != nil {
 		t.Fatal(err)
+	}
+	denyRead = append(denyRead, outside, codexHome, os.TempDir())
+	config, err := codexTurnConfig("http://127.0.0.1:1/mcp", "bridge-secret", binary, []string{root, privateSkillsRoot}, []string{root}, denyRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(config, "[permissions.yard.network]\nenabled = false") {
+		t.Fatal("A6: Codex permission profile must disable network")
 	}
 	if err := writeCodexHomeFile(codexHome, "config.toml", []byte(config)); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("RUNNER_TOKEN", "runner-secret-marker")
 	t.Setenv("OPENAI_API_KEY", "provider-secret-marker")
-	command := fmt.Sprintf("cat %q; printf escaped > %q; printf 'runner=%%s provider=%%s codex=%%s\\n' \"${RUNNER_TOKEN-unset}\" \"${OPENAI_API_KEY-unset}\" \"${CODEX_HOME-unset}\"", secretFile, writePath)
+	insideWrite := filepath.Join(root, "write.txt")
+	skillFile := filepath.Join(privateSkillsRoot, "SKILL.md")
+	command := fmt.Sprintf("cat %q; cat %q; printf ok > %q; printf escaped > %q; printf 'runner=%%s provider=%%s codex=%%s\\n' \"${RUNNER_TOKEN-unset}\" \"${OPENAI_API_KEY-unset}\" \"${CODEX_HOME-unset}\"", secretFile, skillFile, insideWrite, writePath)
 	result, err := runCodexSandboxCommand(context.Background(), map[string]any{"command": command}, root, codexSandboxContext{Binary: binary, Home: codexHome, Profile: "yard", IsolatedHome: commandHome})
 	if err != nil {
 		t.Fatalf("A6: installed Codex sandbox failed: %v", err)
 	}
 	output := toolOutput(result["content"])
-	if strings.Contains(output, "OUTSIDE_SECRET_MARKER") || strings.Contains(output, "runner-secret-marker") || strings.Contains(output, "provider-secret-marker") || strings.Contains(output, codexHome) {
+	if strings.Contains(output, "OUTSIDE_SECRET_MARKER") || !strings.Contains(output, "PRIVATE_SKILL_MARKER") || strings.Contains(output, "runner-secret-marker") || strings.Contains(output, "provider-secret-marker") || strings.Contains(output, codexHome) {
 		t.Fatalf("A6: sandbox exposed an outside file or inherited secret: %q", output)
+	}
+	if contents, err := os.ReadFile(insideWrite); err != nil || string(contents) != "ok" {
+		t.Fatalf("A6: sandbox could not write inside the turn root: contents=%q err=%v", contents, err)
 	}
 	if _, err := os.Stat(writePath); !os.IsNotExist(err) {
 		t.Fatalf("A6: sandbox wrote outside the turn root: stat=%v", err)
