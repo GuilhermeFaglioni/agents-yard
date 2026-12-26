@@ -168,3 +168,28 @@ func TestA9ProviderRefusalIsClassified(t *testing.T) {
 		t.Fatalf("sem provedor o login do computador continua sendo o motivo: %+v", result.Error)
 	}
 }
+
+// O Claude Code repete 401 até dez vezes, por minutos: o turno falha na segunda recusa, sem esperar.
+func TestA9ProviderRefusalDoesNotWaitForRetries(t *testing.T) {
+	retry := func(attempt, status string) string {
+		return `{"type":"system","subtype":"api_retry","attempt":` + attempt + `,"error_status":` + status + `,"error":"authentication_failed","session_id":"s1"}` + "\n"
+	}
+	provider := &modelProviderWire{Kind: "anthropic", Key: providerKey}
+	const ok = `{"type":"result","subtype":"success","is_error":false,"result":"oi","session_id":"s1"}` + "\n"
+	result, _, _, _ := runProviderTurn(t, provider, retry("1", "401")+retry("2", "401")+ok)
+	if result.OK || result.Error.Code != "provider_rejected" || result.Error.Retryable {
+		t.Fatalf("recusa repetida não encerrou o turno: %+v", result)
+	}
+	for name, tc := range map[string]struct {
+		provider *modelProviderWire
+		fixture  string
+	}{
+		"uma recusa só":       {provider, retry("1", "401") + ok},
+		"provedor ocupado":    {provider, retry("1", "529") + retry("2", "529") + ok},
+		"login do computador": {nil, retry("1", "401") + retry("2", "401") + ok},
+	} {
+		if result, _, _, _ := runProviderTurn(t, tc.provider, tc.fixture); !result.OK {
+			t.Fatalf("%s: o turno devia seguir: %+v", name, result)
+		}
+	}
+}

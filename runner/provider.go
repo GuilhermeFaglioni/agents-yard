@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 )
@@ -116,4 +117,19 @@ func classifyProviderError(provider *modelProviderWire, message string) *turnRes
 		}
 	}
 	return nil
+}
+
+// providerRetryRefused encerra o turno na segunda recusa seguida: o Claude Code repetiria a chamada por minutos.
+func providerRetryRefused(provider *modelProviderWire, row map[string]json.RawMessage) *turnResult {
+	if provider == nil || stringField(row["subtype"]) != "api_retry" {
+		return nil
+	}
+	var attempt, status int
+	_ = json.Unmarshal(row["attempt"], &attempt)
+	_ = json.Unmarshal(row["error_status"], &status)
+	if attempt < 2 || (status != 401 && status != 402 && status != 403) {
+		return nil
+	}
+	result := failTurn("provider_rejected", fmt.Sprintf("Model provider refused the request: HTTP %d", status), false)
+	return &result
 }

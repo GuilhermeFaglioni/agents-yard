@@ -758,6 +758,9 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 			case "system", "stream_event":
 				if typ == "system" {
 					_ = json.Unmarshal(row["model"], &modelName)
+					if refused := providerRetryRefused(turn.Provider, row); refused != nil {
+						return *refused
+					}
 				}
 				var sid string
 				_ = json.Unmarshal(row["session_id"], &sid)
