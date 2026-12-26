@@ -1,6 +1,6 @@
 import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
-import { betterAuth, type BetterAuthOptions } from 'better-auth';
+import { type BetterAuthOptions, betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 
 type SendResetPassword = NonNullable<

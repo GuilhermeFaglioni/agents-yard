@@ -106,8 +106,8 @@ import {
   searchOrg,
 } from './search';
 import { decryptSecret, encryptSecret, secretNames } from './secrets';
-import { importSkillDirectory, importSkillZip } from './skills/import';
 import { createSetupRoutes, type SetupRouteDeps } from './setup-routes';
+import { importSkillDirectory, importSkillZip } from './skills/import';
 import {
   registerWhatsappRoutes,
   type WhatsappRouteDeps,
@@ -1565,10 +1565,7 @@ export function createApp({
     ),
   );
   app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw));
-  app.route(
-    '/api/setup',
-    createSetupRoutes({ db, trustedOrigins, ...setup }),
-  );
+  app.route('/api/setup', createSetupRoutes({ db, trustedOrigins, ...setup }));
   app.use('/api/*', async (c, next) => {
     if (
       c.req.path === '/api/health' ||

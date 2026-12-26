@@ -1,6 +1,6 @@
 import { expect, it } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const installerPath = new URL('../../../deploy/instalar.sh', import.meta.url);
@@ -14,9 +14,7 @@ it('A13: instalador usa código de cadastro e aplicador preserva seed legado', (
   expect(installer).not.toContain('perguntar NOME');
   expect(installer).toContain('SETUP_CODE');
   expect(installer).toContain('/setup#code=');
-  const seedGuardStart = apply.indexOf(
-    'if [ -z "$anterior" ] && grep -qE',
-  );
+  const seedGuardStart = apply.indexOf('if [ -z "$anterior" ] && grep -qE');
   const seedGuardEnd = apply.indexOf('\nfi', seedGuardStart);
   expect(seedGuardStart).toBeGreaterThanOrEqual(0);
   expect(apply.slice(seedGuardStart, seedGuardEnd)).toContain('SEED_PASSWORD');

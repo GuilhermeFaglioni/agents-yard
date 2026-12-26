@@ -9,7 +9,10 @@ const secret = 'test-secret-that-is-at-least-32-characters-long';
 const baseURL = 'http://localhost:3000';
 const setupCode = 'install-code-0123456789abcdef01234567';
 
-async function signUp(db: Awaited<ReturnType<typeof createTestDb>>, email: string) {
+async function signUp(
+  db: Awaited<ReturnType<typeof createTestDb>>,
+  email: string,
+) {
   const auth = createAuth({
     db,
     secret,
@@ -65,7 +68,9 @@ it('A8: link de senha dura uma hora, funciona uma vez e revoga sessões', async 
     });
     expect(generated.exitCode).toBe(0);
     expect(generated.output).toStartWith(`${baseURL}/reset-password#code=`);
-    const token = generated.output.slice(generated.output.indexOf('#code=') + 6);
+    const token = generated.output.slice(
+      generated.output.indexOf('#code=') + 6,
+    );
     const [verification] = await db
       .select()
       .from(schema.verification)
@@ -90,7 +95,9 @@ it('A8: link de senha dura uma hora, funciona uma vez e revoga sessões', async 
       await auth.api.getSession({ headers: new Headers({ cookie }) }),
     ).toBeNull();
     expect(
-      await auth.api.getSession({ headers: new Headers({ cookie: secondCookie }) }),
+      await auth.api.getSession({
+        headers: new Headers({ cookie: secondCookie }),
+      }),
     ).toBeNull();
 
     const reused = await auth.handler(

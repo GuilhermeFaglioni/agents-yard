@@ -61,11 +61,7 @@ it('A2: código vazio, incorreto ou com outro tamanho não cria usuário nem mem
   const pending = await app.request('/api/setup');
   expect(await pending.json()).toEqual({ pending: true });
 
-  for (const code of [
-    '',
-    'install-code-0123456789abcdef01234568',
-    'curto',
-  ]) {
+  for (const code of ['', 'install-code-0123456789abcdef01234568', 'curto']) {
     const response = await app.request('/api/setup', {
       method: 'POST',
       headers: {
@@ -276,7 +272,9 @@ it('A6: origem e campos inválidos são recusados sem revelar código ou senha',
     body: JSON.stringify(payload),
   });
   expect(untrusted.status).toBe(403);
-  expect(await untrusted.json()).toMatchObject({ error: { code: 'forbidden' } });
+  expect(await untrusted.json()).toMatchObject({
+    error: { code: 'forbidden' },
+  });
 
   const malformed = await app.request('/api/setup', {
     method: 'POST',

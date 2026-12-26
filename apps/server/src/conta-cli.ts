@@ -1,6 +1,5 @@
 import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
-import { eq } from 'drizzle-orm';
 import { createAuth } from './auth';
 
 export type ContaCliDeps = {
@@ -76,15 +75,17 @@ export async function linkCadastro({
   db,
   baseURL,
   setupCode,
-}: Pick<ContaCliDeps, 'db' | 'baseURL' | 'setupCode'>): Promise<ContaCliResult> {
+}: Pick<
+  ContaCliDeps,
+  'db' | 'baseURL' | 'setupCode'
+>): Promise<ContaCliResult> {
   if (!setupCode)
     return failure('O cadastro inicial não está habilitado nesta instalação.');
   const [member] = await db
     .select({ id: schema.members.id })
     .from(schema.members)
     .limit(1);
-  if (member)
-    return failure('O cadastro inicial já foi concluído.');
+  if (member) return failure('O cadastro inicial já foi concluído.');
   const url = new URL('/setup', baseURL);
   url.hash = `code=${setupCode}`;
   return { exitCode: 0, output: url.toString() };
