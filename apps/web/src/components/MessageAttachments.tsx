@@ -5,6 +5,10 @@ import type { AttachmentDTO } from '../chat/types';
 import { formatSize } from '../files/FileTree';
 import { Modal } from '../ui/Modal';
 
+/** Largura da miniatura: cabe em 320×240 sem ampliar; sem dimensões (ainda enviando), 160. */
+const thumbWidth = ({ width, height }: AttachmentDTO) =>
+  width && height ? Math.min(320, width, (240 * width) / height) : 160;
+
 /** Passo 15 · 03: imagens em miniatura (abrem em modal) e PDFs em cartão (abrem em outra aba). */
 export function MessageAttachments({
   attachments,
@@ -46,6 +50,7 @@ export function MessageAttachments({
             key={a.id}
             type="button"
             className="ay-att-image"
+            style={{ width: thumbWidth(a) }}
             aria-label={t('attachOpen', { name: a.name })}
             onClick={() => setOpen(a)}
           >

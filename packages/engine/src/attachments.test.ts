@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import {
   sampleGif,
   sampleJpeg,
@@ -194,10 +194,15 @@ describe('turno', () => {
     expect(turns[0]?.prompt).toContain(
       '@yardie veja (anexos: planta.png, contrato.pdf)',
     );
+    // no Postgres o horário tem microssegundos, que o Date do JavaScript perde
+    await f.db.execute(
+      sql`update messages set created_at = date_trunc('milliseconds', created_at) + interval '7 microseconds'`,
+    );
     // sessão retomada: a mensagem já vista não volta
     await runAll(await post('@yardie e agora?'));
     expect(turns[1]?.resumeSessionId).toBe('s1');
     expect(sent(turns[1])).toEqual([]);
+    expect(turns[1]?.prompt).not.toContain('@yardie veja');
     // mensagem de pessoa sem acionar ninguém: entra no contexto, só como arquivo
     await post('olhem isto', [png]);
     await runAll(await post('@yardie viu?'));

@@ -10,6 +10,7 @@ import {
   inArray,
   isNull,
   lt,
+  ne,
   or,
   sql,
 } from 'drizzle-orm';
@@ -812,6 +813,8 @@ async function buildContext(
             eq(schema.messages.channelId, run.channelId),
             ...(previousTrigger
               ? [
+                  // o banco guarda microssegundos e o Date não: sem isto a própria mensagem volta
+                  ne(schema.messages.id, previousTrigger.id),
                   or(
                     gt(schema.messages.createdAt, previousTrigger.createdAt),
                     and(
