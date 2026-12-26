@@ -959,21 +959,18 @@ Próxima: fase "Próximo" (GUI-53, 61, 62) e o resto do backlog que dependia dos
 - Limites conhecidos: `anexos/` só cresce (o dono apaga pela tela Arquivos) e PDF longo aberto pelo caminho precisa do
   `poppler-utils` na máquina do runner.
 
-## Primeiro acesso · servidor e implantação (passo 15 · 05, 26/12/2026)
+## Primeiro acesso e instalador público (passo 15 · 05 e 06, 26/12/2026)
 
-- Implementado neste ramo, que parte do commit com a spec `docs/specs/passo-15/05-primeiro-acesso.md`; a fatia web
-  (R5–R8) ficou fora deste ramo.
-- `/api/setup` consulta o estado pendente e faz o cadastro único, com origem confiável, `SETUP_CODE` opcional de
-  pelo menos 24 caracteres, comparação em tempo constante, serialização em memória e resposta com todos os cookies
-  de sessão. A criação do workspace é compartilhada com o seed; o signup público continua fechado.
-- O `conta-cli.ts` cria links locais de cadastro e redefinição. O reset usa token de uma hora, uma vez só, e revoga
-  sessões; o callback que captura o token existe apenas no CLI.
-- O instalador gera o código e imprime o link de cadastro. O seed de senha segue disponível para instalações legadas;
-  o aplicador só espera `runner_online` quando já há máquina cadastrada.
-- Verificação final: server 387/0 (2173 expects), db 61/0 (281 expects), typecheck da raiz e E2E TypeScript passam;
-  Biome sem erros, com 15 avisos existentes de `noNonNullAssertion` e `useOptionalChain`. `bash -n` nos dois scripts
-  de implantação passou.
-- Não foi feita implantação em VM nem execução de contêineres. O conjunto completo da web não foi rodado neste ramo.
+- Pedido do dono: um link que qualquer pessoa cola na IA para instalar, sem acesso ao repositório, e um cadastro de
+  verdade no lugar da senha gerada no `.env`. Specs `specs/passo-15/05-primeiro-acesso.md` e `06-instalador.md`.
+- Conta: `/setup#code=…` cria o dono (`setup-routes.ts`), `conta-cli.ts` gera os links de cadastro e de senha nova,
+  Configurações → Conta troca a senha. Telas em `apps/web/src/account/`. O seed continua só para dev, testes e a
+  máquina já instalada com `SEED_PASSWORD`. No notebook, `agents-yard nova-senha` vem de `deploy/agents-yard`.
+- Instalador: `instalador/publico/` é a fonte do repositório público `agents-yard-instalador`; `instalador/pacote/` vai
+  dentro do pacote. Gerar: `bash instalador/empacotar.sh AAAA.M.D` (num Mac). O pacote não leva fonte nem source map.
+- `RUNNER_DENY_READ` tira `config/` e `copias/` do alcance do Bash dos agentes.
+- O bun 1.4.4 ignora `bun --cwd X run Y` e sai com 0: usar `bun run --cwd X Y`.
+- Fora: convites, Windows sem WSL, assinatura da Apple, atualização automática. WSL não foi testado de verdade.
 
 Próxima: resto do backlog (GUI-47, 48, 57, 58, 59, 63–67). Fora destas fatias e ainda em aberto: ensaio antes de
 publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa, tempo real da caixa para membros.
