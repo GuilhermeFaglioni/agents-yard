@@ -247,14 +247,15 @@ describe('A4 · confirmação de elicitation MCP', () => {
       approval({
         title: 'calendar',
         detail: message,
-        toolName: 'mcp__calendar__agents_yard_elicitation',
+        toolName: '__yard_internal_mcp_elicitation__',
+        mcpElicitation: { serverName: 'calendar' },
       }),
       true,
     );
     expect(
       screen.getByText(T('approvalMcpBadge', { server: 'calendar' })),
     ).toBeTruthy();
-    expect(screen.getByText(T('approvalMcpMessage'))).toBeTruthy();
+    expect(screen.getByText(T('approvalMcpMessageByConnector'))).toBeTruthy();
     const messageNode = screen.getByText(message);
     expect(messageNode.tagName).toBe('SPAN');
     expect(messageNode.querySelector('strong, em, script')).toBeNull();
@@ -269,12 +270,53 @@ describe('A4 · confirmação de elicitation MCP', () => {
       approval({
         title: 'calendar',
         detail: 'Please authenticate.',
-        toolName: 'mcp__calendar__agents_yard_elicitation',
+        toolName: '__yard_internal_mcp_elicitation__',
+        mcpElicitation: { serverName: 'calendar' },
         status: 'expired',
         reason: 'yard_mcp_elicitation_url_unsupported',
       }),
       true,
     );
     expect(screen.getByText(T('approvalMcpUrlUnsupported'))).toBeTruthy();
+  });
+
+  it('A4: mostra o campo booleano e o valor fixo que será enviado', () => {
+    mount(
+      approval({
+        title: 'calendar',
+        detail: 'Confirm the event deletion?',
+        toolName: '__yard_internal_mcp_elicitation__',
+        mcpElicitation: {
+          serverName: 'calendar',
+          toolName: 'delete_event',
+          field: {
+            name: 'confirm',
+            title: 'Delete event',
+            description: 'Sends confirmation to the connector.',
+          },
+        },
+      }),
+      true,
+    );
+    expect(screen.getByText(T('approvalMcpTool'))).toBeTruthy();
+    expect(screen.getByText('delete_event')).toBeTruthy();
+    expect(screen.getByText(T('approvalMcpField'))).toBeTruthy();
+    expect(screen.getByText('confirm')).toBeTruthy();
+    expect(screen.getByText('Delete event')).toBeTruthy();
+    expect(screen.getByText('Sends confirmation to the connector.')).toBeTruthy();
+    expect(screen.getByText(T('approvalMcpBooleanYes'))).toBeTruthy();
+  });
+
+  it('A4: ferramenta real agents_yard_elicitation não recebe o tratamento de confirmação', () => {
+    mount(
+      approval({
+        title: 'calendar',
+        detail: 'The real connector tool.',
+        toolName: 'mcp__calendar__agents_yard_elicitation',
+      }),
+      true,
+    );
+    expect(screen.queryByText(T('approvalMcpMessageByConnector'))).toBeNull();
+    expect(screen.getByText('calendar › agents_yard_elicitation')).toBeTruthy();
   });
 });

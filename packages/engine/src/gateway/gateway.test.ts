@@ -155,12 +155,6 @@ it('A2/R3: MCP elicitation creates its own approval even after the MCP tool was 
       requested_schema: { type: 'object', properties: {} },
     });
     const approval = await approvalPublished;
-    expect(approval).toMatchObject({
-      status: 'pending',
-      title: 'calendar',
-      detail: 'Delete the selected event?',
-      toolName: 'mcp__calendar__agents_yard_elicitation',
-    });
     await gateway.decideApproval({
       orgId: f.orgId,
       approvalId: approval.id,
@@ -170,6 +164,13 @@ it('A2/R3: MCP elicitation creates its own approval even after the MCP tool was 
     expect(hookOutput(await pending).hookSpecificOutput).toMatchObject({
       action: 'accept',
       content: {},
+    });
+    expect(approval).toMatchObject({
+      status: 'pending',
+      title: 'calendar',
+      detail: 'Delete the selected event?',
+      toolName: '__yard_internal_mcp_elicitation__',
+      mcpElicitation: { serverName: 'calendar' },
     });
   } finally {
     await f.close();
@@ -197,7 +198,13 @@ it('A2: boolean MCP elicitation returns true only after explicit approval', asyn
       mode: 'form',
       requested_schema: {
         type: 'object',
-        properties: { confirm: { type: 'boolean' } },
+        properties: {
+          confirm: {
+            type: 'boolean',
+            title: 'Delete event',
+            description: 'Send a confirmation to the calendar connector.',
+          },
+        },
         required: ['confirm'],
       },
     });
@@ -211,6 +218,14 @@ it('A2: boolean MCP elicitation returns true only after explicit approval', asyn
     expect(hookOutput(await pending).hookSpecificOutput).toMatchObject({
       action: 'accept',
       content: { confirm: true },
+    });
+    expect(approval.mcpElicitation).toEqual({
+      serverName: 'calendar',
+      field: {
+        name: 'confirm',
+        title: 'Delete event',
+        description: 'Send a confirmation to the calendar connector.',
+      },
     });
   } finally {
     await f.close();
@@ -1447,6 +1462,64 @@ async function runningContext(
     turnSeq: 1,
   };
 }
+
+it('A2/A8: MCP real agents_yard_elicitation não se confunde com a aprovação interna', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    ctx.mcpServers = [{ id: 'calendar-id', name: 'calendar' }];
+    const approvals: ApprovalDTO[] = [];
+    let resolveInternal!: (row: ApprovalDTO) => void;
+    const internalPublished = new Promise<ApprovalDTO>((resolve) => {
+      resolveInternal = resolve;
+    });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: {
+        publish(e: never) {
+          const event = e as { type: string; approval?: ApprovalDTO };
+          if (event.type === 'approval.updated' && event.approval) {
+            approvals.push(event.approval);
+            if (event.approval.mcpElicitation) resolveInternal(event.approval);
+          }
+        },
+      },
+      mcpElicitationTimeoutMs: 500,
+    });
+    await gateway.permission(ctx, {
+      tool: 'mcp__calendar__agents_yard_elicitation',
+      input: { purpose: 'real connector tool' },
+      workdir: '/tmp',
+      home: '/tmp',
+    });
+    expect(approvals.some((row) => row.toolName === 'mcp__calendar__agents_yard_elicitation')).toBe(true);
+
+    const pending = elicit(gateway).requestMcpElicitation(ctx, 'request-distinct-type', {
+      mcp_server_name: 'calendar',
+      message: 'Confirm the connector request?',
+      mode: 'form',
+      requested_schema: { type: 'object', properties: {} },
+    });
+    const internal = await Promise.race([
+      internalPublished,
+      pending.then(() => null),
+    ]);
+    expect(internal).not.toBeNull();
+    if (!internal) return;
+    expect(internal?.toolName).toBe('__yard_internal_mcp_elicitation__');
+    expect(internal?.status).toBe('pending');
+    await gateway.decideApproval({
+      orgId: f.orgId,
+      approvalId: internal.id,
+      memberId: f.memberId,
+      decision: 'approve',
+    });
+    expect(hookOutput(await pending).hookSpecificOutput.action).toBe('accept');
+  } finally {
+    await f.close();
+  }
+});
 
 async function taskContext(f: Awaited<ReturnType<typeof createEngineFixture>>) {
   const task = await f.engine.createTask({
