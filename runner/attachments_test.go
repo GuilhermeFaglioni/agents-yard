@@ -69,9 +69,9 @@ func TestA8AttachmentsReachClaudeAsBlocksAndFiles(t *testing.T) {
 	// maior que o buffer do pipe: a entrada não pode travar o turno
 	big := strings.Repeat("x", 9<<20)
 	result, blocks := runAttachmentTurn(t, home,
-		attachment("0193-aaaa-11112222", "planta.png", "image/png", "png", true),
-		attachment("0193-aaaa-33334444", "contrato.pdf", "application/pdf", big, true),
-		attachment("0193-aaaa-55556666", "antiga.jpg", "image/jpeg", "jpg", false),
+		attachment("0193-aaaa11112222", "planta.png", "image/png", "png", true),
+		attachment("0193-aaaa33334444", "contrato.pdf", "application/pdf", big, true),
+		attachment("0193-aaaa55556666", "antiga.jpg", "image/jpeg", "jpg", false),
 	)
 	if !result.OK {
 		t.Fatalf("turno falhou: %+v", result.Error)
@@ -87,7 +87,7 @@ func TestA8AttachmentsReachClaudeAsBlocksAndFiles(t *testing.T) {
 		t.Fatal("PDF errado")
 	}
 	dir := filepath.Join(home, "orgs", "org-1", "agents", "12345678-agent", "anexos")
-	for name, content := range map[string]string{"11112222-planta.png": "png", "33334444-contrato.pdf": big, "55556666-antiga.jpg": "jpg"} {
+	for name, content := range map[string]string{"aaaa11112222-planta.png": "png", "aaaa33334444-contrato.pdf": big, "aaaa55556666-antiga.jpg": "jpg"} {
 		got, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil || string(got) != content {
 			t.Fatalf("%s não foi gravado: %v", name, err)
@@ -103,9 +103,9 @@ func TestA8AttachmentsReachClaudeAsBlocksAndFiles(t *testing.T) {
 
 func TestA8AttachmentsKeepTheAgentCopy(t *testing.T) {
 	home := t.TempDir()
-	file := attachment("0193-aaaa-11112222", "a.png", "image/png", "original", false)
+	file := attachment("0193-aaaa11112222", "a.png", "image/png", "original", false)
 	runAttachmentTurn(t, home, file)
-	path := filepath.Join(home, "orgs", "org-1", "agents", "12345678-agent", "anexos", "11112222-a.png")
+	path := filepath.Join(home, "orgs", "org-1", "agents", "12345678-agent", "anexos", "aaaa11112222-a.png")
 	if err := os.WriteFile(path, []byte("editado"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestA8AttachmentsStayInsideTheAgentFolder(t *testing.T) {
 	home := t.TempDir()
 	outside := t.TempDir()
 	agent := filepath.Join(home, "orgs", "org-1", "agents", "12345678-agent")
-	result, blocks := runAttachmentTurn(t, home, attachment("0193-aaaa-11112222", "../../../fora.png", "image/png", "png", true))
+	result, blocks := runAttachmentTurn(t, home, attachment("0193-aaaa11112222", "../../../fora.png", "image/png", "png", true))
 	if !result.OK || len(blocks) != 3 {
 		t.Fatalf("nome malicioso derrubou o turno: %+v", result.Error)
 	}
@@ -132,7 +132,7 @@ func TestA8AttachmentsStayInsideTheAgentFolder(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(agent, "anexos")); err != nil {
 		t.Fatal(err)
 	}
-	result, blocks = runAttachmentTurn(t, home, attachment("0193-aaaa-11112222", "a.png", "image/png", "png", true))
+	result, blocks = runAttachmentTurn(t, home, attachment("0193-aaaa11112222", "a.png", "image/png", "png", true))
 	if !result.OK || len(blocks) != 3 || !strings.Contains(blocks[0].Text, "não foi possível gravar") {
 		t.Fatalf("sem a cópia em disco o turno segue com a imagem: %+v %+v", result.Error, blocks)
 	}
@@ -152,7 +152,7 @@ func TestA8AttachmentInputRespectsTheTimeout(t *testing.T) {
 	result := runTurnWithTimeout(context.Background(), brainTurnWire{
 		OrgID: "org-1", RunID: "run-1", Agent: brainAgentWire{ID: "12345678-agent", Handle: "helper", Name: "Helper"},
 		SessionKey: "s", Prompt: "veja", CWD: "orgs/org-1/agents/12345678-agent",
-		Attachments: []attachmentWire{attachment("0193-aaaa-11112222", "a.pdf", "application/pdf", strings.Repeat("x", 1<<20), true)},
+		Attachments: []attachmentWire{attachment("0193-aaaa11112222", "a.pdf", "application/pdf", strings.Repeat("x", 1<<20), true)},
 	}, func(brainEvent) error { return nil }, 500*time.Millisecond)
 	if result.OK || result.Error == nil || result.Error.Code != "timeout" || time.Since(started) > 15*time.Second {
 		t.Fatalf("a entrada travou o turno: %+v em %s", result.Error, time.Since(started))
@@ -161,7 +161,7 @@ func TestA8AttachmentInputRespectsTheTimeout(t *testing.T) {
 
 func TestA8AttachmentLongNameFitsTheFileSystem(t *testing.T) {
 	home := t.TempDir()
-	result, blocks := runAttachmentTurn(t, home, attachment("0193-aaaa-11112222", strings.Repeat("設", 90)+".pdf", "application/pdf", "x", true))
+	result, blocks := runAttachmentTurn(t, home, attachment("0193-aaaa11112222", strings.Repeat("設", 90)+".pdf", "application/pdf", "x", true))
 	entries, _ := os.ReadDir(filepath.Join(home, "orgs", "org-1", "agents", "12345678-agent", "anexos"))
 	if !result.OK || len(entries) != 1 || !strings.HasSuffix(entries[0].Name(), "設.pdf") || !strings.Contains(blocks[0].Text, entries[0].Name()) {
 		t.Fatalf("nome longo não foi gravado: %v", entries)
@@ -170,7 +170,7 @@ func TestA8AttachmentLongNameFitsTheFileSystem(t *testing.T) {
 
 func TestA8AttachmentsOwnOnlyWhatTheRunnerCreated(t *testing.T) {
 	home := t.TempDir()
-	kept := attachment("0193-aaaa-11112222", "a.png", "image/png", "novo", true)
+	kept := attachment("0193-aaaa11112222", "a.png", "image/png", "novo", true)
 	folder := filepath.Join(home, "anexos")
 	if err := os.Mkdir(folder, 0700); err != nil {
 		t.Fatal(err)
@@ -198,7 +198,7 @@ func TestA8AttachmentsOwnOnlyWhatTheRunnerCreated(t *testing.T) {
 		}
 		return nil
 	}
-	files := []attachmentWire{kept, attachment("0193-aaaa-33334444", "b.png", "image/png", "b", true)}
+	files := []attachmentWire{kept, attachment("0193-aaaa33334444", "b.png", "image/png", "b", true)}
 	if err := saveAttachments(root, nil, files, own); err != nil {
 		t.Fatal(err)
 	}

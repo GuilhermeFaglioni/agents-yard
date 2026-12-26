@@ -33,8 +33,8 @@ var unsafeAttachmentChar = regexp.MustCompile(`[/\\\x00-\x1f\x7f]+`)
 
 func attachmentFileName(file attachmentWire) string {
 	id := unsafeAttachmentChar.ReplaceAllString(file.ID, "_")
-	if len(id) > 8 {
-		id = id[len(id)-8:]
+	if len(id) > 12 { // a parte só aleatória do UUID
+		id = id[len(id)-12:]
 	}
 	name := unsafeAttachmentChar.ReplaceAllString(file.Name, "_")
 	extension := filepath.Ext(name)

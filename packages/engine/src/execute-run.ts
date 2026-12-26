@@ -842,7 +842,7 @@ async function buildContext(
   const seenInSession =
     run.turnSeq > 1 &&
     transcript.turns.some((turn) =>
-      turn.events.some(({ type }) => type !== 'session' && type !== 'error'),
+      turn.events.some(({ type }) => type === 'done' || type === 'tool_call'),
     ) &&
     resumeSessionId !== null &&
     resumeSessionId === run.brainSessionId;

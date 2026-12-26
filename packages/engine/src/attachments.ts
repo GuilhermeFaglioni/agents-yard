@@ -52,9 +52,11 @@ const EXTENSIONS: Record<AttachmentMediaType, string[]> = {
   'application/pdf': ['pdf'],
 };
 
+/** Dimensões do JPEG, se ele tem os dados da imagem e o fim. Segue os blocos: o EXIF pode levar outra foto dentro. */
 function jpegSize(b: Buffer): [number, number] | null {
+  let size: [number, number] | null = null;
   let at = 2;
-  while (at + 9 <= b.length) {
+  while (at + 4 <= b.length) {
     if (b[at] !== 0xff) return null;
     const marker = b[at + 1] ?? 0;
     if (marker === 0xff) {
@@ -65,9 +67,12 @@ function jpegSize(b: Buffer): [number, number] | null {
     if (
       marker >= 0xc0 &&
       marker <= 0xcf &&
-      ![0xc4, 0xc8, 0xcc].includes(marker)
+      ![0xc4, 0xc8, 0xcc].includes(marker) &&
+      at + 9 <= b.length
     )
-      return [b.readUInt16BE(at + 7), b.readUInt16BE(at + 5)];
+      size = [b.readUInt16BE(at + 7), b.readUInt16BE(at + 5)];
+    if (marker === 0xda)
+      return b.lastIndexOf(Buffer.from([0xff, 0xd9])) > at ? size : null;
     if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
       at += 2;
       continue;
@@ -139,10 +144,8 @@ function complete(b: Buffer, mediaType: AttachmentMediaType) {
       const found = chunks(b, 8, 'png');
       return Boolean(found?.includes('IDAT') && found.at(-1) === 'IEND');
     }
-    case 'image/jpeg': {
-      const scan = b.indexOf('\xff\xda', 2, 'latin1');
-      return scan > 0 && b.lastIndexOf(Buffer.from([0xff, 0xd9])) > scan;
-    }
+    case 'image/jpeg':
+      return jpegSize(b) !== null;
     case 'image/gif':
       return gifComplete(b);
     case 'image/webp':
@@ -154,8 +157,14 @@ function complete(b: Buffer, mediaType: AttachmentMediaType) {
           ),
         )
       );
-    case 'application/pdf':
-      return b.lastIndexOf('%%EOF') > b.lastIndexOf('startxref');
+    case 'application/pdf': {
+      // cada revisão termina em startxref e %%EOF; objeto depois do último é revisão cortada
+      const end = b.lastIndexOf('%%EOF');
+      return (
+        end > b.lastIndexOf('startxref') &&
+        !/\d\s{1,8}obj\b/.test(b.toString('latin1', end))
+      );
+    }
   }
 }
 

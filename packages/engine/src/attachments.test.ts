@@ -102,6 +102,29 @@ describe('conferência do arquivo', () => {
         if (result !== 'attachment_type')
           throw new Error(`aceitou ${end} de ${content.byteLength}`);
       }
+    // a miniatura inteira dentro do EXIF não vale pelo fim da foto
+    const thumb = sampleJpeg(1, 1);
+    const photo = Buffer.concat([
+      Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0, thumb.byteLength + 2]),
+      thumb,
+      sampleJpeg(5, 7).subarray(2),
+    ]);
+    const type = (content: Uint8Array) =>
+      code(() => inspectAttachment({ name: 'a', content }));
+    expect(inspectAttachment({ name: 'a', content: photo }).width).toBe(5);
+    expect(await type(photo.subarray(0, -2))).toBe('attachment_type');
+    expect(await type(photo.subarray(0, -13))).toBe('attachment_type');
+    // nem a revisão anterior do PDF vale pelo fim da atual
+    const revised = (tail: string) =>
+      Buffer.concat([samplePdf(), Buffer.from(`\n2 0 obj\n<< >>\n${tail}`)]);
+    expect(await type(revised('endobj\n'))).toBe('attachment_type');
+    expect(await type(revised('endobj\nstartxref\n9\n%%EOF\n'))).toBe('ok');
+    // conteúdo hostil não prende o servidor
+    const started = performance.now();
+    for (const filler of ['1', ' ', '1 ', '/Encrypt ', '\xff'])
+      for (const base of [samplePdf(), sampleJpeg(), sampleGif()])
+        await type(Buffer.concat([base, Buffer.alloc(2 << 20, filler)]));
+    expect(performance.now() - started).toBeLessThan(2000);
     const text = Buffer.from(
       samplePdf().toString('latin1').replace('/Catalog', '/Catalog % /Encrypt'),
       'latin1',
@@ -264,14 +287,15 @@ describe('turno', () => {
       async *run(turn) {
         turns.push(structuredClone(turn));
         yield { type: 'session', sessionId: 's1' };
-        if (turns.length === 1)
+        if (turns.length === 1) {
+          yield { type: 'limit', resetsAt: null };
           yield {
             type: 'error',
             code: 'crashed',
             message: 'caiu',
             retryable: true,
           };
-        else yield { type: 'done', text: 'Oi.', sessionId: 's1' };
+        } else yield { type: 'done', text: 'Oi.', sessionId: 's1' };
       },
     }));
     const result = await post('@yardie veja', [png]);
