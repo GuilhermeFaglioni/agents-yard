@@ -4,6 +4,7 @@ import { and, desc, eq } from 'drizzle-orm';
 import { addAgentGoal, listAgentGoals } from '../agent-goals';
 import { createEngineFixture } from '../test-utils';
 import {
+  approvalDeliveryLine,
   type ApprovalDTO,
   CONVERSATION_MAX_HOPS,
   createToolGateway,
@@ -1369,7 +1370,7 @@ it('A3: a duplicate MCP request is canceled without creating a second approval',
         tool_name: 'mcp__calendar__delete_event',
       }),
     ).hookSpecificOutput.additionalContext;
-    expect(noResponse).toContain('did not receive a response');
+    expect(noResponse).toBeUndefined();
     await gateway.decideApproval({
       orgId: f.orgId,
       approvalId: approval.id,
@@ -1516,6 +1517,118 @@ it('A2/A8: MCP real agents_yard_elicitation não se confunde com a aprovação i
       decision: 'approve',
     });
     expect(hookOutput(await pending).hookSpecificOutput.action).toBe('accept');
+    expect(
+      await gateway.permission(ctx, {
+        tool: '__yard_internal_mcp_elicitation__',
+        input: {},
+        workdir: '/tmp',
+        home: '/tmp',
+      }),
+    ).toMatchObject({ behavior: 'deny' });
+    expect(
+      approvalDeliveryLine(
+        {
+          toolName: '__yard_internal_mcp_elicitation__',
+          status: 'approved',
+          title: 'calendar',
+          validity: null,
+        },
+        'Member',
+      ),
+    ).toBe('');
+  } finally {
+    await f.close();
+  }
+});
+
+it('A6: permissão genérica legada não aceita elicitation sem decisão humana', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    const result = await createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish() {} },
+    }).permission(
+      {
+        ...ctx,
+        mcpServers: [{ id: 'yard-id', name: 'yard' }],
+        trustedMcpServers: [{ id: 'yard-id', name: 'yard' }],
+      },
+      {
+        tool: 'mcp__yard__elicitation',
+        input: {
+          mcp_server_name: 'calendar',
+          message: 'Confirm this action?',
+        },
+        workdir: '/tmp',
+        home: '/tmp',
+      },
+    );
+    expect(result.behavior).not.toBe('allow');
+    expect(result).not.toHaveProperty('hookSpecificOutput.action', 'accept');
+  } finally {
+    await f.close();
+  }
+});
+
+it('A8: PostToolUse sem id consome resultados concorrentes e não atribui recusa', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    ctx.mcpServers = [{ id: 'calendar-id', name: 'calendar' }];
+    const approvals: ApprovalDTO[] = [];
+    const waitForApproval = (index: number) =>
+      new Promise<ApprovalDTO>((resolve) => {
+        const check = () => {
+          if (approvals[index]) resolve(approvals[index]!);
+          else setTimeout(check, 0);
+        };
+        check();
+      });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      mcpElicitationTimeoutMs: 30,
+      events: {
+        publish(event: never) {
+          const item = event as { type: string; approval?: ApprovalDTO };
+          if (item.type === 'approval.updated' && item.approval?.toolName === '__yard_internal_mcp_elicitation__' && item.approval.status === 'pending')
+            approvals.push(item.approval);
+        },
+      },
+    });
+    const first = elicit(gateway).requestMcpElicitation(ctx, 'request-one', {
+      mcp_server_name: 'calendar',
+      message: 'Confirm first connector action?',
+      mode: 'form',
+      requested_schema: { type: 'object', properties: {} },
+    });
+    const firstApproval = await waitForApproval(0);
+    await gateway.decideApproval({
+      orgId: f.orgId,
+      approvalId: firstApproval.id,
+      memberId: f.memberId,
+      decision: 'deny',
+    });
+    expect(hookOutput(await first).hookSpecificOutput.action).toBe('decline');
+
+    const second = await elicit(gateway).requestMcpElicitation(ctx, 'request-two', {
+      mcp_server_name: 'calendar',
+      message: 'Confirm second connector action?',
+      mode: 'form',
+      requested_schema: { type: 'object', properties: {} },
+    });
+    expect(hookOutput(second).hookSpecificOutput.action).toBe('cancel');
+    await waitForApproval(1);
+    const postTool = hookOutput(
+      await elicit(gateway).mcpElicitationResult(ctx, {
+        hook_event_name: 'PostToolUse',
+        tool_name: 'mcp__calendar__delete_event',
+      }),
+    ).hookSpecificOutput.additionalContext;
+    expect(postTool).toContain('could not be correlated');
+    expect(postTool).not.toContain('explicitly denied');
   } finally {
     await f.close();
   }

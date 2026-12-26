@@ -104,7 +104,7 @@ it('A1: the PostToolUse sentinel also travels through mcp.call kind permission',
   expect(permission).not.toHaveBeenCalled();
 });
 
-it('A7: nomes reservados sem autenticação do runner não chegam ao gateway', async () => {
+it('A6/A7: runner antigo sem marcador não autentica nomes reservados no servidor novo', async () => {
   const ctx = {
     orgId: 'org-1',
     runId: 'run-1',
@@ -133,7 +133,11 @@ it('A7: nomes reservados sem autenticação do runner não chegam ao gateway', a
       workdir: '/tmp',
       home: '/tmp',
     };
-    await expect(dispatchMcpPermission(gateway as never, ctx, call)).rejects.toThrow();
+    await expect(
+      Promise.resolve().then<unknown>(() =>
+        dispatchMcpPermission(gateway as never, ctx, call),
+      ),
+    ).rejects.toThrow();
   }
   expect(request).not.toHaveBeenCalled();
   expect(result).not.toHaveBeenCalled();

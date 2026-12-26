@@ -65,7 +65,7 @@ describe('MachineHub', () => {
     };
     const start = Date.now();
     let fakeNow = start;
-    let gatewayWake: (() => void) | null = null;
+    const gatewayWaiter: { wake: (() => void) | null } = { wake: null };
     const approvals: Array<{ id: string }> = [];
     let resolveApproval!: (approval: { id: string }) => void;
     const approvalPublished = new Promise<{ id: string }>((resolve) => {
@@ -78,7 +78,7 @@ describe('MachineHub', () => {
       mcpElicitationTimeoutMs: 230_000,
       mcpElicitationWait: () =>
         new Promise<void>((resolve) => {
-          gatewayWake = resolve;
+          gatewayWaiter.wake = resolve;
         }),
       events: {
         publish(event: never) {
@@ -97,9 +97,11 @@ describe('MachineHub', () => {
     const hub = createMachineHub({
       db: fixture.db,
       timers,
-      mcpCall: (call) => {
-        if (call.name === 'mcp__yard__elicitation')
-          return dispatchMcpPermission(gateway, ctx, call);
+      mcpCall: async (call) => {
+        if (call.name === 'mcp__yard__elicitation') {
+          const result = await dispatchMcpPermission(gateway, ctx, call);
+          return { type: 'mcp.result', id: call.id, ok: true, result };
+        }
         return new Promise(() => {});
       },
     });
@@ -119,8 +121,9 @@ describe('MachineHub', () => {
       runId,
       toolToken: 'integration-turn-token',
     };
+    const turnController = new AbortController();
     const turnIterator = hub
-      .request(machine.id, turn, new AbortController().signal)
+      .request(machine.id, turn, turnController.signal)
       [Symbol.asyncIterator]();
     const turnNext = turnIterator.next();
     await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'request'));
@@ -155,13 +158,13 @@ describe('MachineHub', () => {
       ),
     );
     const approval = await approvalPublished;
-    await waitFor(() => gatewayWake !== null);
+    await waitFor(() => gatewayWaiter.wake !== null);
     fakeNow += 30_000;
     timers.advance(30_000);
-    const wakeAtThirty = gatewayWake;
-    gatewayWake = null;
+    const wakeAtThirty = gatewayWaiter.wake as (() => void) | null;
+    gatewayWaiter.wake = null;
     wakeAtThirty?.();
-    await waitFor(() => gatewayWake !== null);
+    await waitFor(() => gatewayWaiter.wake !== null);
     await ordinary;
     const ordinaryResult = socket.sent
       .map((value) => JSON.parse(value) as { type: string; id?: string; error?: { code?: string } })
@@ -181,8 +184,8 @@ describe('MachineHub', () => {
       memberId: fixture.memberId,
       decision: 'approve',
     });
-    const wakeAtFortyFive = gatewayWake;
-    gatewayWake = null;
+    const wakeAtFortyFive = gatewayWaiter.wake as (() => void) | null;
+    gatewayWaiter.wake = null;
     wakeAtFortyFive?.();
     await elicitation;
     const elicitationResult = socket.sent
@@ -192,8 +195,8 @@ describe('MachineHub', () => {
       hookSpecificOutput: { action: 'accept', content: {} },
     });
     expect(fakeNow - start).toBe(45_000);
-    await turnIterator.return?.();
-    await turnNext.catch(() => {});
+    turnController.abort();
+    await turnNext;
   });
   it('routes file operations through the oldest canonical machine when several exist', async () => {
     const { db, hub, socket } = await connectedHub();

@@ -783,6 +783,9 @@ func TestA7SandboxSettingsDenyReadingTheirOwnHookSecret(t *testing.T) {
 	if !slices.Contains(settings.Sandbox.Filesystem.DenyRead, settingsPath) {
 		t.Fatalf("A7: settings não bloqueiam a leitura do arquivo do segredo: %v", settings.Sandbox.Filesystem.DenyRead)
 	}
+	if resolved, err := filepath.EvalSymlinks(settingsPath); err == nil && resolved != settingsPath && !slices.Contains(settings.Sandbox.Filesystem.DenyRead, resolved) {
+		t.Fatalf("A7: settings não bloqueiam o caminho resolvido do arquivo do segredo: %v", settings.Sandbox.Filesystem.DenyRead)
+	}
 }
 
 func TestSandboxDeniesSiblingAgentSkillFoldersButLeavesCurrentAgentFolderReadable(t *testing.T) {
