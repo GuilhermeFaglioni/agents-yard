@@ -952,6 +952,10 @@ Próxima: fase "Próximo" (GUI-53, 61, 62) e o resto do backlog que dependia dos
   do Claude Code + cópia em `anexos/`, na pasta do agente. Regras em `packages/engine/src/attachments.ts`.
 - Só a mensagem que aciona o agente vai embutida; o resto do contexto vai como arquivo, para não repetir o gasto.
 - PDF recusado pela API não estraga a sessão: o Claude Code 2.1.354 retira o documento e segue (conferido).
+- Revisão independente corrigida: arquivo cortado é recusado, tentativa que caiu antes da resposta reenvia os anexos, o
+  runner só troca o dono do que ele mesmo criou (conferido como root em contêiner Linux) e nunca grava por cima, e o
+  navegador confirma o acesso a cada uso do anexo.
+- Trocar de canal descarta a mensagem que falhou (com ou sem anexo), como já era com texto.
 - Limites conhecidos: `anexos/` só cresce (o dono apaga pela tela Arquivos) e PDF longo aberto pelo caminho precisa do
   `poppler-utils` na máquina do runner.
 

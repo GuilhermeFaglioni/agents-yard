@@ -17,6 +17,7 @@ Telas: `docs/design/README.md` e `docs/design/wireframes/01-canal.html` (composi
   mensagem repetida em "Tentar de novo".
 - **Guarda no Postgres** (`message_attachments`, `bytea`), como os anexos de skill. Entra na cópia diária do banco.
 - **Tipos:** PNG, JPEG, WebP, GIF e PDF, conferidos pelo conteúdo, não pelo nome nem pelo tipo declarado.
+  Arquivo cortado antes do fim é recusado como tipo inválido.
 - **Limites:** 5 arquivos por mensagem, 15 MB somados, 10 MB por PDF, 3,75 MB e 2000 px de lado por imagem. O
   navegador reduz a imagem grande antes de enviar, então a pessoa não vê esse limite. Ele existe no servidor porque
   a API da Anthropic recusa imagem maior.
@@ -30,7 +31,8 @@ Telas: `docs/design/README.md` e `docs/design/wireframes/01-canal.html` (composi
   recusar o turno inteiro.
 - **Teto do turno:** 15 MB. Entram primeiro os da mensagem atual, depois os mais novos. O que ficar de fora é citado
   como omitido.
-- **Continuação do mesmo turno** (depois de aprovação ou pergunta, com a sessão retomada) não reenvia os arquivos.
+- **Continuação do mesmo turno** (depois de aprovação ou pergunta, com a sessão retomada) não reenvia os arquivos;
+  a nova tentativa de um turno que caiu antes de o agente responder reenvia.
 - **Protocolo v13.** Um runner v12 recusaria ou ignoraria `turn.attachments`; o `hello` recusa a versão antiga. O
   limite de leitura do runner sobe de 16 para 32 MB.
 - **Acesso:** baixa o anexo quem pode ler o canal. O service worker não guarda anexos.

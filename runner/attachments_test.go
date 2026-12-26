@@ -7,8 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // Passo 15 · 03 (docs/specs/passo-15/03-logo-e-anexos.md)
@@ -153,5 +156,74 @@ func TestA8AttachmentInputRespectsTheTimeout(t *testing.T) {
 	}, func(brainEvent) error { return nil }, 500*time.Millisecond)
 	if result.OK || result.Error == nil || result.Error.Code != "timeout" || time.Since(started) > 15*time.Second {
 		t.Fatalf("a entrada travou o turno: %+v em %s", result.Error, time.Since(started))
+	}
+}
+
+func TestA8AttachmentLongNameFitsTheFileSystem(t *testing.T) {
+	home := t.TempDir()
+	result, blocks := runAttachmentTurn(t, home, attachment("0193-aaaa-11112222", strings.Repeat("設", 90)+".pdf", "application/pdf", "x", true))
+	entries, _ := os.ReadDir(filepath.Join(home, "orgs", "org-1", "agents", "12345678-agent", "anexos"))
+	if !result.OK || len(entries) != 1 || !strings.HasSuffix(entries[0].Name(), "設.pdf") || !strings.Contains(blocks[0].Text, entries[0].Name()) {
+		t.Fatalf("nome longo não foi gravado: %v", entries)
+	}
+}
+
+func TestA8AttachmentsOwnOnlyWhatTheRunnerCreated(t *testing.T) {
+	home := t.TempDir()
+	kept := attachment("0193-aaaa-11112222", "a.png", "image/png", "novo", true)
+	folder := filepath.Join(home, "anexos")
+	if err := os.Mkdir(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	shared := filepath.Join(home, "compartilhado")
+	if err := os.WriteFile(shared, []byte("de outro"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{attachmentFileName(kept), "outro"} {
+		if err := os.Link(shared, filepath.Join(folder, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, _ := filepath.EvalSymlinks(home)
+	sharedInfo, _ := os.Stat(shared)
+	owned := 0
+	own := func(fd int) error {
+		owned++
+		var stat unix.Stat_t
+		if err := unix.Fstat(fd, &stat); err != nil {
+			return err
+		}
+		if uint64(stat.Ino) == uint64(sharedInfo.Sys().(*syscall.Stat_t).Ino) {
+			t.Fatal("entregou ao agente um arquivo que o runner não criou")
+		}
+		return nil
+	}
+	files := []attachmentWire{kept, attachment("0193-aaaa-33334444", "b.png", "image/png", "b", true)}
+	if err := saveAttachments(root, nil, files, own); err != nil {
+		t.Fatal(err)
+	}
+	if owned != 2 { // a pasta e b.png
+		t.Fatalf("entregas: %d", owned)
+	}
+	if got, _ := os.ReadFile(shared); string(got) != "de outro" {
+		t.Fatalf("sobrescreveu: %q", got)
+	}
+}
+
+func TestA8AttachmentPublishNeverReplaces(t *testing.T) {
+	folder := t.TempDir()
+	dir, err := unix.Open(folder, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(dir)
+	// outro turno grava o mesmo arquivo entre a conferência e a publicação
+	own := func(int) error { return os.WriteFile(filepath.Join(folder, "a.png"), []byte("primeiro"), 0600) }
+	if err := writeAttachment(dir, "a.png", []byte("segundo"), own); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(folder)
+	if got, _ := os.ReadFile(filepath.Join(folder, "a.png")); string(got) != "primeiro" || len(entries) != 1 {
+		t.Fatalf("trocou o arquivo: %q %v", got, entries)
 	}
 }

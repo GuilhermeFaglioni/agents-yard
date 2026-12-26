@@ -4293,6 +4293,13 @@ export function createApp({
       await requireChannel(orgId, channelId, c.get('session').user.id);
       const file = await loadAttachment(db, { orgId, channelId, attachmentId });
       if (!file) throw new HttpError(404, 'not_found', 'Attachment not found');
+      // confere o acesso a cada uso (sair do canal ou da conta vale na hora) sem baixar de novo o que não muda
+      const cache = {
+        'cache-control': 'private, no-cache',
+        etag: `"${attachmentId}"`,
+      };
+      if (c.req.header('if-none-match')?.includes(cache.etag))
+        return new Response(null, { status: 304, headers: cache });
       const ascii = file.name.replace(/[^\x20-\x7e]|["\\%]/g, '_');
       return new Response(Buffer.from(file.content), {
         headers: {
@@ -4304,7 +4311,7 @@ export function createApp({
           ...(file.mediaType === 'application/pdf'
             ? {}
             : { 'content-security-policy': "default-src 'none'; sandbox" }),
-          'cache-control': 'private, max-age=3600',
+          ...cache,
         },
       });
     },

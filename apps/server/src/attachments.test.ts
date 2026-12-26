@@ -96,7 +96,9 @@ const PNG = Buffer.from(
 const png = (name = 'planta da área.png') =>
   new File([PNG], name, { type: 'image/png' });
 const pdf = () =>
-  new File(['%PDF-1.4\n%%EOF'], 'contrato.pdf', { type: 'application/pdf' });
+  new File(['%PDF-1.4\nstartxref\n0\n%%EOF'], 'contrato.pdf', {
+    type: 'application/pdf',
+  });
 type Posted = {
   message: {
     id: string;
@@ -140,7 +142,7 @@ it('A3: recusas têm código próprio, nada é gravado e a origem continua confe
     'attachment_count',
   ]);
   const heavy = new File(
-    ['%PDF-1.4', new Uint8Array(10 * 1024 * 1024)],
+    ['%PDF-1.4', new Uint8Array(10 * 1024 * 1024), 'startxref\n0\n%%EOF'],
     'a.pdf',
   );
   expect(await code(await f.upload([heavy]))).toEqual([
@@ -172,7 +174,14 @@ it('A5: só quem lê o canal baixa, com cabeçalhos seguros', async () => {
   expect(Buffer.from(await ok.arrayBuffer()).equals(PNG)).toBe(true);
   expect(ok.headers.get('content-type')).toBe('image/png');
   expect(ok.headers.get('x-content-type-options')).toBe('nosniff');
-  expect(ok.headers.get('cache-control')).toContain('private');
+  // o navegador guarda, mas pergunta ao servidor a cada uso
+  expect(ok.headers.get('cache-control')).toBe('private, no-cache');
+  const again = (cookie: string) =>
+    f.app.request(`${f.base}/attachments/${image?.id}`, {
+      headers: { cookie, 'if-none-match': ok.headers.get('etag') ?? '' },
+    });
+  expect((await again(f.owner.cookie)).status).toBe(304);
+  expect((await again(f.outsider.cookie)).status).toBe(403);
   expect(ok.headers.get('content-security-policy')).toContain('sandbox');
   expect(ok.headers.get('content-disposition')).toContain(
     'inline; filename="planta da _rea.png"; filename*=UTF-8\'\'planta%20da%20%C3%A1rea.png',

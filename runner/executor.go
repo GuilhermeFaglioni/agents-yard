@@ -323,7 +323,6 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 	var addDirs []string
 	var taskDirs []string
 	var privateSkillsRoot string
-	var attachmentsNote, attachmentsDir string
 	if turn.OrgID != "" {
 		runnerHome := os.Getenv("RUNNER_HOME")
 		if runnerHome == "" {
@@ -379,7 +378,6 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 					return failTurn("unknown", "could not report agent folder migration conflict", true)
 				}
 			}
-			attachmentsNote, attachmentsDir = prepareAttachments(runnerHome, turn.OrgID, turn.Agent.ID, turn.Attachments)
 			if len(turn.Skills) > 0 {
 				privateSkillsRoot, err = createPrivateSessionSkillsDirectory(
 					runnerHome, turn.OrgID, turn.Agent.ID, turn.SessionKey,
@@ -439,12 +437,13 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 		} else if privateSkillsRoot != "" {
 			err = isolated.grantTree(privateSkillsRoot)
 		}
-		if err == nil && attachmentsDir != "" {
-			err = isolated.grantTree(attachmentsDir)
-		}
 		if err != nil {
 			return failTurn("unknown", "isolation unavailable: "+err.Error(), false)
 		}
+	}
+	attachmentsNote := ""
+	if turn.OrgID != "" && !turn.Verify {
+		attachmentsNote = prepareAttachments(runnerHome(), turn.OrgID, turn.Agent.ID, turn.Attachments, isolated)
 	}
 	systemFile, err := os.CreateTemp("", "agents-yard-system-*.txt")
 	if err != nil {

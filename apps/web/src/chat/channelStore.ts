@@ -173,6 +173,8 @@ export function createChannelStore({
       releaseFiles(clientId);
     } catch {
       dispatch({ type: 'sendFailed', clientId });
+      // o canal já foi fechado: ninguém mais pode tentar de novo
+      if (!active) releaseFiles(clientId);
     }
   };
 
@@ -234,6 +236,8 @@ export function createChannelStore({
     },
     stop() {
       active = false;
+      for (const { clientId, status } of state.messages)
+        if (clientId && status === 'failed') releaseFiles(clientId);
       stopRealtime?.();
       stopRealtime = null;
       for (const t of timers) clock.clearTimeout(t);

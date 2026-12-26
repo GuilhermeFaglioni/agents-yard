@@ -837,9 +837,13 @@ async function buildContext(
         .limit(20)
     : [];
   const priorMessages = newestMessages.reverse();
-  // Continuação do mesmo turno com a sessão retomada: o agente já viu tudo.
+  // Continuação do mesmo turno com a sessão retomada: o agente já viu tudo. Só vale se ele chegou a responder; a
+  // tentativa que caiu logo depois de abrir a sessão pode não ter lido os arquivos.
   const seenInSession =
     run.turnSeq > 1 &&
+    transcript.turns.some((turn) =>
+      turn.events.some(({ type }) => type !== 'session' && type !== 'error'),
+    ) &&
     resumeSessionId !== null &&
     resumeSessionId === run.brainSessionId;
   const originMessageId =

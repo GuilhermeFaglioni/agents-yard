@@ -188,4 +188,40 @@ describe('anexos (passo-15/03)', () => {
     expect(store.getState().messages.map((m) => m.status)).toEqual(['sent']);
     store.stop();
   });
+
+  it('A11: sair do canal libera as prévias do que falhou, antes ou depois da saída', async () => {
+    const revoked: string[] = [];
+    const original = URL.revokeObjectURL;
+    URL.revokeObjectURL = (url) => revoked.push(url);
+    try {
+      let reject = () => {};
+      const store = createChannelStore({
+        api: {
+          messages: async () => ({ messages: [], runs: [] }),
+          post: () =>
+            new Promise((_, no) => {
+              reject = () => no(new Error('rede'));
+            }),
+        } as unknown as ChatApi,
+        realtime: { connect: () => () => {} },
+        orgId: 'o1',
+        channelId: 'c1',
+        author: me,
+      });
+      store.start();
+      const file = new File(['x'], 'a.png', { type: 'image/png' });
+      store.send('', [{ file, kind: 'image', url: 'blob:1' }]);
+      reject();
+      await tick();
+      expect(revoked).toEqual([]);
+      store.send('', [{ file, kind: 'image', url: 'blob:2' }]);
+      store.stop();
+      expect(revoked).toEqual(['blob:1']);
+      reject();
+      await tick();
+      expect(revoked).toEqual(['blob:1', 'blob:2']);
+    } finally {
+      URL.revokeObjectURL = original;
+    }
+  });
 });

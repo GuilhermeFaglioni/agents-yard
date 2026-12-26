@@ -90,13 +90,82 @@ function webpSize(b: Buffer): [number, number] | null {
   return null;
 }
 
+/** Blocos do PNG e do WebP: tamanho, tipo e dados. Nulo se algum passar do fim do arquivo. */
+function chunks(b: Buffer, start: number, kind: 'png' | 'webp') {
+  const found: string[] = [];
+  let at = start;
+  while (at + 8 <= b.length) {
+    const size = kind === 'png' ? b.readUInt32BE(at) : b.readUInt32LE(at + 4);
+    const type = b.toString(
+      'latin1',
+      ...((kind === 'png' ? [at + 4, at + 8] : [at, at + 4]) as [
+        number,
+        number,
+      ]),
+    );
+    at += kind === 'png' ? 12 + size : 8 + size;
+    if (at > b.length) return null;
+    found.push(type);
+    if (type === 'IEND') break;
+    if (kind === 'webp') at += size % 2;
+  }
+  return found;
+}
+
+function gifComplete(b: Buffer) {
+  const table = (flags: number) => (flags & 0x80 ? 3 << ((flags & 7) + 1) : 0);
+  let at = 13 + table(b[10] ?? 0);
+  let image = false;
+  while (at < b.length) {
+    if (b[at] === 0x3b) return image;
+    if (b[at] === 0x2c) {
+      image = true;
+      at += 11 + table(b[at + 9] ?? 0);
+    } else if (b[at] === 0x21) at += 2;
+    else return false;
+    while (b[at]) at += 1 + (b[at] ?? 0);
+    at += 1;
+  }
+  return false;
+}
+
+/**
+ * O arquivo chega até o fim? Um cortado no caminho seria recusado pelo modelo e derrubaria o turno. Não decodifica:
+ * confere só a estrutura.
+ */
+function complete(b: Buffer, mediaType: AttachmentMediaType) {
+  switch (mediaType) {
+    case 'image/png': {
+      const found = chunks(b, 8, 'png');
+      return Boolean(found?.includes('IDAT') && found.at(-1) === 'IEND');
+    }
+    case 'image/jpeg': {
+      const scan = b.indexOf('\xff\xda', 2, 'latin1');
+      return scan > 0 && b.lastIndexOf(Buffer.from([0xff, 0xd9])) > scan;
+    }
+    case 'image/gif':
+      return gifComplete(b);
+    case 'image/webp':
+      return (
+        b.readUInt32LE(4) + 8 <= b.length &&
+        Boolean(
+          chunks(b, 12, 'webp')?.some((type) =>
+            ['VP8 ', 'VP8L', 'ANMF'].includes(type),
+          ),
+        )
+      );
+    case 'application/pdf':
+      return b.lastIndexOf('%%EOF') > b.lastIndexOf('startxref');
+  }
+}
+
 /** Tipo e dimensões pelo conteúdo; o nome e o tipo declarado não contam. */
 function detect(b: Buffer): Inspected | null {
   const image = (
     mediaType: AttachmentMediaType,
     size: [number, number] | null,
   ): Inspected | null =>
-    size && size[0] > 0 && size[1] > 0
+    size && size[0] > 0 && size[1] > 0 && complete(b, mediaType)
       ? { mediaType, width: size[0], height: size[1], locked: false }
       : null;
   const head = b.toString('latin1', 0, 16);
@@ -107,12 +176,13 @@ function detect(b: Buffer): Inspected | null {
     return image('image/gif', [b.readUInt16LE(6), b.readUInt16LE(8)]);
   if (head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP')
     return image('image/webp', webpSize(b));
-  if (head.startsWith('%PDF-'))
+  if (head.startsWith('%PDF-') && complete(b, 'application/pdf'))
     return {
       mediaType: 'application/pdf',
       width: null,
       height: null,
-      locked: b.includes('/Encrypt'),
+      // a chave do trailer aponta para um objeto; a palavra solta no texto não conta
+      locked: /\/Encrypt\s*(?:\d+\s+\d+\s+R|<<)/.test(b.toString('latin1')),
     };
   return null;
 }

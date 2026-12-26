@@ -205,3 +205,39 @@ func TestA7ExecutorFailsClosedWithoutStartingClaude(t *testing.T) {
 		t.Fatalf("A7: o Claude iniciou mesmo com o isolamento falhando")
 	}
 }
+
+func TestA8AttachmentsBelongToTheIsolatedAgent(t *testing.T) {
+	requireRoot(t)
+	home := filepath.Join(t.TempDir(), "home")
+	openTraversal(t, home)
+	agent := filepath.Join(home, "orgs", "o1", "agents", "agentA")
+	if err := os.MkdirAll(filepath.Join(agent, attachmentsFolder), 0700); err != nil {
+		t.Fatal(err)
+	}
+	shared := filepath.Join(home, "compartilhado")
+	if err := os.WriteFile(shared, []byte("de outro"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(shared, filepath.Join(agent, attachmentsFolder, "link")); err != nil {
+		t.Fatal(err)
+	}
+	iso, err := newIsolator(isolationConfig{Enabled: true, IDBase: 310000}, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn, err := iso.prepareTurn("o1", "agentA", []string{agent}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer turn.finish()
+	file := attachment("0193-aaaa-11112222", "a.png", "image/png", "png", true)
+	if note := prepareAttachments(home, "o1", "agentA", []attachmentWire{file}, turn); !strings.Contains(note, "a.png") {
+		t.Fatalf("não gravou: %s", note)
+	}
+	if out, err := catAs(t, turn, filepath.Join(agent, attachmentsFolder, attachmentFileName(file))); err != nil || out != "png" {
+		t.Fatalf("o agente não lê o anexo: %v %s", err, out)
+	}
+	if out, err := catAs(t, turn, shared); err == nil {
+		t.Fatalf("o link deu ao agente um arquivo alheio: %s", out)
+	}
+}

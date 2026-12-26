@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 )
@@ -34,17 +36,35 @@ func attachmentFileName(file attachmentWire) string {
 	if len(id) > 8 {
 		id = id[len(id)-8:]
 	}
-	return id + "-" + unsafeAttachmentChar.ReplaceAllString(file.Name, "_")
+	name := unsafeAttachmentChar.ReplaceAllString(file.Name, "_")
+	extension := filepath.Ext(name)
+	stem := strings.TrimSuffix(name, extension)
+	// o sistema de arquivos conta bytes (255 por nome), e um ideograma ocupa três
+	for len(stem)+len(extension) > 200 && stem != "" {
+		_, size := utf8.DecodeLastRuneInString(stem)
+		stem = stem[:len(stem)-size]
+	}
+	return id + "-" + stem + extension
 }
 
 // saveAttachments grava os arquivos por descritor, sem seguir link simbólico: a pasta é do agente, que pode trocá-la
-// enquanto o runner escreve. Arquivo já gravado fica como está, porque o agente pode tê-lo editado.
-func saveAttachments(root string, parts []string, files []attachmentWire) error {
+// enquanto o runner escreve. Arquivo já gravado fica como está, porque o agente pode tê-lo editado. `own` entrega ao
+// agente só o que o runner acabou de criar: o que já estava na pasta pode ser um link para arquivo de outro dono.
+func saveAttachments(root string, parts []string, files []attachmentWire, own func(fd int) error) error {
 	dir, err := openOrCreateSafeDir(root, append(append([]string(nil), parts...), attachmentsFolder))
 	if err != nil {
 		return err
 	}
 	defer unix.Close(dir)
+	var folder unix.Stat_t
+	if err := unix.Fstat(dir, &folder); err != nil {
+		return err
+	}
+	if int(folder.Uid) == os.Geteuid() {
+		if err := own(dir); err != nil {
+			return err
+		}
+	}
 	for _, file := range files {
 		content, err := base64.StdEncoding.DecodeString(file.ContentBase64)
 		if err != nil {
@@ -60,28 +80,35 @@ func saveAttachments(root string, parts []string, files []attachmentWire) error 
 		} else if !errors.Is(err, syscall.ENOENT) {
 			return err
 		}
-		if err := writeAttachment(dir, name, content); err != nil {
+		if err := writeAttachment(dir, name, content, own); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func writeAttachment(dir int, name string, content []byte) error {
-	temporary := fmt.Sprintf(".%s.%d.tmp", name[:min(8, len(name))], os.Getpid())
-	_ = unix.Unlinkat(dir, temporary, 0)
+// writeAttachment publica o arquivo inteiro de uma vez e nunca por cima de outro: se um turno paralelo do mesmo agente
+// gravou antes, a cópia dele vale.
+func writeAttachment(dir int, name string, content []byte, own func(fd int) error) error {
+	random := make([]byte, 8)
+	if _, err := rand.Read(random); err != nil {
+		return err
+	}
+	temporary := fmt.Sprintf(".%x.tmp", random)
 	fd, err := unix.Openat(dir, temporary, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
 	if err != nil {
 		return err
 	}
+	defer func() { _ = unix.Unlinkat(dir, temporary, 0) }()
 	file := os.NewFile(uintptr(fd), name)
-	_, writeErr := file.Write(content)
-	if err := errors.Join(writeErr, file.Close()); err != nil {
-		_ = unix.Unlinkat(dir, temporary, 0)
+	_, err = file.Write(content)
+	if err == nil {
+		err = own(fd)
+	}
+	if err := errors.Join(err, file.Close()); err != nil {
 		return err
 	}
-	if err := unix.Renameat(dir, temporary, dir, name); err != nil {
-		_ = unix.Unlinkat(dir, temporary, 0)
+	if err := unix.Linkat(dir, temporary, dir, name, 0); err != nil && !errors.Is(err, syscall.EEXIST) {
 		return err
 	}
 	return nil
@@ -89,19 +116,23 @@ func writeAttachment(dir int, name string, content []byte) error {
 
 // prepareAttachments grava os anexos do turno e devolve o trecho do prompt que os cita. Sem a cópia em disco o turno
 // segue: o que vai embutido o agente ainda vê.
-func prepareAttachments(home, orgID, agentID string, files []attachmentWire) (note, folder string) {
+func prepareAttachments(home, orgID, agentID string, files []attachmentWire, isolated *turnIsolation) string {
 	if len(files) == 0 {
-		return "", ""
+		return ""
+	}
+	own := func(int) error { return nil }
+	if isolated != nil {
+		own = func(fd int) error { return unix.Fchown(fd, isolated.UID, isolated.GID) }
 	}
 	root, err := filepath.EvalSymlinks(home)
 	if err == nil {
-		err = saveAttachments(root, []string{"orgs", orgID, "agents", agentID}, files)
+		err = saveAttachments(root, []string{"orgs", orgID, "agents", agentID}, files, own)
 	}
 	if err != nil {
 		log.Printf("could not save attachments for agent %s: %v", agentID, err)
-		return "\n\nAnexos da conversa: não foi possível gravar os arquivos na sua pasta neste turno.", ""
+		return "\n\nAnexos da conversa: não foi possível gravar os arquivos na sua pasta neste turno."
 	}
-	folder = filepath.Join(home, "orgs", orgID, "agents", agentID, attachmentsFolder)
+	folder := filepath.Join(home, "orgs", orgID, "agents", agentID, attachmentsFolder)
 	var text strings.Builder
 	text.WriteString("\n\nAnexos da conversa, gravados na sua pasta. Os marcados \"abra o arquivo\" não estão nesta mensagem: use Read se precisar do conteúdo (em PDF longo, leia por páginas).")
 	for _, file := range files {
@@ -111,7 +142,7 @@ func prepareAttachments(home, orgID, agentID string, files []attachmentWire) (no
 		}
 		fmt.Fprintf(&text, "\n- %s (%s): %s", unsafeAttachmentChar.ReplaceAllString(file.Name, "_"), hint, filepath.Join(folder, attachmentFileName(file)))
 	}
-	return text.String(), folder
+	return text.String()
 }
 
 // userContent monta a mensagem do turno: o texto e, em seguida, cada anexo embutido com o nome antes.

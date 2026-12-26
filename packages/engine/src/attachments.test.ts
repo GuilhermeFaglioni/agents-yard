@@ -86,6 +86,31 @@ describe('conferência do arquivo', () => {
     ).toBe(true);
   });
 
+  it('A3: recusa arquivo cortado e não confunde texto com PDF protegido', async () => {
+    for (const content of [
+      samplePng(5, 7),
+      sampleJpeg(5, 7),
+      sampleGif(5, 7),
+      sampleWebp(5, 7),
+      samplePdf(),
+    ])
+      for (let end = 0; end < content.byteLength; end += 1) {
+        const cut = content.subarray(0, end);
+        const result = await code(() =>
+          inspectAttachment({ name: 'a', content: cut }),
+        );
+        if (result !== 'attachment_type')
+          throw new Error(`aceitou ${end} de ${content.byteLength}`);
+      }
+    const text = Buffer.from(
+      samplePdf().toString('latin1').replace('/Catalog', '/Catalog % /Encrypt'),
+      'latin1',
+    );
+    expect(inspectAttachment({ name: 'a.pdf', content: text }).locked).toBe(
+      false,
+    );
+  });
+
   it('A8: o nome guardado não tem caminho, controle nem quebra de linha', () => {
     const name = (value: string) =>
       inspectAttachment({ name: value, content: samplePng() }).name;
@@ -123,7 +148,7 @@ describe('mensagem', () => {
         id: expect.any(String),
         name: 'planta.png',
         mediaType: 'image/png',
-        size: samplePng().byteLength,
+        size: samplePng(5, 7).byteLength,
         width: 5,
         height: 7,
       },
@@ -230,6 +255,30 @@ describe('turno', () => {
     await f.engine.executeRun(row?.id ?? '');
     expect(turns[1]?.resumeSessionId).toBe('s1');
     expect(sent(turns[1])).toEqual([]);
+  });
+
+  it('A6: a tentativa que caiu antes de o agente responder reenvia', async () => {
+    await f.close();
+    f = await createEngineFixture(() => ({
+      kind: 'claude_code',
+      async *run(turn) {
+        turns.push(structuredClone(turn));
+        yield { type: 'session', sessionId: 's1' };
+        if (turns.length === 1)
+          yield {
+            type: 'error',
+            code: 'crashed',
+            message: 'caiu',
+            retryable: true,
+          };
+        else yield { type: 'done', text: 'Oi.', sessionId: 's1' };
+      },
+    }));
+    const result = await post('@yardie veja', [png]);
+    await runAll(result);
+    await runAll(result);
+    expect(turns[1]?.resumeSessionId).toBe('s1');
+    expect(sent(turns[1])).toEqual([['planta.png', true]]);
   });
 
   it('A6: provedor compatível e PDF com senha vão só como arquivo', async () => {
