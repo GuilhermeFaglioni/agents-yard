@@ -53,6 +53,16 @@ export function createServer({
 }) {
   const webApp = new Hono();
   if (production) {
+    // Sem Cache-Control a Cloudflare guarda o sw.js por horas e a publicação nova não chega ao navegador.
+    // Só /assets tem hash no nome; o resto (sw.js, index.html, manifesto) revalida sempre.
+    webApp.use('/*', async (c, next) => {
+      await next();
+      const longo = c.req.path.startsWith('/assets/') && c.res.status === 200;
+      c.header(
+        'cache-control',
+        longo ? 'public, max-age=31536000, immutable' : 'no-cache',
+      );
+    });
     webApp.use('/*', serveStatic({ root: webRoot }));
     webApp.get('*', async (c) => {
       if (c.req.path.split('/').at(-1)?.includes('.')) return c.notFound();

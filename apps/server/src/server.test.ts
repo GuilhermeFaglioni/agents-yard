@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'bun:test';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createServer } from './server';
 
 describe('createServer routing', () => {
@@ -98,5 +101,37 @@ describe('createServer production fallback', () => {
       bunServer as never,
     );
     expect(await spa?.text()).toContain('spa');
+  });
+
+  it('sw.js e o SPA saem com no-cache; /assets (com hash) com cache longo', async () => {
+    // Sem cabeçalho, a Cloudflare guarda o sw.js por horas e a publicação nova não chega ao navegador.
+    const webRoot = await mkdtemp(join(tmpdir(), 'ay-web-'));
+    await mkdir(join(webRoot, 'assets'));
+    await writeFile(join(webRoot, 'sw.js'), 'self');
+    await writeFile(join(webRoot, 'assets', 'index-abc123.js'), 'x');
+    const server = createServer({
+      app: { fetch: async () => new Response('not found', { status: 404 }) },
+      hub: { open() {}, message() {}, close() {} },
+      realtime: { open() {}, message() {}, close() {} },
+      production: true,
+      webRoot,
+      readFile: async () => '<html>spa</html>',
+    });
+    const bunServer = { upgrade: () => true };
+    const get = (path: string) =>
+      server.fetch(new Request(`http://localhost${path}`), bunServer as never);
+    try {
+      const sw = await get('/sw.js');
+      expect(sw?.status).toBe(200);
+      expect(sw?.headers.get('cache-control')).toBe('no-cache');
+      expect((await get('/settings'))?.headers.get('cache-control')).toBe(
+        'no-cache',
+      );
+      expect(
+        (await get('/assets/index-abc123.js'))?.headers.get('cache-control'),
+      ).toBe('public, max-age=31536000, immutable');
+    } finally {
+      await rm(webRoot, { recursive: true, force: true });
+    }
   });
 });
