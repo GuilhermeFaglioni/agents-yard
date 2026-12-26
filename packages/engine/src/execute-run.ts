@@ -3285,6 +3285,7 @@ export function createRunHandlers({
         channelId: run.channelId,
         triggerMemberId: trigger.authorMemberId,
         turnSeq: run.turnSeq,
+        mcpServers: mcpServers.map(({ id, name }) => ({ id, name })),
         trustedMcpServers: linkedMcp
           .filter(({ server }) => server.trusted && !rehearsal)
           .map(({ server }) => ({ id: server.id, name: server.name })),

@@ -19,6 +19,7 @@ import { createAuth } from './auth';
 import { env, trustedOriginsFor } from './env';
 import { createMachineHub } from './machines/hub';
 import { createRunnerBrain } from './machines/runner-brain';
+import { dispatchMcpPermission } from './mcp-call';
 import { createPushDispatcher } from './push/dispatcher';
 import type { PushRouteDeps } from './push/routes';
 import { parseVapidConfig, sendPush } from './push/webpush';
@@ -301,13 +302,7 @@ hub = createMachineHub({
         call.kind === 'list'
           ? { tools: await gateway.listTools(ctx) }
           : call.kind === 'permission'
-            ? await gateway.permission(ctx, {
-                tool: call.name ?? '',
-                input: call.input,
-                workdir: call.workdir,
-                home: call.home,
-                ...(sessionSkillsRoot ? { sessionSkillsRoot } : {}),
-              })
+            ? await dispatchMcpPermission(gateway, ctx, call, sessionSkillsRoot)
             : await gateway.call(ctx, {
                 name: call.name ?? '',
                 input: call.input,

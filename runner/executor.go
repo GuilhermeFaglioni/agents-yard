@@ -62,6 +62,75 @@ type mcpServerWire struct {
 	Args      []string          `json:"args,omitempty"`
 	Env       map[string]string `json:"env,omitempty"`
 }
+
+type claudeHookSettings struct {
+	Matcher string            `json:"matcher"`
+	Hooks   []claudeHookEntry `json:"hooks"`
+}
+
+type claudeHookEntry struct {
+	Type      string         `json:"type"`
+	Server    string         `json:"server"`
+	Tool      string         `json:"tool"`
+	Input     map[string]any `json:"input"`
+	Timeout   int            `json:"timeout,omitempty"`
+	OnFailure string         `json:"onFailure,omitempty"`
+}
+
+func mcpElicitationHookSettings(servers []mcpServerWire) map[string][]claudeHookSettings {
+	settings := map[string][]claudeHookSettings{}
+	for _, server := range servers {
+		if !validExternalMCPServerName(server.Name) {
+			continue
+		}
+		settings["Elicitation"] = append(settings["Elicitation"], claudeHookSettings{
+			Matcher: "^" + regexp.QuoteMeta(server.Name) + "$",
+			Hooks: []claudeHookEntry{{
+				Type:      "mcp_tool",
+				Server:    "yard",
+				Tool:      "permission",
+				Timeout:   245,
+				OnFailure: "block",
+				Input: map[string]any{
+					"tool_name": "mcp__yard__elicitation",
+					"input": map[string]any{
+						"mcp_server_name":  "${mcp_server_name}",
+						"message":          "${message}",
+						"mode":             "${mode}",
+						"url":              "${url}",
+						"elicitation_id":   "${elicitation_id}",
+						"requested_schema": "${requested_schema}",
+					},
+				},
+			}},
+		})
+		settings["PostToolUse"] = append(settings["PostToolUse"], claudeHookSettings{
+			Matcher: "^mcp__" + regexp.QuoteMeta(server.Name) + "__.*$",
+			Hooks: []claudeHookEntry{{
+				Type:      "mcp_tool",
+				Server:    "yard",
+				Tool:      "permission",
+				Timeout:   10,
+				OnFailure: "continue",
+				Input: map[string]any{
+					"tool_name": "mcp__yard__elicitation_result",
+					"input": map[string]any{
+						"hook_event_name": "PostToolUse",
+						"tool_name":       "${tool_name}",
+					},
+				},
+			}},
+		})
+	}
+	if len(settings["Elicitation"]) == 0 {
+		delete(settings, "Elicitation")
+	}
+	if len(settings["PostToolUse"]) == 0 {
+		delete(settings, "PostToolUse")
+	}
+	return settings
+}
+
 type cliToolWire struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
@@ -1061,7 +1130,7 @@ func createSandboxSettingsFileForTurn(turn brainTurnWire, orgID string, wrapper 
 }
 
 func createSandboxSettingsFileForTurnWithPrivateDir(turn brainTurnWire, orgID string, wrapper *cliWrapperServer, privateTurnDir string, allowWritePaths ...string) (string, error) {
-	return createSandboxSettingsFileModeForTurnAndPrivateDir(orgID, turn.Agent.ID, false, wrapper, privateTurnDir, allowWritePaths...)
+	return createSandboxSettingsFileModeForTurnAndPrivateDirWithMcp(orgID, turn.Agent.ID, false, wrapper, privateTurnDir, turn.McpServers, allowWritePaths...)
 }
 
 func createVerifySandboxSettingsFile(orgID string, allowWritePaths ...string) (string, error) {
@@ -1077,6 +1146,10 @@ func createSandboxSettingsFileModeForTurn(orgID, agentID string, verify bool, wr
 }
 
 func createSandboxSettingsFileModeForTurnAndPrivateDir(orgID, agentID string, verify bool, wrapper *cliWrapperServer, privateTurnDir string, allowWritePaths ...string) (string, error) {
+	return createSandboxSettingsFileModeForTurnAndPrivateDirWithMcp(orgID, agentID, verify, wrapper, privateTurnDir, nil, allowWritePaths...)
+}
+
+func createSandboxSettingsFileModeForTurnAndPrivateDirWithMcp(orgID, agentID string, verify bool, wrapper *cliWrapperServer, privateTurnDir string, mcpServers []mcpServerWire, allowWritePaths ...string) (string, error) {
 	// Sem home absoluta o denyRead viraria relativo e não protegeria nada: falha fechado.
 	if home, err := os.UserHomeDir(); err != nil || !filepath.IsAbs(home) {
 		return "", fmt.Errorf("sandbox: home do usuário indisponível")
@@ -1141,7 +1214,8 @@ func createSandboxSettingsFileModeForTurnAndPrivateDir(orgID, agentID string, ve
 		}
 	}
 	settings := struct {
-		AutoMemoryEnabled bool `json:"autoMemoryEnabled"`
+		AutoMemoryEnabled bool                            `json:"autoMemoryEnabled"`
+		Hooks             map[string][]claudeHookSettings `json:"hooks,omitempty"`
 		Sandbox           struct {
 			Enabled                  bool `json:"enabled"`
 			AutoAllowBashIfSandboxed bool `json:"autoAllowBashIfSandboxed"`
@@ -1159,6 +1233,7 @@ func createSandboxSettingsFileModeForTurnAndPrivateDir(orgID, agentID string, ve
 		} `json:"sandbox"`
 	}{}
 	settings.AutoMemoryEnabled = false
+	settings.Hooks = mcpElicitationHookSettings(mcpServers)
 	settings.Sandbox.Enabled = true
 	settings.Sandbox.AutoAllowBashIfSandboxed = false
 	settings.Sandbox.AllowUnsandboxedCommands = !verify

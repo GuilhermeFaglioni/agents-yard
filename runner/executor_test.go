@@ -648,7 +648,7 @@ func TestA1SandboxSettingsRouteMcpElicitationsThroughYardHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for event, wantMatchers := range map[string][]string{
-		"Elicitation": {"calendar", "drive"},
+		"Elicitation": {"^calendar$", "^drive$"},
 		"PostToolUse": {"^mcp__calendar__.*$", "^mcp__drive__.*$"},
 	} {
 		groups := settings.Hooks[event]

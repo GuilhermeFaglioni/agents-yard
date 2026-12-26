@@ -183,6 +183,21 @@ export const passo8 = {
     connSummary_none: 'nenhuma',
     // aprovação de MCP no chat
     approvalMcpBadge: 'MCP · {{server}}',
+    approvalMcpMessage: 'Mensagem do servidor MCP',
+    approvalMcpElicitationDetails:
+      'Confirmação separada solicitada pelo servidor MCP; confiar no conector não aprova este pedido.',
+    approvalMcpUrlUnsupported:
+      'O servidor MCP pediu uma confirmação por URL. O Yard não abre esse endereço, então cancelou o pedido.',
+    approvalMcpSchemaUnsupported:
+      'O servidor MCP pediu campos que esta tela não consegue confirmar com segurança. O pedido foi cancelado.',
+    approvalMcpMessageInvalid:
+      'A mensagem do servidor MCP está vazia ou excede o limite. O pedido foi cancelado.',
+    approvalMcpNotReceived:
+      'A confirmação não chegou a uma resposta da pessoa. O pedido foi cancelado.',
+    approvalMcpDuplicate:
+      'O pedido de confirmação foi duplicado enquanto outro pedido do MCP aguardava resposta. O pedido duplicado foi cancelado.',
+    approvalMcpLimit:
+      'O limite de aprovações pendentes foi atingido. O pedido MCP foi cancelado.',
     approvalMcpDetails:
       'Servidor MCP: {{server}}. Ferramentas de MCP pedem aprovação por padrão. O dono pode marcar o MCP como confiável em',
     approvalMcpSettingsLink: 'Configurações → MCPs',
@@ -413,6 +428,21 @@ export const passo8 = {
     connOwnerEmpty: 'Ask the workspace owner to register MCPs and CLIs.',
     connSummary_none: 'none',
     approvalMcpBadge: 'MCP · {{server}}',
+    approvalMcpMessage: 'MCP server message',
+    approvalMcpElicitationDetails:
+      'This is a separate confirmation requested by the MCP server. Trusting the connector does not approve it.',
+    approvalMcpUrlUnsupported:
+      'The MCP server requested URL confirmation. Agents Yard does not open that address, so the request was canceled.',
+    approvalMcpSchemaUnsupported:
+      'The MCP server requested fields this screen cannot confirm safely. The request was canceled.',
+    approvalMcpMessageInvalid:
+      'The MCP server message is empty or over the size limit. The request was canceled.',
+    approvalMcpNotReceived:
+      'The confirmation did not receive a response from the person. The request was canceled.',
+    approvalMcpDuplicate:
+      'The confirmation request was duplicated while another MCP request awaited a response. The duplicate request was canceled.',
+    approvalMcpLimit:
+      'The pending approval limit was reached. The MCP request was canceled.',
     approvalMcpDetails:
       'MCP server: {{server}}. MCP tools ask for approval by default. The owner can mark the MCP as trusted in',
     approvalMcpSettingsLink: 'Settings → MCPs',

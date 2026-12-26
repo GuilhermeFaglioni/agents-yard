@@ -129,6 +129,7 @@ export type TurnCtx = {
   channelId: string | null;
   triggerMemberId: string | null;
   turnSeq: number;
+  mcpServers?: { id: string; name: string }[];
   trustedMcpServers?: { id: string; name: string }[];
   trustedCliCommands?: string[];
   cliCommands?: string[];
@@ -1264,6 +1265,22 @@ type ScreenApprovalTool = (typeof SCREEN_APPROVAL_TOOLS)[number];
 const DESKTOP_APPROVAL_TOOLS = ['desktop_session', 'desktop_dangerous'];
 const SCREEN_APPROVAL_TTL = 10 * 60_000;
 const HELP_TTL = 30 * 60_000;
+const MCP_ELICITATION_TIMEOUT = 230_000;
+const MCP_ELICITATION_TOOL_SUFFIX = 'agents_yard_elicitation';
+const MCP_ELICITATION_REPORTED = {
+  approved: 'yard_mcp_elicitation:approved',
+  denied: 'yard_mcp_elicitation:denied',
+  notReceived: 'yard_mcp_elicitation:not_received',
+  reported: 'yard_mcp_elicitation:reported',
+} as const;
+const MCP_ELICITATION_REASONS = {
+  unsupportedUrl: 'yard_mcp_elicitation_url_unsupported',
+  unsupportedSchema: 'yard_mcp_elicitation_schema_unsupported',
+  invalidMessage: 'yard_mcp_elicitation_message_invalid',
+  notReceived: 'yard_mcp_elicitation_not_received',
+  duplicate: 'yard_mcp_elicitation_duplicate',
+  limit: 'yard_mcp_elicitation_limit',
+} as const;
 /** Teto de saltos de uma conversa entre agentes: cada agente pode responder mais de uma vez até este limite. */
 export const CONVERSATION_MAX_HOPS = 10;
 const CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/gu;
@@ -1323,6 +1340,102 @@ function strictText(value: unknown, max: number) {
   if (typeof value !== 'string') return '';
   const cleaned = value.replace(CONTROL_OR_FORMAT, '').trim();
   return Array.from(cleaned).length > max ? '' : cleaned;
+}
+
+function mcpElicitationToolName(serverName: string) {
+  return `mcp__${serverName}__${MCP_ELICITATION_TOOL_SUFFIX}`;
+}
+
+function parseMcpElicitationForm(
+  value: unknown,
+):
+  | { ok: true; content: Record<string, unknown> }
+  | { ok: false; reason: string } {
+  let requested = value;
+  if (typeof requested === 'string') {
+    if (requested.length > 16_384) {
+      return { ok: false, reason: MCP_ELICITATION_REASONS.unsupportedSchema };
+    }
+    try {
+      requested = JSON.parse(requested) as unknown;
+    } catch {
+      return { ok: false, reason: MCP_ELICITATION_REASONS.unsupportedSchema };
+    }
+  }
+  if (
+    requested === null ||
+    typeof requested !== 'object' ||
+    Array.isArray(requested)
+  )
+    return { ok: false, reason: MCP_ELICITATION_REASONS.unsupportedSchema };
+  try {
+    if (JSON.stringify(requested).length > 16_384)
+      return { ok: false, reason: MCP_ELICITATION_REASONS.unsupportedSchema };
+  } catch {
+    return { ok: false, reason: MCP_ELICITATION_REASONS.unsupportedSchema };
+  }
+  const schema = requested as Record<string, unknown>;
+  if (
+    Object.keys(schema).some(
+      (key) =>
+        !['type', 'properties', 'required', 'title', 'description'].includes(
+          key,
+        ),
+    ) ||
+    schema.type !== 'object' ||
+    (schema.title !== undefined && typeof schema.title !== 'string') ||
+    (schema.description !== undefined && typeof schema.description !== 'string')
+  )
+    return { ok: false, reason: MCP_ELICITATION_REASONS.unsupportedSchema };
+  const properties = schema.properties;
+  if (
+    properties === null ||
+    typeof properties !== 'object' ||
+    Array.isArray(properties)
+  )
+    return { ok: false, reason: MCP_ELICITATION_REASONS.unsupportedSchema };
+  const entries = Object.entries(properties as Record<string, unknown>);
+  const required = schema.required;
+  if (
+    required !== undefined &&
+    (!Array.isArray(required) ||
+      required.some((item) => typeof item !== 'string') ||
+      new Set(required).size !== required.length)
+  )
+    return { ok: false, reason: MCP_ELICITATION_REASONS.unsupportedSchema };
+  if (entries.length === 0) {
+    return required === undefined ||
+      (Array.isArray(required) && required.length === 0)
+      ? { ok: true, content: {} }
+      : { ok: false, reason: MCP_ELICITATION_REASONS.unsupportedSchema };
+  }
+  if (entries.length !== 1)
+    return { ok: false, reason: MCP_ELICITATION_REASONS.unsupportedSchema };
+  const [field, rawFieldSchema] = entries[0] ?? [];
+  if (
+    !field ||
+    field.length > 100 ||
+    /[\p{Cc}\p{Cf}]/u.test(field) ||
+    rawFieldSchema === null ||
+    typeof rawFieldSchema !== 'object' ||
+    Array.isArray(rawFieldSchema)
+  )
+    return { ok: false, reason: MCP_ELICITATION_REASONS.unsupportedSchema };
+  const fieldSchema = rawFieldSchema as Record<string, unknown>;
+  if (
+    fieldSchema.type !== 'boolean' ||
+    Object.keys(fieldSchema).some(
+      (key) => !['type', 'title', 'description'].includes(key),
+    ) ||
+    (required !== undefined &&
+      !(
+        Array.isArray(required) &&
+        (required.length === 0 ||
+          (required.length === 1 && required[0] === field))
+      ))
+  )
+    return { ok: false, reason: MCP_ELICITATION_REASONS.unsupportedSchema };
+  return { ok: true, content: { [field]: true } };
 }
 
 async function approvalDTO(
@@ -1470,10 +1583,16 @@ export function createToolGateway(deps: {
   embedder?: Embedder;
   /** Limites de envio do WhatsApp (GUI-54, R3). */
   whatsappLimits?: WhatsappSendLimits;
+  /** Prazo de confirmação MCP, injetável para os testes do gateway. */
+  mcpElicitationTimeoutMs?: number;
 }) {
   const { db, queue, events } = deps;
   const embedder = deps.embedder ?? createHashEmbedder();
   const clock = deps.clock ?? (() => new Date());
+  const mcpElicitationTimeoutMs = Math.max(
+    5,
+    deps.mcpElicitationTimeoutMs ?? MCP_ELICITATION_TIMEOUT,
+  );
   const cliProxyGrants = new Map<string, number>();
   const cliProxyGrantKey = (
     runId: string,
@@ -1900,6 +2019,304 @@ export function createToolGateway(deps: {
     return {
       behavior: 'deny' as const,
       message: `Pedi aprovação para: ${result.approval.title}. Não tente de novo agora; termine sua resposta dizendo o que está esperando.`,
+    };
+  }
+
+  function elicitationHookReply(
+    action: 'accept' | 'decline' | 'cancel',
+    content?: Record<string, unknown>,
+  ) {
+    return {
+      hookSpecificOutput: {
+        hookEventName: 'Elicitation',
+        action,
+        ...(action === 'accept' ? { content: content ?? {} } : {}),
+      },
+    };
+  }
+
+  async function requestMcpElicitation(
+    ctx: TurnCtx,
+    requestId: string,
+    rawInput: unknown,
+  ) {
+    const input = asRecord(rawInput);
+    const serverName = strictText(input.mcp_server_name, 100);
+    const message = strictText(input.message, 2_000);
+    const elicitationId = strictText(input.elicitation_id, 200);
+    if (
+      !/^[A-Za-z0-9][A-Za-z0-9.-]{0,99}$/.test(serverName) ||
+      serverName.toLowerCase() === 'yard' ||
+      !ctx.mcpServers?.some((server) => server.name === serverName) ||
+      !requestId ||
+      requestId.length > 200 ||
+      requestId.includes('\0')
+    )
+      return elicitationHookReply('cancel');
+
+    let unsupportedReason: string | null = null;
+    const mode = input.mode;
+    if (
+      mode === 'url' ||
+      (typeof input.url === 'string' && input.url.length > 0)
+    )
+      unsupportedReason = MCP_ELICITATION_REASONS.unsupportedUrl;
+    else if (mode !== undefined && mode !== 'form')
+      unsupportedReason = MCP_ELICITATION_REASONS.unsupportedSchema;
+    else if (!message)
+      unsupportedReason = MCP_ELICITATION_REASONS.invalidMessage;
+    const form = unsupportedReason
+      ? null
+      : parseMcpElicitationForm(input.requested_schema);
+    if (form && !form.ok) unsupportedReason = form.reason;
+
+    const toolName = mcpElicitationToolName(serverName);
+    const hash = actionHash(toolName, {
+      requestId: elicitationId || requestId,
+      turnSeq: ctx.turnSeq,
+    });
+    const result = await db.transaction(async (tx) => {
+      await lockRun(tx, ctx.runId);
+      const [run] = await tx
+        .select()
+        .from(schema.agentRuns)
+        .where(
+          and(
+            eq(schema.agentRuns.id, ctx.runId),
+            eq(schema.agentRuns.orgId, ctx.orgId),
+            eq(schema.agentRuns.agentId, ctx.agentId),
+            eq(schema.agentRuns.status, 'running'),
+            eq(schema.agentRuns.turnSeq, ctx.turnSeq),
+          ),
+        );
+      if (!run) return { kind: 'inactive' as const };
+      const [duplicate] = await tx
+        .select()
+        .from(schema.approvals)
+        .where(
+          and(
+            eq(schema.approvals.runId, ctx.runId),
+            eq(schema.approvals.actionHash, hash),
+          ),
+        );
+      if (duplicate) {
+        const [marked] = await tx
+          .update(schema.approvals)
+          .set({ systemReason: MCP_ELICITATION_REPORTED.notReceived })
+          .where(eq(schema.approvals.id, duplicate.id))
+          .returning();
+        return { kind: 'duplicate' as const, approval: marked ?? duplicate };
+      }
+      const activeApprovals = await tx
+        .select({ toolName: schema.approvals.toolName })
+        .from(schema.approvals)
+        .where(
+          and(
+            eq(schema.approvals.runId, ctx.runId),
+            eq(schema.approvals.status, 'pending'),
+          ),
+        );
+      const pendingElicitation = activeApprovals.some((approval) =>
+        approval.toolName.endsWith(`__${MCP_ELICITATION_TOOL_SUFFIX}`),
+      );
+      const pendingLimit = (await pendingCount(tx, ctx)) >= 3;
+      const reason = unsupportedReason
+        ? unsupportedReason
+        : pendingElicitation
+          ? MCP_ELICITATION_REASONS.duplicate
+          : pendingLimit
+            ? MCP_ELICITATION_REASONS.limit
+            : null;
+      const status = reason ? 'expired' : 'pending';
+      const id = newId();
+      const createdHash =
+        pendingElicitation || pendingLimit
+          ? actionHash(toolName, { requestId, duplicateId: id })
+          : hash;
+      const [approval] = await tx
+        .insert(schema.approvals)
+        .values({
+          id,
+          orgId: ctx.orgId,
+          runId: ctx.runId,
+          agentId: ctx.agentId,
+          channelId: ctx.channelId,
+          toolName,
+          input: { requestId, elicitationId, serverName } as object,
+          actionHash: createdHash,
+          title: serverName,
+          detail: message,
+          status,
+          ...(reason
+            ? { reason, systemReason: MCP_ELICITATION_REPORTED.notReceived }
+            : {}),
+          risk: 'medium',
+          expiresAt: new Date(clock().getTime() + mcpElicitationTimeoutMs),
+        })
+        .returning();
+      if (status === 'pending')
+        await insertStep(tx, ctx.orgId, ctx.runId, 'approval', {
+          approvalId: id,
+          status,
+          turnSeq: ctx.turnSeq,
+        });
+      return { kind: status, approval } as const;
+    });
+    if (
+      result.kind === 'inactive' ||
+      result.kind === 'duplicate' ||
+      !result.approval
+    )
+      return elicitationHookReply('cancel');
+
+    const approval = await approvalDTO(db, result.approval);
+    await events.publish({
+      type: 'approval.updated',
+      orgId: ctx.orgId,
+      channelId: ctx.channelId,
+      taskId: approval.taskId,
+      approval,
+    });
+    if (result.kind === 'expired') return elicitationHookReply('cancel');
+
+    const deadline = Date.now() + mcpElicitationTimeoutMs;
+    while (Date.now() < deadline) {
+      const [[run], [current]] = await Promise.all([
+        db
+          .select({
+            status: schema.agentRuns.status,
+            turnSeq: schema.agentRuns.turnSeq,
+          })
+          .from(schema.agentRuns)
+          .where(
+            and(
+              eq(schema.agentRuns.id, ctx.runId),
+              eq(schema.agentRuns.orgId, ctx.orgId),
+            ),
+          ),
+        db
+          .select()
+          .from(schema.approvals)
+          .where(eq(schema.approvals.id, result.approval.id)),
+      ]);
+      if (run?.status !== 'running' || run?.turnSeq !== ctx.turnSeq) {
+        await expireMcpElicitation(result.approval.id);
+        return elicitationHookReply('cancel');
+      }
+      if (current?.status === 'approved') {
+        await markMcpElicitationResult(result.approval.id, 'approved');
+        return elicitationHookReply('accept', form?.ok ? form.content : {});
+      }
+      if (current?.status === 'denied') {
+        await markMcpElicitationResult(result.approval.id, 'denied');
+        return elicitationHookReply('decline');
+      }
+      if (current?.status === 'expired') {
+        await markMcpElicitationResult(result.approval.id, 'not_received');
+        return elicitationHookReply('cancel');
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    await expireMcpElicitation(result.approval.id);
+    return elicitationHookReply('cancel');
+  }
+
+  async function markMcpElicitationResult(
+    approvalId: string,
+    outcome: 'approved' | 'denied' | 'not_received',
+  ) {
+    const marker =
+      outcome === 'denied'
+        ? MCP_ELICITATION_REPORTED.denied
+        : outcome === 'not_received'
+          ? MCP_ELICITATION_REPORTED.notReceived
+          : MCP_ELICITATION_REPORTED.approved;
+    await db
+      .update(schema.approvals)
+      .set({
+        systemReason: marker,
+        ...(outcome === 'not_received'
+          ? { reason: MCP_ELICITATION_REASONS.notReceived }
+          : {}),
+      })
+      .where(eq(schema.approvals.id, approvalId));
+  }
+
+  async function expireMcpElicitation(approvalId: string) {
+    const [expired] = await db
+      .update(schema.approvals)
+      .set({
+        status: 'expired',
+        reason: MCP_ELICITATION_REASONS.notReceived,
+        systemReason: MCP_ELICITATION_REPORTED.notReceived,
+      })
+      .where(
+        and(
+          eq(schema.approvals.id, approvalId),
+          eq(schema.approvals.status, 'pending'),
+        ),
+      )
+      .returning();
+    if (!expired) {
+      await markMcpElicitationResult(approvalId, 'not_received');
+      return;
+    }
+    const approval = await approvalDTO(db, expired);
+    await events.publish({
+      type: 'approval.updated',
+      orgId: expired.orgId,
+      channelId: expired.channelId,
+      taskId: approval.taskId,
+      approval,
+    });
+  }
+
+  async function mcpElicitationResult(ctx: TurnCtx, rawInput: unknown) {
+    const input = asRecord(rawInput);
+    const toolName = strictText(input.tool_name, 300);
+    const match = /^mcp__([A-Za-z0-9][A-Za-z0-9.-]{0,99})__(.+)$/.exec(
+      toolName,
+    );
+    let additionalContext: string | null = null;
+    const serverName = match?.[1];
+    if (
+      input.hook_event_name === 'PostToolUse' &&
+      serverName &&
+      serverName.toLowerCase() !== 'yard' &&
+      ctx.mcpServers?.some((server) => server.name === serverName)
+    ) {
+      const candidate = await db
+        .select()
+        .from(schema.approvals)
+        .where(
+          and(
+            eq(schema.approvals.runId, ctx.runId),
+            eq(schema.approvals.toolName, mcpElicitationToolName(serverName)),
+            inArray(schema.approvals.systemReason, [
+              MCP_ELICITATION_REPORTED.denied,
+              MCP_ELICITATION_REPORTED.notReceived,
+            ]),
+          ),
+        )
+        .orderBy(desc(schema.approvals.createdAt), desc(schema.approvals.id))
+        .limit(1);
+      const row = candidate[0];
+      if (row) {
+        additionalContext =
+          row.systemReason === MCP_ELICITATION_REPORTED.denied
+            ? 'The person explicitly denied this MCP confirmation in Agents Yard. Report that decision and do not retry automatically.'
+            : 'The MCP confirmation did not receive a response from the person in Agents Yard. Do not say the person declined it and do not retry automatically.';
+        await db
+          .update(schema.approvals)
+          .set({ systemReason: MCP_ELICITATION_REPORTED.reported })
+          .where(eq(schema.approvals.id, row.id));
+      }
+    }
+    return {
+      hookSpecificOutput: {
+        hookEventName: 'PostToolUse',
+        ...(additionalContext ? { additionalContext } : {}),
+      },
     };
   }
 
@@ -5945,10 +6362,14 @@ export function createToolGateway(deps: {
       const isScreenTool = (
         SCREEN_APPROVAL_TOOLS as readonly string[]
       ).includes(row.toolName);
-      if (isScreenTool && input.rememberRule !== undefined)
+      if (
+        (isScreenTool ||
+          row.toolName.endsWith(`__${MCP_ELICITATION_TOOL_SUFFIX}`)) &&
+        input.rememberRule !== undefined
+      )
         throw new GatewayError(
           'ValidationError',
-          'Desktop and browser approvals cannot save a rule',
+          'Screen and MCP elicitation approvals cannot save a rule',
         );
       const needsValidity =
         row.toolName === 'desktop_session' && input.decision === 'approve';
@@ -6537,6 +6958,8 @@ export function createToolGateway(deps: {
   return {
     listTools,
     permission,
+    requestMcpElicitation,
+    mcpElicitationResult,
     authorizeCLI,
     clearCLIGrants,
     call,
