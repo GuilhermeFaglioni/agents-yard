@@ -214,7 +214,7 @@ it('A20: protocolo v11 exige hello.capabilities e carrega os frames de tela', as
   const hello: import('./index').Hello = {
     type: 'hello',
     token: 't',
-    protocolVersion: 12,
+    protocolVersion: 13,
     os: 'darwin',
     arch: 'arm64',
     runnerVersion: 'x',

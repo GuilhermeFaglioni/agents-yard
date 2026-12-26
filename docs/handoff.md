@@ -942,5 +942,18 @@ Próxima: fase "Próximo" (GUI-53, 61, 62) e o resto do backlog que dependia dos
   `canvas.view.test.tsx` "A8: … Delete no nó selecionado" falha na suíte web completa neste Mac, também na `main`, e
   passa sozinho.
 
+## Logo nova e anexos (passo 15 · 03, 26/12/2026)
+
+- Pedido do dono: pôr a logo nova e poder mandar imagens e PDFs aos agentes. Vídeo fica para depois.
+- Spec `specs/passo-15/03-logo-e-anexos.md`; wireframe `design/wireframes/01-canal.html`.
+- Logo: `apps/web/public/logo.png` e ícones da PWA saem do arquivo do dono (`marca-videos/logo.png`, fora do
+  repositório), só recortado. Componente `ui/Logo.tsx`. O `icon.svg` antigo saiu.
+- Anexos: mensagem multipart → `message_attachments` (migração 0071) → `turn.attachments` (protocolo v13) → bloco nativo
+  do Claude Code + cópia em `anexos/`, na pasta do agente. Regras em `packages/engine/src/attachments.ts`.
+- Só a mensagem que aciona o agente vai embutida; o resto do contexto vai como arquivo, para não repetir o gasto.
+- PDF recusado pela API não estraga a sessão: o Claude Code 2.1.354 retira o documento e segue (conferido).
+- Limites conhecidos: `anexos/` só cresce (o dono apaga pela tela Arquivos) e PDF longo aberto pelo caminho precisa do
+  `poppler-utils` na máquina do runner.
+
 Próxima: resto do backlog (GUI-47, 48, 57, 58, 59, 63–67). Fora destas fatias e ainda em aberto: ensaio antes de
 publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa, tempo real da caixa para membros.
