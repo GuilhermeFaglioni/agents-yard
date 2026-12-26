@@ -31,6 +31,9 @@ rodando no próprio computador, sem acesso ao repositório. Também dá para ins
 - **A conta é criada na tela** (spec 05). O instalador nunca pede nem gera senha de pessoa.
 - **Atualização é manual** (`agents-yard atualizar`): copia o banco, migra, troca e volta sozinha se falhar.
 
+- **Segredos longe dos agentes:** os agentes rodam com o usuário da pessoa. `RUNNER_DENY_READ` põe `config/` e
+  `copias/` nas negações do sandbox, e o nome `.env*` já é negado pela política do servidor às outras ferramentas.
+
 ## Fora de escopo
 
 Windows sem WSL, instalação sem Docker, atualização automática, assinatura da Apple, vários espaços por computador.
@@ -42,11 +45,11 @@ Windows sem WSL, instalação sem Docker, atualização automática, assinatura 
 - R2 (instalar): `instalar.sh` confere sistema, Docker, Compose, Claude Code e utilitários **antes de mudar
   qualquer coisa**; lista de uma vez tudo o que falta e sai com 2. Não instala programa nem usa `sudo`.
 - R3 (instalar): baixa por HTTPS, confere o SHA-256, e só então extrai. Soma errada ou ausente para tudo.
-- R4 (instalar): gera os segredos em `config/app.env` (0600), monta a imagem, sobe o banco, migra, sobe o servidor,
+- R4 (instalar): gera os segredos em `config/.env` (0600), monta a imagem, sobe o banco, migra, sobe o servidor,
   espera `/api/health` com a versão certa, liga o runner e mostra o link de cadastro. Rodar de novo conserta ou
   atualiza sem trocar segredos nem perder dados.
 - R5 (runner): espera o cadastro terminar antes de conectar, para o Yardie ficar disponível em segundos.
-- R6 (comando): `status`, `abrir`, `iniciar`, `parar`, `logs`, `atualizar`, `nova-senha`, `endereco`, `navegador`,
+- R6 (comando): `status`, `abrir`, `iniciar`, `parar`, `logs`, `atualizar`, `nova-senha`, `endereco`, `navegador`, `whatsapp`,
   `desinstalar`. `desinstalar` preserva os dados; apagar tudo exige `--apagar-dados` e digitar `apagar`.
 - R7 (atualizar): copia o banco antes de migrar; falha em qualquer ponto depois volta a versão e o banco e religa o
   runner. Guarda as 5 últimas cópias e a versão anterior. Duas execuções ao mesmo tempo: a segunda recusa.
@@ -61,7 +64,7 @@ Windows sem WSL, instalação sem Docker, atualização automática, assinatura 
 - A2. Requisitos ausentes: lista completa, saída 2, nada criado. (R2)
 - A3. Pacote adulterado ou sem soma não é extraído. (R3)
 - A4. Instalação limpa em Mac e em Linux: página, cadastro, login e runner conectado. (R4, R5)
-- A5. Rodar de novo mantém `app.env` e os dados. (R4)
+- A5. Rodar de novo mantém `config/.env` e os dados. (R4)
 - A6. Atualização boa mantém os dados; versão que não sobe e migração que falha voltam à anterior, com o banco de
   antes. (R7)
 - A7. Reiniciar a máquina Linux traz tudo de volta. (R4)
