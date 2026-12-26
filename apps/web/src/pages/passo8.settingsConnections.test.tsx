@@ -68,6 +68,7 @@ describe('Configurações: abas', () => {
       'notifications',
       'workspace',
       'skills',
+      'models',
       'connectors',
       'mcp',
     ]);

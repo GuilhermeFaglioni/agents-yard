@@ -79,6 +79,7 @@ describe('rotas e abas', () => {
       'notifications',
       'workspace',
       'skills',
+      'models',
       'connectors',
       'mcp',
     ]);
