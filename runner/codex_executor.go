@@ -1,0 +1,497 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/agents-yard/runner/workspace"
+)
+
+var codexHomeSemaphores sync.Map
+
+func lockCodexHome(ctx context.Context, home string) (func(), error) {
+	value, _ := codexHomeSemaphores.LoadOrStore(home, make(chan struct{}, 1))
+	semaphore := value.(chan struct{})
+	select {
+	case semaphore <- struct{}{}:
+		return func() { <-semaphore }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func detectCodex(binary string) executorInfo {
+	if binary == "" {
+		binary = "codex"
+	}
+	path, err := exec.LookPath(binary)
+	if err != nil {
+		return executorInfo{Available: false}
+	}
+	isolation, err := newCodexIsolatedHome()
+	if err != nil {
+		return executorInfo{Available: false}
+	}
+	defer os.RemoveAll(isolation)
+	command := exec.Command(path, "--version")
+	command.Dir = isolation
+	command.Env = cleanCodexEnvironment(path, isolation, isolation)
+	output, err := command.Output()
+	if err != nil {
+		return executorInfo{Available: false}
+	}
+	version := strings.TrimSpace(string(output))
+	if version == "" {
+		return executorInfo{Available: false}
+	}
+	return executorInfo{Available: true, Version: &version}
+}
+
+func runCodexTurn(ctx context.Context, turn brainTurnWire, emit func(brainEvent) error, idleTimeout time.Duration, exchange func(context.Context, string, string, any, string) (json.RawMessage, error), migration func(workspace.MigrationWarning) error) turnResult {
+	if turn.Provider == nil || turn.Provider.Kind != "chatgpt_subscription" || turn.Provider.ID == "" || turn.OrgID == "" {
+		return failTurn("protocol", "Codex requires an organization ChatGPT subscription provider", false)
+	}
+	if strings.TrimSpace(os.Getenv("RUNNER_ISOLATION")) == "linux" {
+		return failTurn("unknown", "Codex is unavailable with system-user isolation", false)
+	}
+	if _, err := loadIsolationConfig(os.Getenv); err != nil {
+		return failTurn("unknown", "runner isolation configuration is invalid", false)
+	}
+	bin := os.Getenv("CODEX_BIN")
+	if bin == "" {
+		bin = "codex"
+	}
+	codexBinary, err := exec.LookPath(bin)
+	if err != nil {
+		return failTurn("cli_missing", "Codex executable not found", false)
+	}
+	if idleTimeout <= 0 {
+		idleTimeout = turnIdleTimeout()
+	}
+	turnCtx, cancel := context.WithTimeout(ctx, idleTimeout)
+	defer cancel()
+	if err := turnCtx.Err(); err != nil {
+		return classifyCodexContextError(err)
+	}
+
+	credentialHome, err := ensureCodexCredentialHome(runnerHome(), turn.OrgID, turn.Provider.ID)
+	if err != nil {
+		return failTurn("provider_rejected", "Codex login is unavailable for this organization and provider", false)
+	}
+	unlock, err := lockCodexHome(turnCtx, credentialHome)
+	if err != nil {
+		return classifyCodexContextError(err)
+	}
+	defer unlock()
+	if err := secureCodexAuthFile(credentialHome); err != nil {
+		return failTurn("provider_rejected", "ChatGPT is not connected on this runner", false)
+	}
+
+	prepared, preparationResult := prepareTurnWorkspace(turnCtx, turn, migration)
+	if prepared == nil {
+		return preparationResult
+	}
+	defer prepared.cleanup()
+	turn = prepared.Turn
+	if turnCtx.Err() != nil {
+		return classifyCodexContextError(turnCtx.Err())
+	}
+
+	if len(turn.Attachments) > 0 && turn.OrgID != "" && !turn.Verify {
+		_ = prepareAttachments(runnerHome(), turn.OrgID, turn.Agent.ID, turn.Attachments, nil)
+		for _, attachment := range turn.Attachments {
+			path := filepath.Join(runnerHome(), "orgs", turn.OrgID, "agents", turn.Agent.ID, attachmentsFolder, attachmentFileName(attachment))
+			info, err := os.Lstat(path)
+			if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+				return failTurn("unknown", "could not safely prepare turn attachments", false)
+			}
+		}
+	}
+
+	readRoots := append([]string{prepared.WorkDir}, prepared.AddDirs...)
+	readRoots, err = normalizeCodexRoots(readRoots)
+	if err != nil {
+		return failTurn("protocol", "invalid Codex read roots", false)
+	}
+	writeRoots := []string(nil)
+	if !turn.Verify && turnHasWriteTools(turn.Tools) {
+		writeRoots = append(writeRoots, prepared.WorkDir)
+		for _, directory := range prepared.AddDirs {
+			if directory != prepared.PrivateSkillsRoot {
+				writeRoots = append(writeRoots, directory)
+			}
+		}
+	}
+	writeRoots, err = normalizeCodexRoots(writeRoots)
+	if err != nil {
+		return failTurn("protocol", "invalid Codex write roots", false)
+	}
+
+	appHome, err := newCodexIsolatedHome()
+	if err != nil {
+		return failTurn("unknown", "could not prepare Codex process home", false)
+	}
+	defer os.RemoveAll(appHome)
+	appCWD := filepath.Join(appHome, "cwd")
+	if err := os.Mkdir(appCWD, 0700); err != nil {
+		return failTurn("unknown", "could not prepare empty Codex working directory", false)
+	}
+	commandHome, err := os.MkdirTemp(prepared.WorkDir, ".yard-codex-")
+	if err != nil {
+		return failTurn("unknown", "could not prepare command environment", false)
+	}
+	defer os.RemoveAll(commandHome)
+	if err := os.Chmod(commandHome, 0700); err != nil {
+		return failTurn("unknown", "could not protect command environment", false)
+	}
+	commandTemp := filepath.Join(commandHome, "tmp")
+	if err := os.Mkdir(commandTemp, 0700); err != nil {
+		return failTurn("unknown", "could not prepare command temporary directory", false)
+	}
+
+	toolNames := codexToolsForTurn(turn)
+	secretValues := collectTurnSecrets(turn)
+	var toolSequence atomic.Uint64
+	sandbox := codexSandboxContext{Binary: codexBinary, Home: credentialHome, Profile: "yard", IsolatedHome: commandHome, Verify: turn.Verify}
+	bridge, mcpURL, mcpSecret, err := startCodexMCP(toolNames, func(callCtx context.Context, name string, input any) (map[string]any, error) {
+		toolUseID := fmt.Sprintf("codex-tool-%d", toolSequence.Add(1))
+		if err := emit(brainEvent{Type: "tool_call", ToolUseID: toolUseID, Name: name, Input: input, Origin: "native"}); err != nil {
+			return nil, err
+		}
+		call := func(execCtx context.Context, toolName string, updatedInput any) (map[string]any, error) {
+			return executeCodexTool(execCtx, toolName, updatedInput, prepared.WorkDir, readRoots, writeRoots, sandbox)
+		}
+		permissionExchange := func(permissionCtx context.Context, kind, toolName string, arguments any, workdir string) (json.RawMessage, error) {
+			if exchange == nil {
+				return nil, fmt.Errorf("permission service is unavailable")
+			}
+			return exchange(permissionCtx, kind, toolName, arguments, workdir)
+		}
+		result, callErr := invokeCodexTool(callCtx, turn, prepared.WorkDir, name, input, permissionExchange, call)
+		if callErr != nil {
+			if emitErr := emit(brainEvent{Type: "tool_result", ToolUseID: toolUseID, OK: false, Output: truncateToolOutput(redactSecretString(callErr.Error(), secretValues))}); emitErr != nil {
+				return nil, emitErr
+			}
+			return nil, callErr
+		}
+		result = redactSecretValue(result, secretValues).(map[string]any)
+		output := toolOutput(result["content"])
+		if output == "" {
+			output = "Image returned."
+		}
+		if err := emit(brainEvent{Type: "tool_result", ToolUseID: toolUseID, OK: true, Output: truncateToolOutput(output)}); err != nil {
+			return nil, err
+		}
+		return result, nil
+	})
+	if err != nil {
+		return failTurn("unknown", "could not start Codex tool bridge", false)
+	}
+	defer bridge.close()
+	denyRead, err := sandboxDenyReadPaths(runnerHome(), turn.OrgID, turn.Agent.ID)
+	if err != nil {
+		return failTurn("unknown", "could not prepare Codex deny map", false)
+	}
+	denyRead = append(denyRead, filepath.Join(runnerHome(), "codex"), credentialHome, appHome, os.TempDir(), string(filepath.Separator)+"tmp", string(filepath.Separator)+"private"+string(filepath.Separator)+"tmp")
+	if resolvedTemp, tempErr := filepath.EvalSymlinks(os.TempDir()); tempErr == nil {
+		denyRead = append(denyRead, resolvedTemp)
+	}
+	config, err := codexTurnConfig(mcpURL, mcpSecret, codexBinary, readRoots, writeRoots, denyRead)
+	if err != nil {
+		return failTurn("unknown", "could not prepare Codex permission profile", false)
+	}
+	if err := writeCodexHomeFile(credentialHome, "config.toml", []byte(config)); err != nil {
+		return failTurn("unknown", "could not protect Codex permission profile", false)
+	}
+	defer func() { _ = ensureCodexBaseConfig(credentialHome) }()
+
+	rpc, err := startCodexRPC(turnCtx, codexBinary, credentialHome, "", appCWD, appHome, nil)
+	if err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return failTurn("cli_missing", "Codex executable not found", false)
+		}
+		return classifyCodexStartError(err)
+	}
+	defer rpc.close()
+	if err := validateCodexChatGPTAccount(turnCtx, rpc); err != nil {
+		return classifyCodexStartError(err)
+	}
+
+	model := ""
+	if turn.Agent.Model != nil {
+		model = strings.TrimSpace(*turn.Agent.Model)
+	}
+	threadParams := map[string]any{"cwd": appCWD, "baseInstructions": turn.SystemPrompt, "approvalPolicy": "never"}
+	if model != "" {
+		threadParams["model"] = model
+	}
+	method := "thread/start"
+	if turn.ResumeSessionID != nil && strings.TrimSpace(*turn.ResumeSessionID) != "" {
+		method = "thread/resume"
+		threadParams["threadId"] = strings.TrimSpace(*turn.ResumeSessionID)
+	}
+	threadReply, err := rpc.call(turnCtx, method, threadParams)
+	if err != nil {
+		return classifyCodexStartError(err)
+	}
+	var threadResponse struct {
+		Thread struct {
+			ID string `json:"id"`
+		} `json:"thread"`
+	}
+	if json.Unmarshal(threadReply, &threadResponse) != nil || threadResponse.Thread.ID == "" {
+		return failTurn("crashed", "Codex did not return a thread id", true)
+	}
+	threadID := threadResponse.Thread.ID
+	if err := emit(brainEvent{Type: "session", SessionID: threadID}); err != nil {
+		return failTurn("canceled", "event delivery canceled", false)
+	}
+
+	input := codexUserInput(prepared.Turn.Prompt, turn.Attachments, runnerHome(), turn)
+	if len(input) == 0 {
+		return failTurn("protocol", "Codex turn input is empty", false)
+	}
+	turnParams := map[string]any{"threadId": threadID, "input": input}
+	if model != "" {
+		turnParams["model"] = model
+	}
+	if turn.Agent.Effort != nil && strings.TrimSpace(*turn.Agent.Effort) != "" {
+		turnParams["effort"] = strings.TrimSpace(*turn.Agent.Effort)
+	}
+	if _, err := rpc.call(turnCtx, "turn/start", turnParams); err != nil {
+		return classifyCodexStartError(err)
+	}
+
+	var finalText strings.Builder
+	usage := codexTokenUsage{}
+	modelName := model
+	for {
+		select {
+		case <-turnCtx.Done():
+			return classifyCodexContextError(turnCtx.Err())
+		case notification, ok := <-rpc.notifications:
+			if !ok {
+				return failTurn("crashed", "Codex app-server exited before completing the turn", true)
+			}
+			var params struct {
+				ThreadID string `json:"threadId"`
+				Delta    string `json:"delta"`
+				Turn     struct {
+					Status string `json:"status"`
+					Error  *struct {
+						Message string `json:"message"`
+					} `json:"error"`
+				} `json:"turn"`
+				TokenUsage struct {
+					Last codexTokenUsage `json:"last"`
+				} `json:"tokenUsage"`
+			}
+			if json.Unmarshal(notification.Params, &params) != nil {
+				continue
+			}
+			if params.ThreadID != "" && params.ThreadID != threadID {
+				continue
+			}
+			switch notification.Method {
+			case "item/agentMessage/delta":
+				if params.Delta == "" {
+					continue
+				}
+				finalText.WriteString(params.Delta)
+				if err := emit(brainEvent{Type: "text_delta", Text: params.Delta}); err != nil {
+					return failTurn("canceled", "event delivery canceled", false)
+				}
+			case "thread/tokenUsage/updated":
+				usage = params.TokenUsage.Last
+			case "turn/completed":
+				if params.Turn.Status != "completed" {
+					message := "Codex turn did not complete"
+					if params.Turn.Error != nil && params.Turn.Error.Message != "" {
+						message = params.Turn.Error.Message
+					}
+					return classifyCodexStartError(errors.New(message))
+				}
+				if err := emit(brainEvent{Type: "usage", Source: "plan", Model: modelName, InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CacheReadTokens: usage.CachedInputTokens, CacheWriteTokens: usage.CacheWriteInputTokens, CostUSD: 0, Partial: false}); err != nil {
+					return failTurn("canceled", "event delivery canceled", false)
+				}
+				text := redactSecretString(finalText.String(), secretValues)
+				return turnResult{OK: true, Text: truncateResult(text), SessionID: threadID}
+			}
+		}
+	}
+}
+
+type codexTokenUsage struct {
+	InputTokens           int64 `json:"inputTokens"`
+	OutputTokens          int64 `json:"outputTokens"`
+	CachedInputTokens     int64 `json:"cachedInputTokens"`
+	CacheWriteInputTokens int64 `json:"cacheWriteInputTokens"`
+}
+
+func normalizeCodexRoots(roots []string) ([]string, error) {
+	seen := map[string]bool{}
+	result := make([]string, 0, len(roots))
+	for _, root := range roots {
+		if root == "" {
+			continue
+		}
+		absolute, err := filepath.Abs(root)
+		if err != nil || hasGlobMeta(absolute) {
+			return nil, fmt.Errorf("invalid Codex root")
+		}
+		absolute = filepath.Clean(absolute)
+		if !seen[absolute] {
+			seen[absolute] = true
+			result = append(result, absolute)
+		}
+	}
+	return result, nil
+}
+
+func codexTurnConfig(mcpURL, secret, binary string, readRoots, writeRoots, denyRead []string) (string, error) {
+	permissions := map[string]string{}
+	for _, root := range readRoots {
+		absolute, err := filepath.Abs(root)
+		if err != nil || hasGlobMeta(absolute) {
+			return "", fmt.Errorf("invalid Codex read root")
+		}
+		permissions[filepath.Clean(absolute)] = "read"
+	}
+	for _, root := range writeRoots {
+		absolute, err := filepath.Abs(root)
+		if err != nil || hasGlobMeta(absolute) {
+			return "", fmt.Errorf("invalid Codex write root")
+		}
+		permissions[filepath.Clean(absolute)] = "write"
+	}
+	if binaryDir := filepath.Dir(binary); binaryDir != "." {
+		permissions[binaryDir] = "read"
+	}
+	for _, root := range denyRead {
+		if root == "" {
+			continue
+		}
+		absolute, err := filepath.Abs(root)
+		if err != nil || hasGlobMeta(absolute) {
+			return "", fmt.Errorf("invalid Codex deny path")
+		}
+		permissions[filepath.Clean(absolute)] = "deny"
+	}
+	paths := make([]string, 0, len(permissions))
+	for path := range permissions {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	var config strings.Builder
+	config.WriteString(`cli_auth_credentials_store = "file"
+default_permissions = "yard"
+approval_policy = "never"
+web_search = "disabled"
+project_doc_max_bytes = 0
+
+[features]
+shell_tool = false
+unified_exec = false
+
+[permissions.yard.filesystem]
+":minimal" = "read"
+`)
+	for _, path := range paths {
+		config.WriteString(strconv.Quote(path) + " = " + strconv.Quote(permissions[path]) + "\n")
+	}
+	config.WriteString(`
+[permissions.yard.filesystem.":workspace_roots"]
+"." = "read"
+
+[permissions.yard.network]
+enabled = false
+
+[mcp_servers.yard]
+url = ` + strconv.Quote(mcpURL) + `
+http_headers = { Authorization = ` + strconv.Quote("Bearer "+secret) + ` }
+default_tools_approval_mode = "approve"
+`)
+	return config.String(), nil
+}
+
+func codexUserInput(prompt string, attachments []attachmentWire, home string, turn brainTurnWire) []any {
+	input := []any{map[string]any{"type": "text", "text": prompt}}
+	if len(attachments) == 0 || turn.OrgID == "" || turn.Verify {
+		return input
+	}
+	folder := filepath.Join(home, "orgs", turn.OrgID, "agents", turn.Agent.ID, attachmentsFolder)
+	var notes []string
+	for _, attachment := range attachments {
+		filePath := filepath.Join(folder, attachmentFileName(attachment))
+		isImage := attachment.Inline && codexMIMEImagePattern.MatchString(strings.ToLower(attachment.MediaType))
+		if isImage {
+			input = append(input, map[string]any{"type": "text", "text": "Imagem anexada: " + unsafeAttachmentChar.ReplaceAllString(attachment.Name, "_")})
+			input = append(input, map[string]any{"type": "localImage", "path": filePath})
+			notes = append(notes, fmt.Sprintf("- %s (%s): imagem incluída nesta mensagem em %s", unsafeAttachmentChar.ReplaceAllString(attachment.Name, "_"), attachment.MediaType, filePath))
+			continue
+		}
+		note := "abra o arquivo"
+		if attachment.Inline {
+			note = "disponível como arquivo, não embutido"
+		}
+		notes = append(notes, fmt.Sprintf("- %s (%s): %s em %s", unsafeAttachmentChar.ReplaceAllString(attachment.Name, "_"), attachment.MediaType, note, filePath))
+	}
+	if len(notes) > 0 {
+		input[0].(map[string]any)["text"] = prompt + "\n\nAnexos da conversa, gravados na sua pasta; PDFs e outros documentos estão disponíveis como arquivo e não foram embutidos:\n" + strings.Join(notes, "\n")
+	}
+	return input
+}
+
+func validateCodexChatGPTAccount(ctx context.Context, rpc *codexRPC) error {
+	result, err := rpc.call(ctx, "account/read", map[string]any{})
+	if err != nil {
+		return fmt.Errorf("ChatGPT account unavailable")
+	}
+	var response struct {
+		Account *struct {
+			Type string `json:"type"`
+		} `json:"account"`
+	}
+	if json.Unmarshal(result, &response) != nil || response.Account == nil || response.Account.Type != "chatgpt" {
+		return fmt.Errorf("ChatGPT account unavailable")
+	}
+	return nil
+}
+
+func classifyCodexContextError(err error) turnResult {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return failTurn("timeout", "Codex turn timed out", true)
+	}
+	return failTurn("canceled", "Codex turn canceled", false)
+}
+
+func classifyCodexStartError(err error) turnResult {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return classifyCodexContextError(err)
+	}
+	text := ""
+	if err != nil {
+		text = strings.ToLower(err.Error())
+	}
+	switch {
+	case strings.Contains(text, "usage limit"), strings.Contains(text, "plan limit"), strings.Contains(text, "rate limit"), strings.Contains(text, "limit reached"), strings.Contains(text, "quota"):
+		return failTurn("plan_limit", "ChatGPT plan limit reached", false)
+	case strings.Contains(text, "not logged in"), strings.Contains(text, "authentication"), strings.Contains(text, "unauthorized"), strings.Contains(text, "chatgpt account unavailable"):
+		return failTurn("provider_rejected", "ChatGPT rejected this runner's account", false)
+	case strings.Contains(text, "thread not found"), strings.Contains(text, "thread does not exist"), strings.Contains(text, "session lost"), strings.Contains(text, "rollout not found"):
+		return failTurn("session_lost", "Codex session is no longer available", false)
+	default:
+		return failTurn("crashed", "Codex app-server failed before completing the turn", true)
+	}
+}

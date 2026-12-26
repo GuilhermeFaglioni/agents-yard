@@ -6,8 +6,89 @@ import {
   type BrainTurnWire,
   type CliAuthorize,
   type FsResult,
+  type ModelProviderWire,
   PROTOCOL_VERSION,
+  type ProviderLoginCancel,
+  type ProviderLoginStart,
+  type ProviderLoginUpdate,
+  type ProviderLogout,
+  type ProviderStatus,
 } from './index';
+
+it('A1: v14 anuncia Codex e valida os quadros de login por provedor', async () => {
+  const provider: ModelProviderWire = {
+    kind: 'chatgpt_subscription',
+    id: 'provider-1',
+  };
+  const start: ProviderLoginStart = {
+    type: 'provider.login.start',
+    id: 'login-1',
+    orgId: 'org-1',
+    providerId: provider.id ?? '',
+  };
+  const cancel: ProviderLoginCancel = {
+    type: 'provider.login.cancel',
+    id: start.id,
+  };
+  const logout: ProviderLogout = {
+    type: 'provider.logout',
+    id: 'logout-1',
+    orgId: start.orgId,
+    providerId: start.providerId,
+  };
+  const status: ProviderStatus = {
+    type: 'provider.status',
+    id: 'status-1',
+    orgId: start.orgId,
+    providerId: start.providerId,
+  };
+  const update: ProviderLoginUpdate = {
+    type: 'provider.login.update',
+    id: start.id,
+    orgId: start.orgId,
+    providerId: start.providerId,
+    status: 'pending',
+    verificationUrl: 'https://auth.example.test/device',
+    userCode: 'ABCD-EFGH',
+  };
+  expect(PROTOCOL_VERSION).toBe(14);
+  expect(provider.kind).toBe('chatgpt_subscription');
+  expect(start.type).toBe('provider.login.start');
+  expect(cancel.type).toBe('provider.login.cancel');
+  expect(logout.type).toBe('provider.logout');
+  expect(status.type).toBe('provider.status');
+  expect(update.status).toBe('pending');
+
+  const schema = JSON.parse(
+    await readFile(
+      new URL('../schema/frames.schema.json', import.meta.url),
+      'utf8',
+    ),
+  ) as {
+    $defs: {
+      modelProviderWire: {
+        allOf: { then: { required: string[] } }[];
+      };
+      hello: { properties: { executors: { properties: { codex: unknown } } } };
+      providerLoginStart: unknown;
+      providerLoginCancel: unknown;
+      providerLogout: unknown;
+      providerStatus: unknown;
+      providerLoginUpdate: unknown;
+    };
+  };
+  expect(schema.$defs.modelProviderWire.allOf[0]?.then.required).toContain(
+    'id',
+  );
+  expect(
+    schema.$defs.hello.properties.executors.properties.codex,
+  ).toBeDefined();
+  expect(schema.$defs.providerLoginStart).toBeDefined();
+  expect(schema.$defs.providerLoginCancel).toBeDefined();
+  expect(schema.$defs.providerLogout).toBeDefined();
+  expect(schema.$defs.providerStatus).toBeDefined();
+  expect(schema.$defs.providerLoginUpdate).toBeDefined();
+});
 
 it('A13: protocol carries rules, skills, follow-up, and filesystem frames', async () => {
   const event: BrainEvent = { type: 'session', sessionId: 'session-1' };
@@ -139,7 +220,7 @@ it('A13: protocol carries rules, skills, follow-up, and filesystem frames', asyn
       };
     };
   };
-  expect(schema.title).toBe('Agents Yard runner protocol v11');
+  expect(schema.title).toBe('Agents Yard runner protocol v14');
   expect(schema.$defs.hello.properties.protocolVersion.const).toBe(14);
   expect(schema.$defs.welcome.properties.protocolVersion.const).toBe(14);
   expect(schema.$defs.fsList.properties.orgId.type).toBe('string');
@@ -261,7 +342,11 @@ it('A1: v14 declara o Codex e os quadros de login por código', async () => {
     'providerLoginUpdate',
   ]) {
     expect(defs[name]).toBeDefined();
-    expect(schema.oneOf.some((entry: { $ref?: string }) => entry.$ref === `#/$defs/${name}`)).toBe(true);
+    expect(
+      schema.oneOf.some(
+        (entry: { $ref?: string }) => entry.$ref === `#/$defs/${name}`,
+      ),
+    ).toBe(true);
   }
   expect(defs.providerLoginUpdate.properties.status.enum).toEqual([
     'pending',

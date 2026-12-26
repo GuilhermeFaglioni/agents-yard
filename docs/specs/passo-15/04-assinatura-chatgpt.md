@@ -29,7 +29,12 @@ pastas permitidas e passos visíveis na conversa.
   `dangerouslyDisableSandbox: true` só vale se o servidor devolver `true` no `updatedInput` aprovado.
 - **Segunda barreira.** A sessão do Codex abre numa pasta vazia, com perfil sem escrita e sem rede. Todo pedido nativo
   (`commandExecution`, `fileChange`, `permissions`) é recusado, e pedido desconhecido também.
-- **MCP de terceiro:** `prompt`; a pergunta vira `permission` com `mcp__<servidor>__<ferramenta>`.
+- **MCP de terceiro:** o schema do app-server 0.179.0 envia `mcpServer/elicitation/request` com servidor, thread e
+  turno, mas sem nome ou argumentos da ferramenta. O Codex não carrega MCP de terceiro nesta fatia: sem a chamada
+  completa, o runner não consegue pedir `permission` com `mcp__<servidor>__<ferramenta>` antes da execução. Reabrir
+  quando o protocolo puder encaminhar nome e entrada; deixar o app-server executar diretamente ficaria fora do sandbox.
+- `dangerouslyDisableSandbox` não remove o sandbox do Codex. Mesmo aprovado e devolvido em `updatedInput`, o runner
+  mantém `codex sandbox -P yard`; o pedido de bypass falha fechado nesta fatia.
 - **Login por código**, feito pelo próprio Codex no computador. O `auth.json` fica em
   `<RUNNER_HOME>/codex/<org>/<provedor>/`, modo 0700/0600, e **nunca** vai para o servidor nem para log. O servidor
   guarda só o estado, o plano e o e-mail mascarado. Um login vale para um computador.

@@ -961,3 +961,19 @@ Próxima: fase "Próximo" (GUI-53, 61, 62) e o resto do backlog que dependia dos
 
 Próxima: resto do backlog (GUI-47, 48, 57, 58, 59, 63–67). Fora destas fatias e ainda em aberto: ensaio antes de
 publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa, tempo real da caixa para membros.
+
+## Assinatura ChatGPT pelo Codex · runner (passo 15 · 04, 26/12/2026)
+
+- Branch `passo-15-codex-runner`, sobre `feat/assinatura-chatgpt`. Protocolo v14 e runner Codex (R1–R4, A1–A8 e
+  metade de A11): app-server via stdio, login por código e credenciais segregadas por organização/provedor; ferramentas
+  próprias Bash/Read/Write/Edit/Glob/Grep passam por `permission` e executam sob `codex sandbox -P`.
+- Preparação de pastas, skills e verify ficou compartilhada com Claude Code. GUI-15 com isolamento por usuário falha
+  fechado para Codex. Credenciais ficam fora de quadros/logs; o e-mail vai mascarado.
+- Spec corrigida pela prova do app-server 0.179.0: MCPs de terceiros ficam desativados porque a elicitation não inclui
+  nome/argumentos da ferramenta para autorização prévia. `dangerouslyDisableSandbox` também não pode retirar o sandbox.
+- SDD/TDD: commits `test:` antes do `feat:`; o teste A3 reproduz e cobre SIGTERM durante a detecção do Codex.
+- Verificado: `go test ./...`, `go vet ./...`, `GOOS=linux go vet ./...`, typecheck da raiz, protocolo Bun (24/0),
+  hub do servidor (33/0), Biome nos arquivos TS/JSON tocados e prova de `codex sandbox -P` com Codex 0.179.0 instalado.
+  A prova não iniciou modelo nem fez chamada real. Sem push, PR ou merge.
+- Não verificado: login com conta real, turno com modelo real e execução em Windows/WSL2. Rotas e hub do login seguem
+  na fatia seguinte.
