@@ -254,6 +254,66 @@ it('A5: retry conclui cadastro órfão com o mesmo e-mail e a senha nova', async
   expect(newLogin.status).toBe(200);
 });
 
+it('A6: origem e campos inválidos são recusados sem revelar código ou senha', async () => {
+  const setupCode = 'install-code-0123456789abcdef01234567';
+  const password = 'senha-segura-para-teste';
+  const { app, db } = await fixture(undefined, {
+    setupCode,
+    runnerToken: 'runner-token-for-first-access',
+  });
+  const payload = {
+    code: setupCode,
+    name: 'Dona',
+    email: 'dona@example.com',
+    password,
+  };
+  const untrusted = await app.request('/api/setup', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      origin: 'https://nao-confiavel.example',
+    },
+    body: JSON.stringify(payload),
+  });
+  expect(untrusted.status).toBe(403);
+  expect(await untrusted.json()).toMatchObject({ error: { code: 'forbidden' } });
+
+  const malformed = await app.request('/api/setup', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      origin: 'http://localhost:3000',
+    },
+    body: '{"code":',
+  });
+  expect(malformed.status).toBe(422);
+  expect(await malformed.json()).toMatchObject({ error: { code: 'invalid' } });
+
+  const invalidPayloads = [
+    { ...payload, password: '1234567' },
+    { ...payload, password: 'x'.repeat(129) },
+    { ...payload, email: 'e-mail-inválido' },
+    { ...payload, name: '   ' },
+  ];
+  for (const invalid of invalidPayloads) {
+    const response = await app.request('/api/setup', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'http://localhost:3000',
+      },
+      body: JSON.stringify(invalid),
+    });
+    const responseText = await response.text();
+    expect(response.status).toBe(422);
+    expect(responseText).toContain('"code":"invalid"');
+    expect(responseText).not.toContain(setupCode);
+    expect(responseText).not.toContain(password);
+  }
+  expect(await db.select().from(schema.user)).toHaveLength(0);
+  expect(await db.select().from(schema.members)).toHaveLength(0);
+});
+
 async function fixture(
   cliCheck?: (
     machineId: string,
