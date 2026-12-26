@@ -144,6 +144,60 @@ it('A3: cadastro cria espaço completo, repassa sessão e permite login', async 
   expect(login.status).toBe(200);
 });
 
+it('A3: e-mail com maiúsculas entra em minúsculas e o cadastro termina', async () => {
+  const { app, db } = await fixture(undefined, {
+    setupCode: 'install-code-0123456789abcdef01234567',
+    runnerToken: 'runner-token-for-first-access',
+  });
+  const response = await app.request('/api/setup', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      origin: 'http://localhost:3000',
+    },
+    body: JSON.stringify({
+      code: 'install-code-0123456789abcdef01234567',
+      name: 'Dona',
+      email: ' Dona@Example.com ',
+      password: 'senha-segura-para-teste',
+    }),
+  });
+  expect(response.status).toBe(201);
+  expect(at(await db.select().from(schema.user), 0).email).toBe(
+    'dona@example.com',
+  );
+});
+
+it('A4: envio lento ou grande não segura o cadastro de quem tem o código', async () => {
+  const { app } = await fixture(undefined, {
+    setupCode: 'install-code-0123456789abcdef01234567',
+    runnerToken: 'runner-token-for-first-access',
+  });
+  const send = (body: BodyInit) =>
+    app.request('/api/setup', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'http://localhost:3000',
+      },
+      body,
+    });
+  // Corpo que nunca termina.
+  void send(new ReadableStream({ start() {} }));
+  expect(
+    (await send(JSON.stringify({ code: 'x'.repeat(20_000) }))).status,
+  ).toBe(422);
+  const response = await send(
+    JSON.stringify({
+      code: 'install-code-0123456789abcdef01234567',
+      name: 'Dona',
+      email: 'dona@example.com',
+      password: 'senha-segura-para-teste',
+    }),
+  );
+  expect(response.status).toBe(201);
+});
+
 it('A4: cadastros simultâneos deixam um único dono', async () => {
   const { app, db } = await fixture(undefined, {
     setupCode: 'install-code-0123456789abcdef01234567',
