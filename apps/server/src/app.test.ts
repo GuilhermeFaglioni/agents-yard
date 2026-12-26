@@ -27,6 +27,33 @@ afterEach(async () => {
   for (const db of databases.splice(0)) await db.$client.close();
 });
 
+it('A1: sem código de instalação, setup fica pendente falso e cadastro encerrado', async () => {
+  const { app } = await fixture();
+
+  const status = await app.request('/api/setup');
+  expect(status.status).toBe(200);
+  expect(status.headers.get('cache-control')).toContain('no-store');
+  expect(await status.json()).toEqual({ pending: false });
+
+  const signup = await app.request('/api/setup', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      origin: 'http://localhost:3000',
+    },
+    body: JSON.stringify({
+      code: 'setup-code-that-is-long-enough-for-a-test',
+      name: 'Dona',
+      email: 'dona@example.com',
+      password: 'senha-segura-para-teste',
+    }),
+  });
+  expect(signup.status).toBe(409);
+  expect(await signup.json()).toEqual({
+    error: { code: 'already_done', message: expect.any(String) },
+  });
+});
+
 async function fixture(
   cliCheck?: (
     machineId: string,
