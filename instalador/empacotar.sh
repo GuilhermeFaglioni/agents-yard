@@ -22,7 +22,8 @@ for par in server:index migrar:migrar-cli conta:conta-cli vapid:push/vapid-cli; 
   # O bun grava em __dirname o caminho das bibliotecas na máquina que gerou.
   FONTE=$FONTE perl -pi -e 's/\Q$ENV{FONTE}\E/\/app/g' "$comum/servidor/${par%%:*}.js"
 done
-bun --cwd apps/web run build >/dev/null
+rm -rf apps/web/dist
+bun run --cwd apps/web build >/dev/null
 cp -R apps/web/dist "$comum/servidor/apps/web/dist"
 cp -R packages/db/drizzle "$comum/servidor/drizzle"
 rm -f "$comum"/servidor/drizzle/meta/*snapshot*

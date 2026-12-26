@@ -33,7 +33,8 @@ local_url() { echo "http://localhost:$(conf PORTA)"; }
 compose() { # compose <versão> <argumentos do docker compose>
   local versao=$1
   shift
-  AY_VERSAO=$versao AY_IMAGEM=$(imagem "$versao") docker compose --project-name "$(projeto)" --env-file "$CONF" \
+  AY_VERSAO=$versao AY_IMAGEM=$(imagem "$versao") \
+    COMPOSE_PROGRESS=${COMPOSE_PROGRESS:-quiet} docker compose --project-name "$(projeto)" --env-file "$CONF" \
     -f "$RAIZ/versoes/$versao/compose.yml" "$@"
 }
 sql() { compose "$1" exec -T postgres psql -U agents_yard -d agents_yard -Atqc "$2" </dev/null; }
