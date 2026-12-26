@@ -70,6 +70,8 @@ export function createServer({
     });
   }
   const websocket = {
+    // Um turno com anexos chega a 20 MB; com o teto padrão (16 MB), o quadro seguinte ao mesmo runner seria descartado.
+    backpressureLimit: 64 * 1024 * 1024,
     async open(socket: Socket) {
       if (socket.data.kind === 'runner') await hub.open(socket);
       else await realtime.open(socket, socket.data.request as Request);

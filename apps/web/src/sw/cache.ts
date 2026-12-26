@@ -47,7 +47,7 @@ export function shellCacheName(entries: readonly PrecacheEntry[]): string {
 
 const API_DATA =
   /^\/api\/orgs\/[^/]+\/(channels|members|agents|teams|tasks|routines|settings)(\/[^?]*)?$/;
-const NEVER = /\/(files|screen|browser-desktop|push|log)(\/|$)/;
+const NEVER = /\/(files|attachments|screen|browser-desktop|push|log)(\/|$)/;
 
 /** Lista fechada de GETs de "dados recentes" guardados para abrir sem rede. Nunca autenticação. */
 export function isCacheableApiPath(pathname: string): boolean {

@@ -15,6 +15,8 @@ import {
 import {
   type AgentDmDTO,
   type AgentDTO,
+  AttachmentError,
+  type AttachmentUpload,
   addAgentGoal,
   approvalToolFields,
   type ChannelDTO,
@@ -28,7 +30,9 @@ import {
   GatewayError,
   hashOAuthState,
   listAgentGoals,
+  loadAttachment,
   loadCostReport,
+  MAX_ATTACHMENTS_BYTES,
   type MemberRef,
   type MessageDTO,
   newOAuthState,
@@ -119,6 +123,7 @@ type Engine = {
     author: { kind: 'member'; memberId: string };
     body: string;
     clientId?: string;
+    attachments?: AttachmentUpload[];
   }) => Promise<{ message: MessageDTO; runs: RunDTO[]; created: boolean }>;
   listAgents: (
     orgId: string,
@@ -441,6 +446,10 @@ type Engine = {
 const messageInput = z.object({
   body: z.string().trim().min(1).max(20_000),
   clientId: z.string().min(1).max(64).optional(),
+});
+/** Passo 15 · 03: com anexos, o texto pode ser vazio. */
+const messageFormInput = messageInput.extend({
+  body: z.string().trim().max(20_000).default(''),
 });
 const effortInput = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
 const toolsInput = z
@@ -1671,6 +1680,11 @@ export function createApp({
           c.req.path,
         ) &&
         contentType === 'multipart/form-data';
+      // Passo 15 · 03: mensagem com anexos.
+      const multipartMessage =
+        c.req.method === 'POST' &&
+        /^\/api\/orgs\/[^/]+\/channels\/[^/]+\/messages$/.test(c.req.path) &&
+        contentType === 'multipart/form-data';
       if (
         contentType !== 'application/json' &&
         !bodylessTaskCancel &&
@@ -1691,7 +1705,8 @@ export function createApp({
         !bodylessMcpTokenDelete &&
         !bodylessWhatsappAction &&
         !bodylessWorkflowDraftAction &&
-        !multipartSkillImport
+        !multipartSkillImport &&
+        !multipartMessage
       )
         return c.json(
           {
@@ -2000,6 +2015,14 @@ export function createApp({
           },
         },
         409,
+      );
+    if (error instanceof AttachmentError)
+      return c.json(
+        { error: { code: error.code, message: error.message } },
+        error.code === 'attachment_too_large' ||
+          error.code === 'attachment_total'
+          ? 413
+          : 400,
       );
     if (error instanceof EngineError) {
       const status =
@@ -4233,36 +4256,100 @@ export function createApp({
     });
     return c.json({ question });
   });
-  app.post('/api/orgs/:orgId/channels/:channelId/messages', async (c) => {
-    const orgId = c.req.param('orgId');
-    const channelId = c.req.param('channelId');
-    const session = c.get('session');
-    const { channel, member, channelMember } = await requireChannel(
-      orgId,
-      channelId,
-      session.user.id,
-    );
-    if (channel.kind === 'dm' && !channelMember)
-      throw new HttpError(
-        403,
-        'agent_dm_readonly',
-        'Agent-to-agent DMs are read-only',
+  const messageBodyLimit = bodyLimit({
+    maxSize: MAX_ATTACHMENTS_BYTES + 256 * 1024,
+    onError: () => {
+      throw new AttachmentError(
+        'attachment_total',
+        'Attachments exceed 15 MiB in total',
       );
-    const input = messageInput.safeParse(await c.req.json().catch(() => null));
-    if (!input.success)
-      throw new HttpError(400, 'invalid_body', 'Invalid message body');
-    const result = await engine.postMessage({
-      orgId,
-      channelId,
-      author: { kind: 'member', memberId: member.id },
-      ...(input.data.clientId ? { clientId: input.data.clientId } : {}),
-      body: input.data.body,
-    });
-    return c.json(
-      { message: result.message, runs: result.runs },
-      result.created ? 201 : 200,
-    );
+    },
   });
+  /** JSON (só texto) ou multipart (`body`, `clientId` e um `files` por anexo). */
+  const readMessageInput = async (c: Context) => {
+    if (!c.req.header('content-type')?.startsWith('multipart/form-data')) {
+      const input = messageInput.safeParse(
+        await c.req.json().catch(() => null),
+      );
+      return input.success ? { ...input.data, files: [] } : null;
+    }
+    const form = await c.req.formData().catch((error: unknown) => {
+      if (error instanceof AttachmentError) throw error;
+      return null;
+    });
+    const files = form?.getAll('files') ?? [];
+    const input = messageFormInput.safeParse({
+      body: form?.get('body') ?? undefined,
+      clientId: form?.get('clientId') ?? undefined,
+    });
+    if (!form || !input.success || files.some((f) => typeof f === 'string'))
+      return null;
+    return { ...input.data, files: files as File[] };
+  };
+  app.get(
+    '/api/orgs/:orgId/channels/:channelId/attachments/:attachmentId',
+    async (c) => {
+      const { orgId, channelId, attachmentId } = c.req.param();
+      await requireChannel(orgId, channelId, c.get('session').user.id);
+      const file = await loadAttachment(db, { orgId, channelId, attachmentId });
+      if (!file) throw new HttpError(404, 'not_found', 'Attachment not found');
+      const ascii = file.name.replace(/[^\x20-\x7e]|["\\%]/g, '_');
+      return new Response(Buffer.from(file.content), {
+        headers: {
+          'content-type': file.mediaType,
+          'content-length': String(file.content.byteLength),
+          'content-disposition': `inline; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+          'x-content-type-options': 'nosniff',
+          // o visualizador de PDF do navegador não abre dentro de `sandbox`
+          ...(file.mediaType === 'application/pdf'
+            ? {}
+            : { 'content-security-policy': "default-src 'none'; sandbox" }),
+          'cache-control': 'private, max-age=3600',
+        },
+      });
+    },
+  );
+  app.post(
+    '/api/orgs/:orgId/channels/:channelId/messages',
+    messageBodyLimit,
+    async (c) => {
+      const orgId = c.req.param('orgId');
+      const channelId = c.req.param('channelId');
+      const session = c.get('session');
+      const { channel, member, channelMember } = await requireChannel(
+        orgId,
+        channelId,
+        session.user.id,
+      );
+      if (channel.kind === 'dm' && !channelMember)
+        throw new HttpError(
+          403,
+          'agent_dm_readonly',
+          'Agent-to-agent DMs are read-only',
+        );
+      const input = await readMessageInput(c);
+      if (!input)
+        throw new HttpError(400, 'invalid_body', 'Invalid message body');
+      const attachments = await Promise.all(
+        input.files.map(async (file) => ({
+          name: file.name,
+          content: new Uint8Array(await file.arrayBuffer()),
+        })),
+      );
+      const result = await engine.postMessage({
+        orgId,
+        channelId,
+        author: { kind: 'member', memberId: member.id },
+        ...(input.clientId ? { clientId: input.clientId } : {}),
+        body: input.body,
+        attachments,
+      });
+      return c.json(
+        { message: result.message, runs: result.runs },
+        result.created ? 201 : 200,
+      );
+    },
+  );
   const skillMetadata = async (orgId: string, skillId: string) => {
     const [skill] = await db
       .select()
