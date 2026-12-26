@@ -41,6 +41,7 @@ it.each([
   ['echo', 0],
   ['echo 1', 0],
   ['echo 0', 1],
+  ['echo 0; return 1', 0],
 ])(
   'A13: contagem de máquinas "%s" só dispensa o runner se for zero de verdade',
   (sql, code) => {

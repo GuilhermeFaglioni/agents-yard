@@ -298,6 +298,42 @@ it('A6: com o servidor novo no ar, falha ao ligar o runner não descarta o que f
   expect(existsSync(join(raiz, 'estado/em-andamento'))).toBe(false);
 });
 
+const descartados = () =>
+  readdirSync(join(raiz, 'copias'))
+    .filter((nome) => nome.startsWith('descartado-'))
+    .map((nome) => readFileSync(join(raiz, 'copias', nome), 'utf8').trim());
+
+it('A6: o banco descartado numa volta fica guardado', () => {
+  instalar();
+  publicar('2026.1.2');
+  writeFileSync(join(estado, 'migracao-ruim'), '2026.1.2');
+  expect(comando(['atualizar']).codigo).toBe(1);
+  expect(ler('dados')).toBe('migrado 2026.1.1');
+  expect(descartados()).toEqual(['banco de estragado']);
+});
+
+it('A6: o banco descartado ao desfazer uma interrupção fica guardado', () => {
+  instalar();
+  const copia = join(raiz, 'copias/antes.dump');
+  writeFileSync(copia, 'banco de conversas\n');
+  writeFileSync(join(raiz, 'estado/em-andamento'), `2026.1.1\n${copia}\n`);
+  expect(comando(['iniciar']).codigo).toBe(0);
+  expect(ler('dados')).toBe('conversas');
+  expect(descartados()).toEqual(['banco de migrado 2026.1.1']);
+});
+
+it('A6: não conseguir gravar a configuração do runner não passa por sucesso', () => {
+  instalar();
+  publicar('2026.1.2');
+  const conf = join(raiz, 'config/.env.runner');
+  rmSync(conf);
+  mkdirSync(conf);
+  const r = comando(['atualizar']);
+  expect(r.codigo).toBe(1);
+  expect(r.saida).toContain('os agentes não ligaram');
+  expect(versaoAtual()).toBe('versoes/2026.1.2');
+});
+
 it('A6: só uma execução por vez, e trava de processo morto não atrapalha', async () => {
   instalar();
   const preso = join(casa, 'preso');
@@ -328,6 +364,14 @@ it('A3: reinstalar a mesma versão troca os arquivos locais pelos conferidos', (
   expect(instalar().codigo).toBe(0);
   expect(readFileSync(alvo, 'utf8')).toBe('#!/bin/bash\n');
   expect(readdirSync(join(raiz, 'versoes'))).toEqual(['2026.1.1']);
+});
+
+it('A3: reinstalar a mesma versão sem diferença não mexe na pasta em uso', () => {
+  instalar();
+  const pasta = join(raiz, 'versoes/2026.1.1');
+  const antes = statSync(pasta).ino;
+  expect(instalar().codigo).toBe(0);
+  expect(statSync(pasta).ino).toBe(antes);
 });
 
 it('A4: fora de um terminal, o código do cadastro não vai para a saída', () => {
