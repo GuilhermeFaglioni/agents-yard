@@ -102,6 +102,8 @@ func TestA4CodexFailuresAreClassified(t *testing.T) {
 
 	home := t.TempDir()
 	t.Setenv("RUNNER_HOME", home)
+	bin, _ := fakeCodexAppServer(t, "success")
+	t.Setenv("CODEX_BIN", bin)
 	turn := codexTestTurn()
 	turn.Provider = &modelProviderWire{Kind: "chatgpt_subscription", ID: "provider-1"}
 	if result := runTurnWithTimeout(context.Background(), turn, func(brainEvent) error { return nil }, time.Second); result.Error == nil || result.Error.Code != "provider_rejected" {
@@ -182,6 +184,11 @@ func TestA6CodexFileToolsRejectSymlinkEscapeAndReturnImages(t *testing.T) {
 			t.Fatalf("A6: %s through symlink should fail closed", tc.name)
 		}
 	}
+	for _, tool := range []string{"Glob", "Grep"} {
+		if _, err := executeCodexTool(context.Background(), tool, map[string]any{"pattern": "*", "path": filepath.Join(root, "escape")}, root, []string{root}, []string{root}); err == nil {
+			t.Fatalf("A6: %s through symlink should fail closed", tool)
+		}
+	}
 
 	image := filepath.Join(root, "image.png")
 	if err := os.WriteFile(image, []byte("image bytes"), 0600); err != nil {
@@ -201,7 +208,7 @@ func TestA7CodexNativeAndUnknownRequestsAreDenied(t *testing.T) {
 	for _, method := range []string{
 		"item/commandExecution/requestApproval",
 		"item/fileChange/requestApproval",
-		"permissions/requestApproval",
+		"item/permissions/requestApproval",
 		"mcpServer/elicitation/request",
 		"unknown/request",
 	} {
@@ -282,7 +289,7 @@ func TestA8CodexDeviceLoginCompletesExpiresCancelsAndMasksEmail(t *testing.T) {
 
 	home = t.TempDir()
 	setupCodexFixture(t, home)
-	bin, _ := fakeCodexAppServer(t, "login-pending")
+	bin, _ = fakeCodexAppServer(t, "login-pending")
 	manager = newCodexProviderLoginManager(bin)
 	updates := make(chan providerLoginUpdateFrame, 4)
 	finished := make(chan error, 1)
@@ -380,6 +387,9 @@ func TestCodexAppServerHelper(t *testing.T) {
 			if mode == "login-success" || mode == "login-expired" {
 				success := mode == "login-success"
 				message := "device code expired"
+				if success {
+					_ = os.WriteFile(filepath.Join(os.Getenv("CODEX_HOME"), "auth.json"), []byte("fake-auth"), 0600)
+				}
 				_, _ = fmt.Fprintf(writer, `{"method":"account/login/completed","params":{"success":%t,"loginId":"login-fake","error":%q}}`+"\n", success, message)
 			}
 		case "account/login/cancel":
