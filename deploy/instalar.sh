@@ -17,7 +17,7 @@ echo '== pacotes'
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq git curl ca-certificates openssh-server docker.io docker-compose-v2 docker-buildx \
-  bubblewrap socat ripgrep nodejs npm python3 python3-venv build-essential jq unzip >/dev/null
+  bubblewrap socat ripgrep nodejs npm python3 python3-venv build-essential jq unzip poppler-utils >/dev/null
 if ! command -v cloudflared >/dev/null; then
   install -d -m 755 /usr/share/keyrings
   curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg -o /usr/share/keyrings/cloudflare-main.gpg

@@ -456,6 +456,13 @@
       "when": 1797802000000,
       "tag": "0070_model_providers",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1797802400000,
+      "tag": "0071_message_attachments",
+      "breakpoints": true
     }
   ]
 }

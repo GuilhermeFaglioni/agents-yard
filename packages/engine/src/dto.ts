@@ -1,6 +1,7 @@
 import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
 import { eq } from 'drizzle-orm';
+import { messageAttachmentDTOs } from './attachments';
 import type { TaskRefDTO } from './types';
 import { EngineError, type MessageDTO, type RunDTO } from './types';
 
@@ -45,6 +46,7 @@ export async function loadMessage(db: Db, id: string): Promise<MessageDTO> {
   } else {
     throw new EngineError('NotFound', 'Message author not found');
   }
+  const attachments = await messageAttachmentDTOs(db, id);
   return {
     id: row.message.id,
     channelId: row.message.channelId,
@@ -69,6 +71,7 @@ export async function loadMessage(db: Db, id: string): Promise<MessageDTO> {
       : null,
     author,
     runId: row.message.runId,
+    ...(attachments.length ? { attachments } : {}),
   };
 }
 

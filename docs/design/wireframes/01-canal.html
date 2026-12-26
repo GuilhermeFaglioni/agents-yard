@@ -144,6 +144,14 @@ pre{font:12.5px ui-monospace,monospace;background:var(--s1);border:1px solid var
 @keyframes popin{from{opacity:0;transform:translateY(6px) scale(.98)}}
 .ac-pop div{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:8px;cursor:pointer}.ac-pop div:first-child,.ac-pop div:hover{background:var(--s3)}
 
+/* Anexos (passo 15 · 03): fichas no compositor, miniatura e cartão na mensagem */
+.att-row{display:flex;flex-wrap:wrap;gap:8px;padding:2px 2px 8px}
+.att{display:flex;align-items:center;gap:8px;max-width:240px;padding:5px 6px;border:1px solid var(--line2);border-radius:10px;background:var(--s2);font-size:12.5px}
+.att .th{width:36px;height:36px;border-radius:7px;background:var(--s3);display:grid;place-items:center;flex:none;font-size:11px;font-weight:700;color:var(--mut)}
+.att small{display:block;color:var(--sub)}.att.bad{border-color:var(--dan)}.att.bad small{color:var(--dan)}
+.composer.drop{border-color:var(--ac);border-style:dashed}
+.shot{width:220px;height:140px;border-radius:12px;border:1px solid var(--line2);background:linear-gradient(135deg,var(--s2),var(--s3));display:grid;place-items:center;color:var(--sub);cursor:zoom-in}
+
 /* ===== Painel direito (escolha do usuário) ===== */
 .panel{min-width:0;overflow:hidden;border-left:1px solid var(--line);background:var(--side);display:flex;flex-direction:column;min-height:0;visibility:hidden;opacity:0;transform:translateX(24px);transition:opacity .25s,transform .3s var(--out),visibility 0s .3s}
 .app[data-panel=true] .panel{visibility:visible;opacity:1;transform:none;transition:opacity .25s,transform .3s var(--out)}
@@ -307,8 +315,10 @@ label.f{display:grid;gap:6px;font-size:12.5px;color:var(--mut);font-weight:550}
       <div class="composer-wrap">
         <div class="composer">
           <div class="ac-pop" id="ac"><div><span class="av" style="--h:215">Y</span><b>Yardie</b><span style="color:var(--sub)">@yardie · chefe</span></div><div><span class="av" style="--h:340">R</span><b>Revisor</b><span style="color:var(--sub)">@revisor</span></div><div><span class="av" style="--h:270">R</span><b>Renato Augusto</b><span style="color:var(--sub)">@teste</span></div></div>
+          <!-- anexos escolhidos; com arrasto por cima, .composer ganha .drop e o texto "Solte para anexar" -->
+          <div class="att-row"><div class="att"><span class="th">▧</span><div>planta.png<small>842 KB</small></div><button class="icon-btn" aria-label="Remover planta.png">✕</button></div><div class="att"><span class="th">PDF</span><div>contrato.pdf<small>1,2 MB</small></div><button class="icon-btn" aria-label="Remover contrato.pdf">✕</button></div><div class="att bad"><span class="th">!</span><div>video.mp4<small>Só imagens e PDF</small></div><button class="icon-btn" aria-label="Remover video.mp4">✕</button></div></div>
           <textarea id="ta" rows="1" placeholder="Mensagem para #geral — use @ para chamar um agente"></textarea>
-          <div class="bar2"><button class="icon-btn">＋</button><button class="icon-btn" id="atBtn">@</button><span class="sp"></span><span style="color:var(--sub);font-size:12px;margin-right:8px">⏎ enviar · ⇧⏎ nova linha</span><button class="btn pri" style="height:30px;padding:0 12px">Enviar ↑</button></div>
+          <div class="bar2"><button class="icon-btn" aria-label="Anexar imagem ou PDF">📎</button><button class="icon-btn" id="atBtn">@</button><span class="sp"></span><span style="color:var(--sub);font-size:12px;margin-right:8px">⏎ enviar · ⇧⏎ nova linha</span><button class="btn pri" style="height:30px;padding:0 12px">Enviar ↑</button></div>
         </div>
       </div>
     </section>

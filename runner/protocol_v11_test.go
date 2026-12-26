@@ -13,8 +13,8 @@ import (
 // Passo 10 · fatia 03 · A20 (lado runner): v11, hello.capabilities, screen.started e evidence.upload.
 
 func TestA20_ProtocolV11Constant(t *testing.T) {
-	if protocolVersion != 12 {
-		t.Fatalf("protocolVersion = %d, esperado 12", protocolVersion)
+	if protocolVersion != 13 {
+		t.Fatalf("protocolVersion = %d, esperado 13", protocolVersion)
 	}
 }
 
@@ -38,7 +38,7 @@ func TestA20_HelloCarriesCapabilities(t *testing.T) {
 			return
 		}
 		_ = json.Unmarshal(data, &got)
-		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"welcome","protocolVersion":12,"machineId":"m1"}`))
+		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"welcome","protocolVersion":13,"machineId":"m1"}`))
 	}))
 	defer server.Close()
 	conn, err := dialAndHandshake(context.Background(), server.URL, "tok", executorInfo{Available: true})

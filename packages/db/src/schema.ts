@@ -856,7 +856,7 @@ export const messages = pgTable(
     ),
     check(
       'messages_body_check',
-      sql`char_length(${table.body}) between 1 and 20000 and length(btrim(${table.body})) > 0`,
+      sql`char_length(${table.body}) <= 20000 and (length(btrim(${table.body})) > 0 or ${table.authorKind} = 'member')`,
     ),
     check('messages_hop_check', sql`${table.hop} >= 0`),
     check(
@@ -879,6 +879,39 @@ export const messages = pgTable(
     uniqueIndex('messages_channel_client_id_unique')
       .on(table.channelId, table.clientId)
       .where(sql`${table.clientId} is not null`),
+  ],
+);
+/** Imagens e PDFs enviados na conversa (passo 15 · 03). `locked`: PDF com senha. */
+export const messageAttachments = pgTable(
+  'message_attachments',
+  {
+    id: text('id').primaryKey(),
+    messageId: text('message_id')
+      .notNull()
+      .references(() => messages.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    name: text('name').notNull(),
+    mediaType: text('media_type').notNull(),
+    size: integer('size').notNull(),
+    width: integer('width'),
+    height: integer('height'),
+    locked: boolean('locked').notNull().default(false),
+    content: bytea('content').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('message_attachments_message_position_unique').on(
+      table.messageId,
+      table.position,
+    ),
+    check(
+      'message_attachments_type_check',
+      sql`${table.mediaType} in ('image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf')`,
+    ),
+    check(
+      'message_attachments_size_check',
+      sql`octet_length(${table.content}) = ${table.size} and ${table.size} <= 10485760`,
+    ),
   ],
 );
 export const agentRuns = pgTable(

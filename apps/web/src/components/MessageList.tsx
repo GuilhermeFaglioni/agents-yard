@@ -22,6 +22,7 @@ import { Tag, type TagTone } from '../ui/Tag';
 import { ApprovalCard } from './ApprovalCard';
 import { CheckupCard } from './CheckupCard';
 import { Markdown, Mentions } from './Markdown';
+import { MessageAttachments } from './MessageAttachments';
 import { PersonAvatar } from './PersonAvatar';
 import { QuestionCard } from './QuestionCard';
 import { RunTimeline } from './RunTimeline';
@@ -138,6 +139,7 @@ const BADGE_TONE: Record<NonNullable<ListRow['badge']>['kind'], TagTone> = {
 };
 
 type Actions = {
+  orgId?: string | undefined;
   selectedTaskId?: string | null | undefined;
   onSelectTask?: ((taskId: string) => void) | undefined;
   tasks: ChannelState['tasks'];
@@ -444,15 +446,24 @@ function Row({
                     </p>
                   ) : null
                 ) : (
-                  <div className="ay-bubble">
-                    <Body text={m.body} />
-                  </div>
+                  m.body && (
+                    <div className="ay-bubble">
+                      <Body text={m.body} />
+                    </div>
+                  )
+                )}
+                {actions.orgId && m.attachments && m.channelId && (
+                  <MessageAttachments
+                    attachments={m.attachments}
+                    orgId={actions.orgId}
+                    channelId={m.channelId}
+                  />
                 )}
                 {actions.onMakeTask &&
                   row.runId === undefined &&
                   !m.id.startsWith('run-') &&
                   m.status === 'sent' &&
-                  m.body && (
+                  (m.body || m.attachments) && (
                     <MessageMenu onMakeTask={() => actions.onMakeTask?.(m)} />
                   )}
                 {row.errorText && (
@@ -497,6 +508,7 @@ function Row({
 }
 
 export function MessageList({
+  orgId,
   state,
   agents,
   lang,
@@ -518,6 +530,8 @@ export function MessageList({
   isOwner,
   readOnly = false,
 }: {
+  /** Sem ele os anexos não aparecem (não há endereço para baixá-los). */
+  orgId?: string | undefined;
   state: ChannelState;
   agents: ChannelAgent[];
   lang: 'pt-BR' | 'en-US';
@@ -625,6 +639,7 @@ export function MessageList({
                 group={g.rows}
                 onRetry={onRetry}
                 actions={{
+                  orgId,
                   cardErrors: state.cardErrors,
                   tasks: state.tasks,
                   onDecide,

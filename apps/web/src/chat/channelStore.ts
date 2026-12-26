@@ -1,5 +1,6 @@
 import { isScreenEvent } from '../screen/types';
 import { ApiError, type ChatApi } from './api';
+import type { ReadyAttachment } from './attachments';
 import type { Realtime } from './realtime';
 import {
   type ChannelAction,
@@ -153,12 +154,27 @@ export function createChannelStore({
     }
   };
 
+  /** Arquivos das mensagens ainda não confirmadas, para "Tentar de novo". */
+  const outgoing = new Map<string, ReadyAttachment[]>();
+  const releaseFiles = (clientId: string) => {
+    for (const { url } of outgoing.get(clientId) ?? [])
+      if (url) URL.revokeObjectURL(url);
+    outgoing.delete(clientId);
+  };
   const post = async (clientId: string, body: string) => {
+    const files = outgoing.get(clientId)?.map(({ file }) => file);
     try {
-      const res = await api.post(orgId, channelId, { body, clientId });
+      const res = await api.post(orgId, channelId, {
+        body,
+        clientId,
+        ...(files ? { files } : {}),
+      });
       dispatch({ type: 'posted', message: res.message, runs: res.runs });
+      releaseFiles(clientId);
     } catch {
       dispatch({ type: 'sendFailed', clientId });
+      // o canal já foi fechado: ninguém mais pode tentar de novo
+      if (!active) releaseFiles(clientId);
     }
   };
 
@@ -220,14 +236,17 @@ export function createChannelStore({
     },
     stop() {
       active = false;
+      for (const { clientId, status } of state.messages)
+        if (clientId && status === 'failed') releaseFiles(clientId);
       stopRealtime?.();
       stopRealtime = null;
       for (const t of timers) clock.clearTimeout(t);
       timers.clear();
       scheduled.clear();
     },
-    send(body: string) {
+    send(body: string, attachments: ReadyAttachment[] = []) {
       const clientId = crypto.randomUUID();
+      if (attachments.length) outgoing.set(clientId, attachments);
       dispatch({
         type: 'optimistic',
         clientId,
@@ -235,6 +254,15 @@ export function createChannelStore({
         body,
         author,
         createdAt: new Date().toISOString(),
+        attachments: attachments.map(({ file, url }, index) => ({
+          id: `local-${clientId}-${index}`,
+          name: file.name,
+          mediaType: file.type || 'application/pdf',
+          size: file.size,
+          width: null,
+          height: null,
+          ...(url ? { url } : {}),
+        })),
       });
       void post(clientId, body);
     },

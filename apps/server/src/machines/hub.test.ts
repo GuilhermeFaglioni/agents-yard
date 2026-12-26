@@ -731,17 +731,22 @@ describe('MachineHub', () => {
     hub.open(v11);
     await hub.message(v11, JSON.stringify(hello(token, 11)));
     expect(v11.closed[0]?.code).toBe(1008);
+    // Passo 15 · 03, A9: o v12 não conhece os anexos do turno.
+    const v12 = new FakeSocket();
+    hub.open(v12);
+    await hub.message(v12, JSON.stringify(hello(token, 12)));
+    expect(v12.closed[0]?.code).toBe(1008);
     const socket1 = new FakeSocket();
     hub.open(socket1);
     await hub.message(socket1, JSON.stringify(hello(token)));
     expect(JSON.parse(socket1.sent[0] ?? 'null')).toEqual({
       type: 'welcome',
-      protocolVersion: 12,
+      protocolVersion: 13,
       machineId: 'machine',
     });
     expect((await db.select().from(schema.machines))[0]).toMatchObject({
       online: true,
-      protocolVersion: 12,
+      protocolVersion: 13,
     });
     now += 1;
     await hub.message(socket1, JSON.stringify({ type: 'ping', ts: 25 }));
@@ -1039,6 +1044,33 @@ describe('MachineHub', () => {
         .find((frame) => frame.type === 'request');
     await waitFor(() => Boolean(sent()));
     expect(sent().turn.provider).toEqual(provider);
+    controller.abort();
+    await next;
+  });
+
+  it('A6 (passo 15 · 03): os anexos do turno chegam ao runner', async () => {
+    const { db, hub, socket } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    const attachments = [
+      {
+        id: 'a1',
+        name: 'a.png',
+        mediaType: 'image/png' as const,
+        contentBase64: 'eA==',
+        inline: true,
+      },
+    ];
+    const controller = new AbortController();
+    const next = hub
+      .request('machine', { ...brainTurn(), attachments }, controller.signal)
+      [Symbol.asyncIterator]()
+      .next();
+    const sent = () =>
+      socket.sent
+        .map((value) => JSON.parse(value))
+        .find((frame) => frame.type === 'request');
+    await waitFor(() => Boolean(sent()));
+    expect(sent().turn.attachments).toEqual(attachments);
     controller.abort();
     await next;
   });
@@ -1344,7 +1376,7 @@ describe('MachineHub', () => {
   });
 });
 
-function hello(token: string, protocolVersion: number = 12) {
+function hello(token: string, protocolVersion: number = 13) {
   return {
     type: 'hello',
     token,

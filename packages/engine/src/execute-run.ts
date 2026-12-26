@@ -10,9 +10,17 @@ import {
   inArray,
   isNull,
   lt,
+  ne,
   or,
   sql,
 } from 'drizzle-orm';
+import {
+  attachmentNote,
+  attachmentsOf,
+  loadTurnAttachments,
+  planTurnAttachments,
+  type TurnAttachmentPlan,
+} from './attachments';
 import {
   type BudgetMode,
   type BudgetScope,
@@ -701,6 +709,22 @@ async function collectDeliveries(tx: Tx, runId: string): Promise<Delivery[]> {
   );
 }
 
+async function taskOriginMessageId(db: Db, taskId: string) {
+  const [task] = await db
+    .select({
+      own: schema.tasks.originMessageId,
+      rootTaskId: schema.tasks.rootTaskId,
+    })
+    .from(schema.tasks)
+    .where(eq(schema.tasks.id, taskId));
+  if (!task || task.own || !task.rootTaskId) return task?.own ?? null;
+  const [root] = await db
+    .select({ own: schema.tasks.originMessageId })
+    .from(schema.tasks)
+    .where(eq(schema.tasks.id, task.rootTaskId));
+  return root?.own ?? null;
+}
+
 async function buildContext(
   db: Db,
   run: RunRow,
@@ -789,6 +813,8 @@ async function buildContext(
             eq(schema.messages.channelId, run.channelId),
             ...(previousTrigger
               ? [
+                  // o banco guarda microssegundos e o Date não: sem isto a própria mensagem volta
+                  ne(schema.messages.id, previousTrigger.id),
                   or(
                     gt(schema.messages.createdAt, previousTrigger.createdAt),
                     and(
@@ -811,6 +837,31 @@ async function buildContext(
         .limit(20)
     : [];
   const priorMessages = newestMessages.reverse();
+  // Continuação do mesmo turno com a sessão retomada: o agente já viu tudo. Só vale se ele chegou a responder; a
+  // tentativa que caiu logo depois de abrir a sessão pode não ter lido os arquivos.
+  const seenInSession =
+    run.turnSeq > 1 &&
+    transcript.turns.some((turn) =>
+      turn.events.some(({ type }) => type === 'done' || type === 'tool_call'),
+    ) &&
+    resumeSessionId !== null &&
+    resumeSessionId === run.brainSessionId;
+  const originMessageId =
+    run.taskId && run.reason === 'task' && !seenInSession
+      ? await taskOriginMessageId(db, run.taskId)
+      : null;
+  const contextMessageIds = [
+    ...(originMessageId ? [originMessageId] : []),
+    ...priorMessages.map(({ id }) => id),
+  ];
+  const attachments = await attachmentsOf(db, [
+    trigger.id,
+    ...contextMessageIds,
+  ]);
+  const attachmentPlan: TurnAttachmentPlan =
+    seenInSession || run.reason === 'verify'
+      ? { selected: [], omitted: [] }
+      : planTurnAttachments(attachments, trigger.id, contextMessageIds);
   const memberIds = priorMessages.flatMap((message) =>
     message.authorMemberId ? [message.authorMemberId] : [],
   );
@@ -898,7 +949,7 @@ async function buildContext(
         : message.authorKind === 'agent'
           ? `@${author}`
           : author;
-    return `[${label}] ${message.body.slice(0, 2000)}`;
+    return `[${label}] ${message.body.slice(0, 2000)}${attachmentNote(attachments.get(message.id))}`;
   });
   const childRuns = await db
     .select({ run: schema.agentRuns, handle: schema.agents.handle })
@@ -952,10 +1003,12 @@ async function buildContext(
       .from(schema.agentRuns)
       .innerJoin(schema.agents, eq(schema.agentRuns.agentId, schema.agents.id))
       .where(eq(schema.agentRuns.id, run.parentRunId));
-    priorLines.push(`[${triggerAuthor}] ${trigger.body.slice(0, 2000)}`);
+    priorLines.push(
+      `[${triggerAuthor}] ${trigger.body.slice(0, 2000)}${attachmentNote(attachments.get(trigger.id))}`,
+    );
     currentPrompt = `@${parent?.handle ?? 'agente'} pediu: ${run.task ?? ''}`;
   } else {
-    currentPrompt = `Responda agora a ${triggerAuthor}: ${trigger.body}`;
+    currentPrompt = `Responda agora a ${triggerAuthor}: ${trigger.body}${attachmentNote(attachments.get(trigger.id))}`;
   }
   let taskPromptLines: string[] = [];
   let taskHistoryLines: string[] = [];
@@ -1427,6 +1480,11 @@ async function buildContext(
           '---',
           ...(taskPromptLines.length ? taskPromptLines : [currentPrompt]),
           ...taskHistoryLines,
+          ...(attachmentPlan.omitted.length
+            ? [
+                `Anexos omitidos neste turno por passarem do limite de tamanho: ${attachmentPlan.omitted.join(', ')}. Se precisar deles, peça para reenviar.`,
+              ]
+            : []),
           roster,
           ...(run.taskId || conversationLines.length ? [] : [generalRule]),
           ...conversationLines,
@@ -1441,6 +1499,7 @@ async function buildContext(
     prompt: promptLines.join('\n'),
     resumeSessionId,
     storedSessionPromptHash,
+    attachmentPlan,
     messageCount: priorMessages.length + 1,
     resumedWith: deliveries.length + childResults.length,
     deliveryIds: deliveries.map((item) => ({ id: item.id, kind: item.kind })),
@@ -3128,6 +3187,15 @@ export function createRunHandlers({
       cliPrompt +
       envInstructionsPrompt +
       (screenTurn?.prompt ? `\n\n${screenTurn.prompt}` : '');
+    const turnAttachments = await loadTurnAttachments(
+      db,
+      context.attachmentPlan,
+      // modelo sem visão pode recusar o turno inteiro: vai só o arquivo
+      !(
+        agentProvider?.ok &&
+        agentProvider.provider.kind === 'anthropic_compatible'
+      ),
+    );
     const turn: BrainTurn = {
       orgId: run.orgId,
       runId,
@@ -3185,6 +3253,7 @@ export function createRunHandlers({
       ...(cliTools.length ? { cliTools } : {}),
       trustedTools,
       ...(agentProvider?.ok ? { provider: agentProvider.provider } : {}),
+      ...(turnAttachments.length ? { attachments: turnAttachments } : {}),
       ...(devTeamSettings?.kind === 'dev' &&
       started.rootTaskId &&
       devTeamSettings.repoUrl &&

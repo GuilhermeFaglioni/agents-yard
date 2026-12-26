@@ -23,7 +23,7 @@ describe('manifest da PWA (spec passo-12/16)', () => {
     expect(pwaManifest.short_name.length).toBeLessThanOrEqual(12);
   });
 
-  it('A1: ícones 192 e 512 PNG, maskable 512 e SVG', () => {
+  it('A1: ícones 192 e 512 PNG e maskable 512, sem o SVG da logo antiga (passo-15/03 A1)', () => {
     const icons = pwaManifest.icons;
     expect(icons).toContainEqual({
       src: '/icon-192.png',
@@ -43,13 +43,15 @@ describe('manifest da PWA (spec passo-12/16)', () => {
       type: 'image/png',
       purpose: 'maskable',
     });
-    expect(icons.some((i) => i.type === 'image/svg+xml')).toBe(true);
+    expect(JSON.stringify(icons)).not.toContain('icon.svg');
   });
 
   it('A1: os PNG em public/ têm as dimensões declaradas (e o apple-touch-icon 180)', () => {
     const declared = [
       ...pwaManifest.icons.filter((i) => i.type === 'image/png'),
       { src: '/apple-touch-icon.png', sizes: '180x180' },
+      { src: '/favicon.png', sizes: '64x64' },
+      { src: '/logo.png', sizes: '160x160' },
     ];
     for (const icon of declared) {
       const bytes = readFileSync(join(web, 'public', icon.src));
@@ -76,6 +78,7 @@ describe('manifest da PWA (spec passo-12/16)', () => {
     expect(html).toContain('name="mobile-web-app-capable" content="yes"');
     expect(html).toContain('name="apple-mobile-web-app-title"');
     expect(html).toContain('<meta name="description"');
-    expect(html).toContain('<link rel="icon" href="/icon.svg"');
+    expect(html).toContain('<link rel="icon" href="/favicon.png"');
+    expect(html).not.toContain('icon.svg');
   });
 });

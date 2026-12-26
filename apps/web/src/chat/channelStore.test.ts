@@ -149,3 +149,79 @@ describe('store do canal', () => {
     ]);
   });
 });
+
+describe('anexos (passo-15/03)', () => {
+  it('A11: a falha mantém os anexos e tentar de novo os reenvia com o mesmo clientId', async () => {
+    const sent: { clientId: string; files?: File[] }[] = [];
+    let fail = true;
+    const store = createChannelStore({
+      api: {
+        messages: async () => ({ messages: [], runs: [] }),
+        post: async (_o: string, _c: string, input: (typeof sent)[number]) => {
+          sent.push(input);
+          if (fail) throw new Error('rede');
+          return {
+            message: msg({ clientId: input.clientId, body: '' }),
+            runs: [],
+          };
+        },
+      } as unknown as ChatApi,
+      realtime: { connect: () => () => {} },
+      orgId: 'o1',
+      channelId: 'c1',
+      author: me,
+    });
+    store.start();
+    const file = new File(['x'], 'a.png', { type: 'image/png' });
+    store.send('', [{ file, kind: 'image', url: 'blob:1' }]);
+    await tick();
+    const failed = store.getState().messages[0];
+    expect(failed?.status).toBe('failed');
+    expect(failed?.attachments).toMatchObject([
+      { name: 'a.png', mediaType: 'image/png', url: 'blob:1' },
+    ]);
+    fail = false;
+    store.retry(failed?.clientId ?? '');
+    await tick();
+    expect(sent.map(({ files }) => files)).toEqual([[file], [file]]);
+    expect(sent[1]?.clientId).toBe(sent[0]?.clientId as string);
+    expect(store.getState().messages.map((m) => m.status)).toEqual(['sent']);
+    store.stop();
+  });
+
+  it('A11: sair do canal libera as prévias do que falhou, antes ou depois da saída', async () => {
+    const revoked: string[] = [];
+    const original = URL.revokeObjectURL;
+    URL.revokeObjectURL = (url) => revoked.push(url);
+    try {
+      let reject = () => {};
+      const store = createChannelStore({
+        api: {
+          messages: async () => ({ messages: [], runs: [] }),
+          post: () =>
+            new Promise((_, no) => {
+              reject = () => no(new Error('rede'));
+            }),
+        } as unknown as ChatApi,
+        realtime: { connect: () => () => {} },
+        orgId: 'o1',
+        channelId: 'c1',
+        author: me,
+      });
+      store.start();
+      const file = new File(['x'], 'a.png', { type: 'image/png' });
+      store.send('', [{ file, kind: 'image', url: 'blob:1' }]);
+      reject();
+      await tick();
+      expect(revoked).toEqual([]);
+      store.send('', [{ file, kind: 'image', url: 'blob:2' }]);
+      store.stop();
+      expect(revoked).toEqual(['blob:1']);
+      reject();
+      await tick();
+      expect(revoked).toEqual(['blob:1', 'blob:2']);
+    } finally {
+      URL.revokeObjectURL = original;
+    }
+  });
+});

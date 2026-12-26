@@ -1,5 +1,6 @@
 import {
   type ApprovalDTO,
+  type AttachmentDTO,
   isMigrationConflict,
   isTaskEvent,
   isTeamEvent,
@@ -70,6 +71,7 @@ export type ChannelAction =
       body: string;
       author: MessageAuthor;
       createdAt: string;
+      attachments?: AttachmentDTO[];
     }
   | { type: 'sendFailed'; clientId: string }
   | { type: 'retry'; clientId: string }
@@ -339,6 +341,9 @@ export function channelReducer(
         author: action.author,
         runId: null,
         status: 'sending',
+        ...(action.attachments?.length
+          ? { attachments: action.attachments }
+          : {}),
       };
       return { ...state, messages: [...state.messages, message].sort(byTime) };
     }

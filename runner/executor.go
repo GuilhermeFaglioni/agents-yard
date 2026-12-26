@@ -49,6 +49,7 @@ type brainTurnWire struct {
 	Browser         *browserTurnWire             `json:"browser,omitempty"`
 	Desktop         *desktopTurnWire             `json:"desktop,omitempty"`
 	Provider        *modelProviderWire           `json:"provider,omitempty"`
+	Attachments     []attachmentWire             `json:"attachments,omitempty"`
 }
 
 type mcpServerWire struct {
@@ -440,6 +441,10 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 			return failTurn("unknown", "isolation unavailable: "+err.Error(), false)
 		}
 	}
+	attachmentsNote := ""
+	if turn.OrgID != "" && !turn.Verify {
+		attachmentsNote = prepareAttachments(runnerHome(), turn.OrgID, turn.Agent.ID, turn.Attachments, isolated)
+	}
 	systemFile, err := os.CreateTemp("", "agents-yard-system-*.txt")
 	if err != nil {
 		return failTurn("unknown", "could not create system prompt file", false)
@@ -633,12 +638,14 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 	for _, taskDir := range taskDirs {
 		prompt += fmt.Sprintf("\n\nPasta compartilhada da tarefa: %s. Entregáveis e arquivos que outros membros precisam ver ficam aqui.", taskDir)
 	}
-	input, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": prompt}}}})
-	_, writeErr := stdin.Write(append(input, '\n'))
-	closeErr := stdin.Close()
-	if writeErr != nil || closeErr != nil {
-		return failTurn("crashed", "could not send prompt to Claude Code", true)
-	}
+	prompt += attachmentsNote
+	input, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": userContent(prompt, turn.Attachments)}})
+	// Com anexos a entrada passa do buffer do pipe: escrever em paralelo mantém valendo o cancelamento e o tempo limite.
+	// Se o processo sair antes de ler tudo, a saída dele explica o motivo.
+	go func() {
+		_, _ = stdin.Write(append(input, '\n'))
+		_ = stdin.Close()
+	}()
 	type lineResult struct {
 		line []byte
 		err  error

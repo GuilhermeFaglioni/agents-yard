@@ -357,6 +357,13 @@ export {
 } from './agent-goals';
 export type { AgentInput, AgentPatch } from './agents';
 export { listAgents, loadAgent, redactActivity } from './agents';
+export {
+  AttachmentError,
+  type AttachmentMediaType,
+  type AttachmentUpload,
+  loadAttachment,
+  MAX_ATTACHMENTS_BYTES,
+} from './attachments';
 export type { BudgetMode, BudgetScope, BudgetSnapshot } from './budget';
 export {
   BUDGET_MODES,

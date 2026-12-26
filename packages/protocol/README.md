@@ -1,11 +1,11 @@
 # Protocolo servidor ↔ runner
 
-O contrato v12 está em `schema/frames.schema.json`. Gere os tipos TypeScript com `bun run generate` neste pacote.
+O contrato v13 está em `schema/frames.schema.json`. Gere os tipos TypeScript com `bun run generate` neste pacote.
 Para Go, use `mkdir -p ../../runner/protocol && go run github.com/atombender/go-jsonschema@latest -p protocol schema/frames.schema.json > ../../runner/protocol/frames.go`.
 Os tipos Go usados pelo runner são verificados em paridade com o schema e com o artefato gerado em `runner/protocol_test.go`.
 `turn.tools` é opcional: ausente, o runner preserva as ferramentas nativas padrão; presente, restringe o CLI
 à lista recebida. A ponte MCP permanece habilitada independentemente das ferramentas nativas. O handshake
-usa `hello` e `welcome`, com `ping`/`pong` para manter a conexão; runners v11 ou anteriores são recusados.
+usa `hello` e `welcome`, com `ping`/`pong` para manter a conexão; runners v12 ou anteriores são recusados.
 `turn.orgId` e `turn.cwd` identificam a organização e a pasta de trabalho. `cwd` e `addDirs` são caminhos
 relativos ao `RUNNER_HOME`; as pastas `orgs/<orgId>/{workspace,teams/<id>,agents/<id>}` são criadas com modo
 `0700`, liberadas ao Claude com `--add-dir`, e recebem escrita extra no sandbox somente em turnos com
@@ -63,3 +63,9 @@ schema; hoje a imagem de evidência chega por `evidence.upload`.
 `anthropic_compatible`, com a chave e, no compatível, o endereço e o modelo. Ausente = login do Claude no computador. A
 chave só trafega nesse frame, vira variável de ambiente do CLI e é negada aos comandos do sandbox. Recusa do provedor
 (chave, crédito ou modelo) volta como `provider_rejected`. O `hello` v11 ou anterior é recusado com fechamento 1008.
+
+## v13 (passo 15: anexos)
+
+`turn.attachments` leva imagens e PDFs em base64. O runner grava cada um em `anexos/`, na pasta do agente, e cita o
+caminho no prompt. Com `inline: true`, o arquivo também entra na mensagem como bloco nativo (`image` ou `document`).
+O runner lê quadros de até 32 MB; o engine manda no máximo 15 MB de anexos por turno (20 MB em base64).

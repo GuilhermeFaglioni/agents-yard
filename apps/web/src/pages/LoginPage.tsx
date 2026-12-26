@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { attemptSignIn } from '../lib/login';
 import { Button } from '../ui/Button';
+import { Logo } from '../ui/Logo';
 
 export function LoginPage() {
   const { t } = useTranslation();
@@ -37,9 +38,7 @@ export function LoginPage() {
         onSubmit={submit}
         aria-label={t('login')}
       >
-        <div className="ay-logo" aria-hidden="true">
-          Y
-        </div>
+        <Logo />
         <h1>{t('loginTitle')}</h1>
         <p className="sub">{t('loginTagline')}</p>
         <label className="ay-label">

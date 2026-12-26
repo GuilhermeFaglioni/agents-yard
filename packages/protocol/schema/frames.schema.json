@@ -143,7 +143,7 @@
           "type": "string"
         },
         "protocolVersion": {
-          "const": 12
+          "const": 13
         },
         "os": {
           "type": "string"
@@ -197,7 +197,7 @@
           "const": "welcome"
         },
         "protocolVersion": {
-          "const": 12
+          "const": 13
         },
         "machineId": {
           "type": "string"
@@ -364,6 +364,35 @@
       "required": ["kind"],
       "additionalProperties": false
     },
+    "attachmentWire": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "mediaType": {
+          "type": "string",
+          "enum": [
+            "image/png",
+            "image/jpeg",
+            "image/webp",
+            "image/gif",
+            "application/pdf"
+          ]
+        },
+        "contentBase64": {
+          "type": "string"
+        },
+        "inline": {
+          "type": "boolean"
+        }
+      },
+      "required": ["id", "name", "mediaType", "contentBase64", "inline"],
+      "additionalProperties": false
+    },
     "brainTurnWire": {
       "type": "object",
       "properties": {
@@ -486,6 +515,12 @@
         },
         "provider": {
           "$ref": "#/$defs/modelProviderWire"
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attachmentWire"
+          }
         },
         "turnSeq": {
           "type": "integer",

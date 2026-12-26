@@ -1597,7 +1597,9 @@ export function createMachineHub({
       toolToken,
     };
     pending.set(id, state);
-    activeTurns.set(id, wireTurn);
+    // os anexos só interessam ao envio: não ficam na memória durante o turno
+    const { attachments: _attachments, ...activeTurn } = wireTurn;
+    activeTurns.set(id, activeTurn);
     const abort = () => {
       if (state.done) return;
       try {
@@ -1639,6 +1641,7 @@ export function createMachineHub({
             ...(turn.cliTools ? { cliTools: turn.cliTools } : {}),
             ...(turn.trustedTools ? { trustedTools: turn.trustedTools } : {}),
             ...(turn.provider ? { provider: turn.provider } : {}),
+            ...(turn.attachments ? { attachments: turn.attachments } : {}),
             browser: turn.browser ?? { enabled: false, domains: [] },
             desktop: turn.desktop ?? { enabled: false, apps: [] },
             toolToken,

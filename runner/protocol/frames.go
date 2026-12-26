@@ -50,6 +50,89 @@ func (j *AgentFilesMigrationConflict) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type AttachmentWire struct {
+	// ContentBase64 corresponds to the JSON schema field "contentBase64".
+	ContentBase64 string `json:"contentBase64" yaml:"contentBase64" mapstructure:"contentBase64"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// Inline corresponds to the JSON schema field "inline".
+	Inline bool `json:"inline" yaml:"inline" mapstructure:"inline"`
+
+	// MediaType corresponds to the JSON schema field "mediaType".
+	MediaType AttachmentWireMediaType `json:"mediaType" yaml:"mediaType" mapstructure:"mediaType"`
+
+	// Name corresponds to the JSON schema field "name".
+	Name string `json:"name" yaml:"name" mapstructure:"name"`
+}
+
+type AttachmentWireMediaType string
+
+const AttachmentWireMediaTypeApplicationPdf AttachmentWireMediaType = "application/pdf"
+const AttachmentWireMediaTypeImageGif AttachmentWireMediaType = "image/gif"
+const AttachmentWireMediaTypeImageJpeg AttachmentWireMediaType = "image/jpeg"
+const AttachmentWireMediaTypeImagePng AttachmentWireMediaType = "image/png"
+const AttachmentWireMediaTypeImageWebp AttachmentWireMediaType = "image/webp"
+
+var enumValues_AttachmentWireMediaType = []interface{}{
+	"image/png",
+	"image/jpeg",
+	"image/webp",
+	"image/gif",
+	"application/pdf",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *AttachmentWireMediaType) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_AttachmentWireMediaType {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_AttachmentWireMediaType, v)
+	}
+	*j = AttachmentWireMediaType(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *AttachmentWire) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["contentBase64"]; raw != nil && !ok {
+		return fmt.Errorf("field contentBase64 in AttachmentWire: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in AttachmentWire: required")
+	}
+	if _, ok := raw["inline"]; raw != nil && !ok {
+		return fmt.Errorf("field inline in AttachmentWire: required")
+	}
+	if _, ok := raw["mediaType"]; raw != nil && !ok {
+		return fmt.Errorf("field mediaType in AttachmentWire: required")
+	}
+	if _, ok := raw["name"]; raw != nil && !ok {
+		return fmt.Errorf("field name in AttachmentWire: required")
+	}
+	type Plain AttachmentWire
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = AttachmentWire(plain)
+	return nil
+}
+
 type BrainError struct {
 	// Code corresponds to the JSON schema field "code".
 	Code BrainErrorCode `json:"code" yaml:"code" mapstructure:"code"`
@@ -155,6 +238,9 @@ type BrainTurnWire struct {
 
 	// Agent corresponds to the JSON schema field "agent".
 	Agent BrainTurnWireAgent `json:"agent" yaml:"agent" mapstructure:"agent"`
+
+	// Attachments corresponds to the JSON schema field "attachments".
+	Attachments []AttachmentWire `json:"attachments,omitempty,omitzero" yaml:"attachments,omitempty" mapstructure:"attachments,omitempty"`
 
 	// Browser corresponds to the JSON schema field "browser".
 	Browser *BrowserTurnWire `json:"browser,omitempty,omitzero" yaml:"browser,omitempty" mapstructure:"browser,omitempty"`

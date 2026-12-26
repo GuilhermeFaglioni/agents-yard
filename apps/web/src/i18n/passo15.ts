@@ -1,0 +1,33 @@
+/** Textos dos anexos da conversa (spec passo-15/03). */
+export const passo15 = {
+  'pt-BR': {
+    attachAdd: 'Anexar imagem ou PDF',
+    attachDrop: 'Solte para anexar',
+    attachList: 'Anexos da mensagem',
+    attachRemove: 'Remover {{name}}',
+    attachPreparing: 'Preparando…',
+    attachOpen: 'Abrir {{name}}',
+    attachDownload: 'Baixar',
+    attachPdf: 'PDF',
+    attachErrorType: 'Só imagens e PDF',
+    attachErrorUnreadable: 'Não foi possível ler a imagem',
+    attachErrorPdfSize: 'PDF acima de 10 MB',
+    attachErrorCount: 'Máximo de 5 por mensagem',
+    attachErrorTotal: 'Passa de 15 MB no total',
+  },
+  'en-US': {
+    attachAdd: 'Attach image or PDF',
+    attachDrop: 'Drop to attach',
+    attachList: 'Message attachments',
+    attachRemove: 'Remove {{name}}',
+    attachPreparing: 'Preparing…',
+    attachOpen: 'Open {{name}}',
+    attachDownload: 'Download',
+    attachPdf: 'PDF',
+    attachErrorType: 'Images and PDF only',
+    attachErrorUnreadable: 'Could not read this image',
+    attachErrorPdfSize: 'PDF over 10 MB',
+    attachErrorCount: 'At most 5 per message',
+    attachErrorTotal: 'Over 15 MB in total',
+  },
+};

@@ -259,6 +259,8 @@ export async function syncSemanticIndex(
       and(
         orgId ? eq(schema.messages.orgId, orgId) : undefined,
         inArray(schema.messages.authorKind, ['member', 'agent']),
+        // só com anexo: sem texto não há o que indexar, e a linha voltaria a cada rodada
+        ne(schema.messages.body, ''),
         isNull(schema.channels.deletedAt),
         indexed(db, embedder, 'message', schema.messages.id),
       ),

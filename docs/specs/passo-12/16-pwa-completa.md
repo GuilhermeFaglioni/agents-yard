@@ -62,7 +62,8 @@ envio é registrada e descartada), sincronizar mutações feitas offline.
 
 - R1 (web, instalação): manifest com `id: '/'`, `name`, `short_name`, `description`, `lang`, `start_url: '/'`,
   `scope: '/'`, `display: 'standalone'`, `theme_color`/`background_color` = `--ay-bg` claro (`#f4f7fb`),
-  ícones `icon-192.png`, `icon-512.png`, `icon-maskable-512.png` (purpose `maskable`) e `icon.svg`.
+  ícones `icon-192.png`, `icon-512.png`, `icon-maskable-512.png` (purpose `maskable`). O `icon.svg` saiu com a logo
+  nova (passo 15 · 03).
   `index.html` com `apple-touch-icon` 180, `theme-color` claro/escuro, `apple-mobile-web-app-*`, descrição.
 - R2 (web, build): `checkDist` reprova o build se faltar manifest, link no HTML, campo obrigatório, ícone
   PNG com o tamanho declarado (lido do cabeçalho PNG), ícone maskable, ou se o `sw.js` não tiver os

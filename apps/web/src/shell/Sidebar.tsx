@@ -24,6 +24,7 @@ import { helpHref, liveDot, liveLabel, liveStateOf } from '../chat/liveState';
 import type { AgentDTO, TeamDTO } from '../chat/types';
 import { TeamAvatar } from '../components/Assignee';
 import { PersonAvatar } from '../components/PersonAvatar';
+import { Logo } from '../ui/Logo';
 import { readBool, sectionKey, writeBool } from './prefs';
 import type { Presence } from './presence';
 
@@ -217,9 +218,7 @@ export function Sidebar(p: SidebarProps) {
   return (
     <>
       <div className="ay-sb-top">
-        <div className="ay-logo" aria-hidden="true">
-          Y
-        </div>
+        <Logo />
         <b className="ws">{p.orgName}</b>
         <button
           type="button"
