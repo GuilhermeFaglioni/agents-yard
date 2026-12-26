@@ -1,5 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
+import {
+  Bell,
+  Building2,
+  ChevronLeft,
+  ChevronRight,
+  Contrast,
+  type LucideIcon,
+  Plug,
+  Sparkles,
+  TerminalSquare,
+  UserRound,
+} from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
@@ -16,8 +28,21 @@ import {
   SettingsRow,
   useSettingsMobile,
 } from '../components/settings/parts';
-import { applyTheme, readTheme, THEME_EVENT, type Theme } from '../lib/theme';
+import {
+  applyTheme,
+  readThemePref,
+  resolveTheme,
+  THEME_EVENT,
+  type ThemePref,
+} from '../lib/theme';
 import { settingsTimezoneErrorKey, timeZoneOptions } from '../lib/timezones';
+import type { McpTokensApi } from '../mcp/api';
+import { McpTokensSection } from '../mcp/McpTokensSection';
+import {
+  defaultNotificationsDeps,
+  type NotificationsDeps,
+  NotificationsSection,
+} from '../push/NotificationsSection';
 import { Skeleton } from '../ui/Skeleton';
 import { Tag } from '../ui/Tag';
 import { useToast } from '../ui/Toast';
@@ -27,9 +52,11 @@ const route = getRouteApi('/app/settings');
 export const SETTINGS_TABS = [
   'appearance',
   'account',
+  'notifications',
   'workspace',
   'skills',
   'connectors',
+  'mcp',
 ] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 export type ConnectorsKind = 'mcp' | 'cli';
@@ -53,9 +80,11 @@ export function normalizeSettingsSearch(
 const TAB_LABEL: Record<SettingsTab, string> = {
   appearance: 'settingsAppearance',
   account: 'settingsAccount',
+  notifications: 'settingsNotifications',
   workspace: 'settingsGeneral',
   skills: 'settingsSkills',
   connectors: 'settingsConnectors',
+  mcp: 'mcpTab',
 };
 const TAB_INTRO: Record<'appearance' | 'account' | 'workspace', string> = {
   appearance: 'settingsAppearanceIntro',
@@ -63,27 +92,33 @@ const TAB_INTRO: Record<'appearance' | 'account' | 'workspace', string> = {
   workspace: 'settingsGeneralIntro',
 };
 /** Grupos da navegação (wireframe 08): Pessoal · Workspace · Conexões. */
-const GROUPS: { label: string; items: { id: SettingsTab; icon: string }[] }[] =
-  [
-    {
-      label: 'settingsGroupPersonal',
-      items: [
-        { id: 'appearance', icon: '◐' },
-        { id: 'account', icon: '☺' },
-      ],
-    },
-    {
-      label: 'settingsGroupWorkspace',
-      items: [
-        { id: 'workspace', icon: '▣' },
-        { id: 'skills', icon: '✦' },
-      ],
-    },
-    {
-      label: 'settingsGroupConnections',
-      items: [{ id: 'connectors', icon: '🔌' }],
-    },
-  ];
+const GROUPS: {
+  label: string;
+  items: { id: SettingsTab; icon: LucideIcon }[];
+}[] = [
+  {
+    label: 'settingsGroupPersonal',
+    items: [
+      { id: 'appearance', icon: Contrast },
+      { id: 'account', icon: UserRound },
+      { id: 'notifications', icon: Bell },
+    ],
+  },
+  {
+    label: 'settingsGroupWorkspace',
+    items: [
+      { id: 'workspace', icon: Building2 },
+      { id: 'skills', icon: Sparkles },
+    ],
+  },
+  {
+    label: 'settingsGroupConnections',
+    items: [
+      { id: 'connectors', icon: Plug },
+      { id: 'mcp', icon: TerminalSquare },
+    ],
+  },
+];
 
 /** Fuso horário da org: todos leem, só o dono altera (salva ao escolher). Rotinas já criadas não mudam. */
 function TimezoneRow({
@@ -233,11 +268,11 @@ function SettingsNav({
                 onKeyDown={onKey}
               >
                 <span className="ic" aria-hidden="true">
-                  {it.icon}
+                  <it.icon size={16} aria-hidden="true" />
                 </span>
                 <span className="lb">{t(TAB_LABEL[it.id])}</span>
                 <span className="chev" aria-hidden="true">
-                  ›
+                  <ChevronRight size={14} aria-hidden="true" />
                 </span>
               </button>
             ))}
@@ -266,13 +301,15 @@ export function SettingsView({
   onTab,
   onKind,
   onBack,
+  push,
+  mcpTokens,
 }: {
   api: ChatApi;
   orgId: string;
   orgName: string;
   user: { name: string; email: string };
-  theme: Theme;
-  onTheme: (theme: Theme) => void;
+  theme: ThemePref;
+  onTheme: (theme: ThemePref) => void;
   /** Só o dono cadastra e edita skills, MCPs e CLIs. */
   isOwner?: boolean;
   /** Membro atual (marca "você" na lista). */
@@ -285,6 +322,10 @@ export function SettingsView({
   onKind?: (kind: 'all' | ConnectorsKind) => void;
   /** Mobile: voltar da seção para a lista (limpa `?tab=`). */
   onBack?: () => void;
+  /** Notificações: API, navegador e oferta de instalação (padrão: os reais). */
+  push?: NotificationsDeps;
+  /** Servidor MCP (GUI-46): API dos tokens (padrão: a real). */
+  mcpTokens?: McpTokensApi;
 }) {
   const { t } = useTranslation();
   const mobile = useSettingsMobile();
@@ -329,7 +370,7 @@ export function SettingsView({
                 aria-label={t('settingsBack')}
                 onClick={back}
               >
-                ‹
+                <ChevronLeft size={16} aria-hidden="true" />
               </button>
             )}
             <h2>{title}</h2>
@@ -367,7 +408,7 @@ export function SettingsView({
                           role="radiogroup"
                           aria-label={t('settingsTheme')}
                         >
-                          {(['light', 'dark'] as const).map((th) => (
+                          {(['system', 'light', 'dark'] as const).map((th) => (
                             // biome-ignore lint/a11y/useSemanticElements: cartão de pré-visualização como radio
                             <button
                               type="button"
@@ -379,7 +420,7 @@ export function SettingsView({
                             >
                               <span
                                 className="pv"
-                                data-theme={th}
+                                data-theme={resolveTheme(th)}
                                 data-ay-scope=""
                                 aria-hidden="true"
                               >
@@ -391,7 +432,13 @@ export function SettingsView({
                                 </b>
                               </span>
                               <span className="nm">
-                                {t(th === 'light' ? 'themeLight' : 'themeDark')}
+                                {t(
+                                  th === 'system'
+                                    ? 'themeSystem'
+                                    : th === 'light'
+                                      ? 'themeLight'
+                                      : 'themeDark',
+                                )}
                               </span>
                             </button>
                           ))}
@@ -422,6 +469,18 @@ export function SettingsView({
                         </SettingsRow>
                       </SettingsGroup>
                     </>
+                  )}
+                  {active === 'mcp' && (
+                    <McpTokensSection
+                      orgId={orgId}
+                      {...(mcpTokens ? { api: mcpTokens } : {})}
+                    />
+                  )}
+                  {active === 'notifications' && (
+                    <NotificationsSection
+                      orgId={orgId}
+                      deps={push ?? defaultNotificationsDeps()}
+                    />
                   )}
                   {active === 'workspace' && (
                     <>
@@ -509,7 +568,7 @@ export function SettingsView({
 export function SettingsPage() {
   const { api, me, session } = route.useRouteContext();
   const org = me.orgs[0];
-  const [theme, setTheme] = useState(readTheme);
+  const [theme, setTheme] = useState(readThemePref);
   const search = route.useSearch();
   const navigate = useNavigate();
   return (

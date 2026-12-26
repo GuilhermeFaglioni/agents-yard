@@ -1,4 +1,6 @@
-/* Tarefas, agentes e times (passo 5, fatia 03): wireframes 02 e 03. Só tokens --ay-*. */
+/* Tarefas, agentes e times (passo 5, fatia 03): wireframes 02 e 03. Só tokens --ay-*.
+ * Mundo "A Linha" (DESIGN.md): plano, borda de 1px em repouso, sem vidro, degradê nem sombra colorida;
+ * raios controles 6 / painéis 10 / cartões 14 / pílula; escala de tipo 12-13-15-17-20-26. */
 
 /* ===== Tarefas: barra de filtros e quadro ===== */
 .ay-toolbar {
@@ -19,15 +21,17 @@
   white-space: nowrap;
 }
 .ay-selbox {
-  height: 34px;
+  height: var(--ay-target);
   max-width: 260px;
+  min-width: 0;
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: var(--ay-radius-sm);
   background: var(--ay-surface);
   border: 1px solid var(--ay-line);
   color: var(--ay-fg-muted);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--ay-text-sm);
+  text-overflow: ellipsis;
   cursor: pointer;
   transition:
     border-color var(--ay-dur) var(--ay-ease),
@@ -39,13 +43,13 @@
   color: var(--ay-fg);
 }
 .ay-toggle {
-  height: 34px;
+  height: var(--ay-target);
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: var(--ay-radius-sm);
   background: var(--ay-surface);
   border: 1px solid var(--ay-line);
   color: var(--ay-fg-muted);
-  font-size: 12.5px;
+  font-size: var(--ay-text-sm);
   font-weight: 600;
   white-space: nowrap;
   transition:
@@ -57,7 +61,7 @@
   color: var(--ay-fg);
 }
 .ay-toggle:active {
-  transform: scale(0.97);
+  transform: scale(0.98);
 }
 .ay-toggle.on {
   background: var(--ay-surface-3);
@@ -82,9 +86,9 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: color-mix(in srgb, var(--ay-surface) 55%, transparent);
+  background: var(--ay-surface-2);
   border: 1px solid var(--ay-line);
-  border-radius: 16px;
+  border-radius: var(--ay-radius-md);
 }
 .ay-colm-h {
   display: flex;
@@ -93,10 +97,11 @@
   margin: 0;
   padding: 12px 14px;
   flex: none;
-  font-size: 13px;
+  font-size: var(--ay-text-sm);
   font-weight: 650;
 }
 .ay-colm-h .dot {
+  flex: none;
   width: 8px;
   height: 8px;
   border-radius: 50%;
@@ -119,15 +124,15 @@
 }
 .ay-colm-b::-webkit-scrollbar-thumb {
   background: var(--ay-line-strong);
-  border-radius: 8px;
+  border-radius: var(--ay-radius-sm);
 }
 .ay-colm-e {
-  border: 1.5px dashed var(--ay-line-strong);
-  border-radius: 12px;
-  padding: 26px 12px;
+  border: 1px dashed var(--ay-line-strong);
+  border-radius: var(--ay-radius-md);
+  padding: 24px 12px;
   text-align: center;
   color: var(--ay-fg-subtle);
-  font-size: 12.5px;
+  font-size: var(--ay-text-xs);
 }
 .ay-kb-skel {
   display: grid;
@@ -141,39 +146,41 @@
   text-align: left;
   background: var(--ay-surface);
   border: 1px solid var(--ay-line);
-  border-radius: 12px;
+  border-radius: var(--ay-radius-lg);
   padding: 12px;
   cursor: pointer;
   color: inherit;
   font: inherit;
+  /* Cartão em repouso: só borda. Hover reforça a borda; sem sombra nem "levantar". */
   transition:
-    transform var(--ay-dur-slow) var(--ay-ease-out),
-    border-color var(--ay-dur) var(--ay-ease),
-    box-shadow var(--ay-dur-slow) var(--ay-ease);
-  animation: ay-msg-in 350ms var(--ay-ease-out) both;
+    transform var(--ay-dur-fast) var(--ay-ease),
+    border-color var(--ay-dur) var(--ay-ease);
+  animation: ay-msg-in var(--ay-dur-enter) var(--ay-ease-out) both;
+}
+/* lista longa: só os 12 primeiros cartões entram com movimento (GUI-23, medição em docs/design/motion.md) */
+.ay-tk:nth-child(n + 13) {
+  animation: none;
 }
 .ay-tk:hover {
-  transform: translateY(-2px);
   border-color: var(--ay-line-strong);
-  box-shadow: var(--ay-shadow-glass);
 }
 .ay-tk:active {
-  transform: translateY(0) scale(0.99);
+  transform: scale(0.99);
 }
 .ay-tk:focus-visible {
   outline: 2px solid var(--ay-accent);
   outline-offset: 2px;
 }
 .ay-tk.picked {
-  border-color: color-mix(in srgb, var(--ay-accent) 65%, transparent);
-  box-shadow: 0 0 0 3px var(--ay-accent-soft);
+  border-color: var(--ay-accent);
+  box-shadow: inset 0 0 0 1px var(--ay-accent);
 }
 .ay-tk.blk {
   border-color: color-mix(in srgb, var(--ay-danger) 40%, transparent);
 }
 .ay-tk-title {
-  font-size: 13.5px;
-  font-weight: 620;
+  font-size: var(--ay-text-sm);
+  font-weight: 650;
   line-height: 1.35;
 }
 .ay-tk-tags {
@@ -189,10 +196,10 @@
   color: var(--ay-fg-muted);
 }
 .ay-tk-reason {
-  font-size: 12px;
+  font-size: var(--ay-text-xs);
   color: var(--ay-danger);
-  background: color-mix(in srgb, var(--ay-danger) 9%, transparent);
-  border-radius: 8px;
+  background: var(--ay-danger-soft);
+  border-radius: var(--ay-radius-sm);
   padding: 6px 8px;
   overflow: hidden;
   display: -webkit-box;
@@ -216,7 +223,7 @@
   gap: 8px;
   min-width: 0;
   color: var(--ay-fg-subtle);
-  font-size: 12px;
+  font-size: var(--ay-text-xs);
   white-space: nowrap;
 }
 .ay-tk-count {
@@ -229,11 +236,29 @@
   flex: none;
   width: var(--s, 24px);
   height: var(--s, 24px);
-  border-radius: 28%;
-  background: hsl(var(--h, 20) var(--ay-avatar-s) var(--ay-avatar-l));
-  color: var(--ay-avatar-fg);
+  border-radius: var(--ay-radius-agent);
+  /* cor de linha como marcador (anel), nunca como fundo: o texto fica no contraste do papel */
+  --tl: var(--ay-line-1);
+  background: var(--ay-surface-2);
+  box-shadow: inset 0 0 0 max(2px, calc(var(--s, 24px) * 0.09)) var(--tl);
+  color: var(--ay-fg);
   font-weight: 700;
   font-size: calc(var(--s, 24px) * 0.42);
+}
+.ay-teamav[data-line="2"] {
+  --tl: var(--ay-line-2);
+}
+.ay-teamav[data-line="3"] {
+  --tl: var(--ay-line-3);
+}
+.ay-teamav[data-line="4"] {
+  --tl: var(--ay-line-4);
+}
+.ay-teamav[data-line="5"] {
+  --tl: var(--ay-line-5);
+}
+.ay-teamav[data-line="6"] {
+  --tl: var(--ay-line-6);
 }
 
 /* ===== Painel da tarefa ===== */
@@ -249,16 +274,17 @@
   align-items: center;
   margin-bottom: 10px;
   padding: 2px 4px;
+  min-height: 28px;
   color: var(--ay-accent-text);
-  font-size: 12.5px;
-  border-radius: 6px;
+  font-size: var(--ay-text-xs);
+  border-radius: var(--ay-radius-sm);
   cursor: pointer;
 }
 .ay-crumb:hover {
   text-decoration: underline;
 }
 .ay-banner {
-  border-radius: 12px;
+  border-radius: var(--ay-radius-md);
   padding: 12px 14px;
   margin-bottom: 14px;
   border: 1px solid;
@@ -273,14 +299,14 @@
   color: var(--ay-fg-muted);
 }
 .ay-banner.danger {
-  background: color-mix(in srgb, var(--ay-danger) 10%, transparent);
+  background: var(--ay-danger-soft);
   border-color: color-mix(in srgb, var(--ay-danger) 30%, transparent);
 }
 .ay-banner.danger b {
   color: var(--ay-danger);
 }
 .ay-banner.info {
-  background: color-mix(in srgb, var(--ay-info) 10%, transparent);
+  background: var(--ay-info-soft);
   border-color: color-mix(in srgb, var(--ay-info) 30%, transparent);
 }
 .ay-banner.info b {
@@ -295,8 +321,10 @@
 }
 .ay-td-head h3 {
   flex: 1;
+  min-width: 0;
   margin: 0;
-  font-size: 16px;
+  font-size: var(--ay-text-md);
+  overflow-wrap: break-word;
 }
 .ay-ver-dot {
   width: 28px;
@@ -306,7 +334,7 @@
   border-radius: 50%;
   background: var(--ay-surface-3);
   color: var(--ay-ok);
-  font-size: 13px;
+  font-size: var(--ay-text-sm);
 }
 .ay-sub {
   display: flex;
@@ -314,7 +342,7 @@
   gap: 10px;
   width: 100%;
   padding: 7px 8px;
-  border-radius: 9px;
+  border-radius: var(--ay-radius-sm);
   text-align: left;
   cursor: pointer;
   transition: background var(--ay-dur) var(--ay-ease);
@@ -337,9 +365,9 @@
   display: grid;
   place-items: center;
   border: 1.5px solid var(--ay-line-strong);
-  border-radius: 6px;
-  font-size: 11px;
-  transition: transform var(--ay-dur) var(--ay-ease-spring);
+  border-radius: var(--ay-radius-xs);
+  font-size: var(--ay-text-xs);
+  transition: transform var(--ay-dur) var(--ay-ease-out);
 }
 .ay-cb.d {
   background: var(--ay-ok);
@@ -355,7 +383,7 @@
   align-items: center;
   padding: 7px 8px;
   color: var(--ay-fg-subtle);
-  border-radius: 9px;
+  border-radius: var(--ay-radius-sm);
 }
 .ay-addsub input {
   flex: 1;
@@ -376,7 +404,7 @@
   padding: 6px 10px;
   border-left: 2px solid var(--ay-line-strong);
   color: var(--ay-fg-muted);
-  font-size: 12.5px;
+  font-size: var(--ay-text-xs);
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
@@ -387,7 +415,7 @@
 .ay-td-origin {
   margin: 0;
   color: var(--ay-fg-muted);
-  font-size: 13px;
+  font-size: var(--ay-text-sm);
 }
 .ay-link {
   color: var(--ay-accent-text);
@@ -410,7 +438,7 @@
   position: relative;
   padding: 2px 0 12px 20px;
   color: var(--ay-fg-muted);
-  font-size: 13px;
+  font-size: var(--ay-text-sm);
   border-left: 2px solid var(--ay-line-strong);
   margin-left: 5px;
 }
@@ -428,9 +456,16 @@
 .ay-tl-i.ok::before {
   background: var(--ay-ok);
 }
+/* Parada atual = amarelo-sinal ("você está aqui"); acende uma vez, sem pulso nem brilho colorido. */
 .ay-tl-i.now::before {
-  background: var(--ay-accent);
-  animation: ay-pulse 1.6s infinite;
+  background: var(--ay-signal);
+  box-shadow: 0 0 0 1px var(--ay-line-strong);
+  animation: ay-tl-here var(--ay-dur-slow) var(--ay-ease-out);
+}
+@keyframes ay-tl-here {
+  from {
+    transform: scale(0);
+  }
 }
 .ay-tl-i small {
   display: block;
@@ -466,13 +501,13 @@
   margin-top: 22px;
   padding: 14px;
   border: 1px solid color-mix(in srgb, var(--ay-danger) 30%, transparent);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--ay-danger) 6%, transparent);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-danger-soft);
 }
 .ay-danger-zone p {
   margin: 4px 0 10px;
   color: var(--ay-fg-muted);
-  font-size: 13px;
+  font-size: var(--ay-text-sm);
 }
 .ay-danger-zone .ay-btn.danger {
   background: color-mix(in srgb, var(--ay-danger) 14%, transparent);
@@ -511,9 +546,10 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  min-height: var(--ay-target);
   padding: 8px 10px;
   border: 1px solid var(--ay-line);
-  border-radius: 10px;
+  border-radius: var(--ay-radius-sm);
   cursor: pointer;
   color: var(--ay-fg);
   transition:
@@ -527,11 +563,15 @@
 .ay-chk input {
   accent-color: var(--ay-accent);
 }
+.ay-chk input:checked {
+  animation: ay-check var(--ay-dur) var(--ay-ease-out);
+}
 
 /* ===== Agentes e times ===== */
-.ay-search {
+/* Busca da página de agentes (o input); o .ay-search de Configurações é um wrapper e mora em settings.css */
+.ay-field.ay-search {
   width: 220px;
-  height: 34px;
+  height: var(--ay-target);
   padding: 0 12px;
 }
 .ay-pagein {
@@ -544,14 +584,20 @@
   display: flex;
   align-items: baseline;
   gap: 10px;
+  min-width: 0;
 }
 .ay-gh h2 {
+  min-width: 0;
   margin: 0;
-  font-size: 15px;
+  font-size: var(--ay-text-md);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ay-gh span {
+  flex: none;
   color: var(--ay-fg-subtle);
-  font-size: 13px;
+  font-size: var(--ay-text-sm);
 }
 .ay-grid {
   display: grid;
@@ -566,17 +612,19 @@
   text-align: left;
   background: var(--ay-surface);
   border: 1px solid var(--ay-line);
-  border-radius: 16px;
+  border-radius: var(--ay-radius-lg);
   padding: 16px;
   color: inherit;
   font: inherit;
   cursor: pointer;
   position: relative;
   transition:
-    transform var(--ay-dur-slow) var(--ay-ease-out),
-    border-color var(--ay-dur) var(--ay-ease),
-    box-shadow var(--ay-dur-slow) var(--ay-ease);
-  animation: ay-msg-in 400ms var(--ay-ease-out) both;
+    transform var(--ay-dur-fast) var(--ay-ease),
+    border-color var(--ay-dur) var(--ay-ease);
+  animation: ay-msg-in var(--ay-dur-enter) var(--ay-ease-out) both;
+}
+.ay-ac-wrap:nth-child(n + 13) .ay-ac {
+  animation: none;
 }
 /* Cartão de agente: a foto é um botão à parte (abre a DM); o resto abre o painel */
 .ay-ac-wrap {
@@ -594,10 +642,9 @@
   min-height: 28px;
   padding: 0;
   border: 0;
-  border-radius: 16px;
+  border-radius: var(--ay-avatar-radius);
   background: transparent;
   cursor: pointer;
-  transition: transform var(--ay-dur-slow) var(--ay-ease-out);
 }
 .ay-ac-dm-ico {
   position: absolute;
@@ -606,12 +653,9 @@
   place-items: center;
   border-radius: inherit;
   background: color-mix(in srgb, var(--ay-bg) 60%, transparent);
-  font-size: 20px;
+  font-size: var(--ay-text-lg);
   opacity: 0;
   transition: opacity var(--ay-dur) var(--ay-ease);
-}
-.ay-ac-wrap:hover .ay-ac-dm {
-  transform: translateY(-3px);
 }
 .ay-ac-wrap:hover .ay-ac-dm-ico,
 .ay-ac-dm:focus-visible .ay-ac-dm-ico {
@@ -625,20 +669,18 @@
   cursor: default;
 }
 .ay-ac:not(.static):hover {
-  transform: translateY(-3px);
   border-color: var(--ay-line-strong);
-  box-shadow: var(--ay-shadow-glass);
 }
 .ay-ac:not(.static):active {
-  transform: translateY(0) scale(0.99);
+  transform: scale(0.99);
 }
 .ay-ac:focus-visible {
   outline: 2px solid var(--ay-accent);
   outline-offset: 2px;
 }
 .ay-ac.picked {
-  border-color: color-mix(in srgb, var(--ay-accent) 65%, transparent);
-  box-shadow: 0 0 0 3px var(--ay-accent-soft);
+  border-color: var(--ay-accent);
+  box-shadow: inset 0 0 0 1px var(--ay-accent);
 }
 .ay-ac .top {
   display: flex;
@@ -651,16 +693,22 @@
 }
 .ay-ac h4 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--ay-text-base);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ay-ac .hd {
   display: block;
   color: var(--ay-fg-subtle);
-  font-size: 12.5px;
+  font-size: var(--ay-text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ay-ac .desc {
   color: var(--ay-fg-muted);
-  font-size: 13px;
+  font-size: var(--ay-text-sm);
   line-height: 1.5;
   min-height: 40px;
 }
@@ -674,7 +722,7 @@
   display: inline-flex;
   gap: 5px;
   align-items: center;
-  font-size: 11.5px;
+  font-size: var(--ay-text-xs);
   padding: 2px 9px;
   border-radius: var(--ay-radius-pill);
   background: var(--ay-surface-2);
@@ -689,7 +737,7 @@
   flex-wrap: wrap;
 }
 .add-card {
-  border: 1.5px dashed var(--ay-line-strong);
+  border: 1px dashed var(--ay-line-strong);
   background: none;
   place-items: center;
   align-content: center;
@@ -699,7 +747,7 @@
   text-align: center;
 }
 .add-card .plus {
-  font-size: 26px;
+  font-size: var(--ay-text-xl);
 }
 .add-card:hover {
   color: var(--ay-fg);
@@ -710,9 +758,9 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: var(--ay-text-xs);
   padding: 7px 10px;
-  border-radius: 10px;
+  border-radius: var(--ay-radius-sm);
   background: var(--ay-surface-2);
   color: var(--ay-fg-muted);
 }
@@ -721,7 +769,7 @@
   color: var(--ay-accent-text);
 }
 .ay-live.waiting {
-  background: color-mix(in srgb, var(--ay-warn) 12%, transparent);
+  background: var(--ay-warn-soft);
   color: var(--ay-warn);
 }
 
@@ -730,10 +778,18 @@
   display: flex;
   gap: 14px;
   align-items: center;
+  min-width: 0;
+}
+.ay-idrow > :first-child {
+  flex: none;
+}
+.ay-idrow > :not(:first-child) {
+  min-width: 0;
 }
 .ay-pname {
   margin: 0;
-  font-size: 17px;
+  font-size: var(--ay-text-md);
+  overflow-wrap: break-word;
 }
 .ay-psub {
   color: var(--ay-fg-subtle);
@@ -763,7 +819,7 @@
   gap: 10px;
   width: 100%;
   padding: 8px;
-  border-radius: 10px;
+  border-radius: var(--ay-radius-sm);
   text-align: left;
   transition: background var(--ay-dur) var(--ay-ease);
 }
@@ -821,25 +877,26 @@ button.ay-mbr {
   flex-direction: column;
   align-items: center;
   gap: 12px;
-  background: color-mix(in srgb, var(--ay-bg) 55%, transparent);
+  min-width: 0;
+  background: var(--ay-bg);
 }
+/* Palco do avatar: plano, borda de 1px (sem halo). */
 .ay-stage {
   padding: 18px;
-  border-radius: 24px;
-  background: radial-gradient(
-    circle at 50% 30%,
-    var(--ay-accent-soft),
-    transparent 70%
-  );
+  border-radius: var(--ay-radius-lg);
+  background: var(--ay-surface);
+  border: 1px solid var(--ay-line);
 }
 .ay-bprev .nm {
+  max-width: 100%;
   font-weight: 650;
-  font-size: 15px;
+  font-size: var(--ay-text-base);
   text-align: center;
+  overflow-wrap: break-word;
 }
 .ay-bprev .hd {
   color: var(--ay-fg-subtle);
-  font-size: 12.5px;
+  font-size: var(--ay-text-xs);
   margin-top: -8px;
 }
 .ay-pvst {
@@ -849,7 +906,7 @@ button.ay-mbr {
   justify-content: center;
 }
 .ay-pvst button {
-  font-size: 11px;
+  font-size: var(--ay-text-xs);
   min-height: 28px;
   padding: 2px 8px;
   border-radius: var(--ay-radius-pill);
@@ -877,8 +934,9 @@ button.ay-mbr {
 }
 .ay-stepper button {
   min-height: 40px;
+  min-width: 0;
   padding: 10px 12px;
-  font-size: 13px;
+  font-size: var(--ay-text-sm);
   font-weight: 600;
   color: var(--ay-fg-subtle);
   position: relative;
@@ -894,9 +952,9 @@ button.ay-mbr {
   right: 8px;
   bottom: -1px;
   height: 2px;
-  border-radius: 2px;
+  border-radius: var(--ay-radius-xs);
   background: var(--ay-accent);
-  animation: ay-grow 250ms var(--ay-ease-out);
+  animation: ay-grow var(--ay-dur-slow) var(--ay-ease-out);
 }
 .ay-stepper button b {
   display: inline-grid;
@@ -905,7 +963,7 @@ button.ay-mbr {
   height: 18px;
   border-radius: 50%;
   background: var(--ay-surface-3);
-  font-size: 11px;
+  font-size: var(--ay-text-xs);
   margin-right: 6px;
 }
 .ay-stepper button.on b {
@@ -920,7 +978,7 @@ button.ay-mbr {
   overflow-y: auto;
   max-height: 52vh;
   min-height: 0;
-  animation: ay-msg-in 250ms var(--ay-ease-out);
+  animation: ay-msg-in var(--ay-dur-slow) var(--ay-ease-out);
 }
 .ay-bmain > .ay-modal-actions {
   padding: 14px 20px;
@@ -939,12 +997,10 @@ button.ay-mbr {
   gap: 8px;
 }
 .ay-opt-h {
-  font-size: 12px;
-  color: var(--ay-fg-subtle);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  font-size: var(--ay-text-sm);
+  color: var(--ay-fg-muted);
   font-weight: 600;
-  margin-bottom: 7px;
+  margin-bottom: 8px;
 }
 .ay-swr {
   display: flex;
@@ -956,17 +1012,16 @@ button.ay-mbr {
   height: 28px;
   border-radius: 50%;
   border: 2px solid transparent;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 0 0 1px var(--ay-line-strong);
   transition:
-    transform var(--ay-dur) var(--ay-ease-spring),
+    transform var(--ay-dur) var(--ay-ease-out),
     border-color var(--ay-dur) var(--ay-ease);
 }
 .ay-swc:hover:not(:disabled) {
-  transform: scale(1.12);
+  border-color: var(--ay-line-strong);
 }
 .ay-swc.on {
   border-color: var(--ay-fg);
-  transform: scale(1.1);
 }
 .ay-swc:disabled {
   opacity: 0.3;
@@ -983,7 +1038,7 @@ button.ay-mbr {
   border-radius: var(--ay-radius-pill);
   background: var(--ay-surface-2);
   border: 1px solid var(--ay-line);
-  font-size: 12.5px;
+  font-size: var(--ay-text-sm);
   color: var(--ay-fg-muted);
   transition:
     background var(--ay-dur) var(--ay-ease),
@@ -996,11 +1051,11 @@ button.ay-mbr {
   color: var(--ay-fg);
 }
 .ay-chs button:active {
-  transform: scale(0.95);
+  transform: scale(0.98);
 }
 .ay-chs button.on {
   background: var(--ay-accent-soft);
-  border-color: color-mix(in srgb, var(--ay-accent) 55%, transparent);
+  border-color: var(--ay-accent);
   color: var(--ay-accent-text);
 }
 .ay-swc:focus-visible,
@@ -1023,16 +1078,65 @@ button.ay-mbr {
   .ay-board {
     grid-auto-columns: minmax(260px, 86%);
   }
-  .ay-search {
+  .ay-field.ay-search {
     display: none;
   }
   .ay-pagein {
     padding: 0 14px 20px;
   }
+  /* Abas e títulos de cabeçalho: encolhem com reticências em vez de cortar no meio da palavra */
+  .ay-chead .ay-seg,
+  .ay-toolbar .ay-seg {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .ay-chead .ay-seg button,
+  .ay-toolbar .ay-seg button,
+  .ay-stepper button {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ay-stepper {
+    padding: 0 12px;
+  }
+  .ay-stepper button {
+    flex: 1 1 0;
+    padding: 10px 6px;
+  }
+  .ay-pname,
+  .ay-td-head h3 {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ay-selbox {
+    max-width: 100%;
+  }
+  /* Alvos de toque ≥ 36px */
+  .ay-crumb,
+  .ay-via,
+  .ay-lnk,
+  .ay-back,
+  .ay-pvst button,
+  .ay-chs button {
+    min-height: var(--ay-target);
+  }
+  .ay-swc {
+    width: var(--ay-target);
+    height: var(--ay-target);
+  }
+  /* Campos ≥ 16px no celular (evita zoom automático do iOS) */
+  .ay-selbox,
+  .ay-addsub input,
+  .ay-stack-form :is(input, select, textarea),
+  .ay-subtask-row :is(input, select),
+  .ay-addmember :is(input, select) {
+    font-size: var(--ay-text-md); /* ≥ 16px: evita zoom automático do iOS */
+  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ay-tk,
-  .ay-ac,
   .ay-pagein,
   .ay-stp,
   .ay-tl-i.now::before {
@@ -1040,7 +1144,6 @@ button.ay-mbr {
   }
   .ay-tk,
   .ay-ac,
-  .ay-ac-dm,
   .ay-ac-dm-ico,
   .ay-swc,
   .ay-chs button {
@@ -1076,7 +1179,10 @@ button.ay-mbr {
   line-height: 1.2;
   min-width: 0;
 }
-.ay-dm-id .meta {
+.ay-dm-id > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .ay-chead .ay-av-wrap .ay-st {
@@ -1113,7 +1219,7 @@ button.ay-mbr {
   background: var(--ay-surface-2);
   border: 1px solid var(--ay-line);
   color: var(--ay-fg-muted);
-  font-size: 12px;
+  font-size: var(--ay-text-xs);
   cursor: pointer;
   transition:
     background var(--ay-dur) var(--ay-ease),
@@ -1179,8 +1285,12 @@ button.ay-mbr {
 }
 .ay-ro-head h3 {
   flex: 1;
+  min-width: 0;
   margin: 0;
   font-size: var(--ay-text-md);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ay-ro {
   position: relative;
@@ -1218,7 +1328,7 @@ button.ay-mbr {
 .ay-yolo-warning {
   margin: 6px 0 0;
   color: var(--ay-danger);
-  font-size: 12px;
+  font-size: var(--ay-text-xs);
   font-weight: 600;
 }
 .ay-yolo-zone .ay-yolo-warning {

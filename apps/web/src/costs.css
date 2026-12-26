@@ -1,0 +1,412 @@
+/* Passo 12 · 14 (GUI-30): painel de custo e orçamento. Só tokens `--ay-*`. */
+.ay-cost-page {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 0 clamp(var(--ay-space-4), 4vw, var(--ay-space-8)) var(--ay-space-8);
+  display: grid;
+  gap: var(--ay-space-4);
+  align-content: start;
+}
+.ay-cost-lead,
+.ay-cost-hint {
+  margin: 0;
+  color: var(--ay-fg-muted);
+  max-width: 68ch;
+}
+.ay-cost-hint {
+  font-size: var(--ay-text-sm);
+}
+.ay-cost-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ay-space-3);
+}
+.ay-cost-range {
+  color: var(--ay-fg-muted);
+  font-size: var(--ay-text-sm);
+}
+.ay-cost-body {
+  display: grid;
+  gap: var(--ay-space-6);
+}
+.ay-cost-body[aria-busy="true"] {
+  opacity: 0.85;
+}
+.ay-cost-skel {
+  display: grid;
+  gap: var(--ay-space-3);
+}
+.ay-cost-err {
+  display: flex;
+  align-items: center;
+  gap: var(--ay-space-3);
+  padding: var(--ay-space-3) var(--ay-space-4);
+  border: 1px solid var(--ay-danger);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-danger-soft);
+}
+.ay-cost-err .grow {
+  flex: 1;
+}
+.ay-cost-page h3 {
+  margin: 0;
+  font-size: var(--ay-text-md);
+  font-weight: 650;
+}
+.ay-cost-page .num {
+  font-family: var(--ay-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Aviso de alertas: borda âmbar, ícone e texto por agente (não só cor). */
+.ay-cost-alerts {
+  display: grid;
+  gap: var(--ay-space-2);
+  padding: var(--ay-space-3) var(--ay-space-4);
+  border: 1px solid var(--ay-warn);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-warn-soft);
+}
+.ay-cost-alerts ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--ay-space-1);
+}
+.ay-cost-alerts li {
+  display: flex;
+  gap: var(--ay-space-2);
+  align-items: center;
+}
+/* GUI-42: ícone lucide na linha do título do aviso (o preflight deixa svg em bloco). */
+.ay-cost-alerts h3 svg {
+  display: inline-block;
+  vertical-align: -0.125em;
+}
+.ay-cost-page .ico {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.25em;
+  font-weight: 700;
+}
+.ay-cost-alerts li[data-status="over"] .ico {
+  color: var(--ay-danger);
+}
+
+/* Resumo em números. */
+.ay-cost-stats {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--ay-space-3);
+}
+.ay-cost-stats > div {
+  padding: var(--ay-space-4);
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-lg);
+  background: var(--ay-surface);
+  display: grid;
+  gap: var(--ay-space-1);
+}
+.ay-cost-stats dt {
+  color: var(--ay-fg-muted);
+  font-size: var(--ay-text-sm);
+  font-weight: 600;
+}
+.ay-cost-stats dd {
+  margin: 0;
+}
+.ay-cost-stats dd.num {
+  font-size: var(--ay-text-xl);
+  font-weight: 650;
+}
+.ay-cost-stats dd.sub {
+  color: var(--ay-fg-muted);
+  font-size: var(--ay-text-sm);
+}
+
+/* Gráfico por dia: barras com título por dia, valor máximo escrito e tabela alternativa. */
+.ay-cost-chart {
+  margin: 0;
+  padding: var(--ay-space-4);
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-lg);
+  background: var(--ay-surface);
+  display: grid;
+  gap: var(--ay-space-3);
+  justify-items: start;
+}
+.ay-cost-chart figcaption {
+  display: grid;
+  gap: var(--ay-space-1);
+}
+.ay-cost-chart figcaption p {
+  margin: 0;
+  color: var(--ay-fg-muted);
+}
+.ay-cost-plot {
+  width: 100%;
+  display: grid;
+  gap: var(--ay-space-1);
+}
+.ay-cost-ymax,
+.ay-cost-xaxis {
+  color: var(--ay-fg-subtle);
+  font-family: var(--ay-font-mono);
+  font-size: var(--ay-text-xs);
+}
+.ay-cost-xaxis {
+  display: flex;
+  justify-content: space-between;
+}
+.ay-cost-days {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  height: 140px;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  border-bottom: 1px solid var(--ay-line-strong);
+}
+.ay-cost-days li {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+}
+.ay-cost-days li > span {
+  display: block;
+  width: 100%;
+  min-height: 2px;
+  background: var(--ay-accent);
+  border-radius: var(--ay-radius-xs) var(--ay-radius-xs) 0 0;
+  transition: height var(--ay-dur-slow) var(--ay-ease);
+}
+/* Dia sem gasto: traço vazado, distinto de uma barra baixa. */
+.ay-cost-days li[data-zero] > span {
+  background: transparent;
+  border-top: 2px dotted var(--ay-fg-subtle);
+  border-radius: 0;
+}
+/* Maior dia: contorno além da cor. */
+.ay-cost-days li[data-top] > span {
+  outline: 2px solid var(--ay-fg);
+  outline-offset: 1px;
+}
+.ay-cost-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--ay-text-sm);
+}
+.ay-cost-table th,
+.ay-cost-table td {
+  padding: var(--ay-space-2) var(--ay-space-3);
+  border-bottom: 1px solid var(--ay-line);
+  text-align: left;
+  vertical-align: middle;
+}
+.ay-cost-table thead th {
+  color: var(--ay-fg-muted);
+  font-weight: 600;
+}
+.ay-cost-table tbody th {
+  font-weight: 600;
+}
+
+/* Barras por agente e por time: nome, barra, valor e porcentagem escritos. */
+.ay-cost-split {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: var(--ay-space-4);
+}
+.ay-cost-section {
+  display: grid;
+  gap: var(--ay-space-3);
+  align-content: start;
+}
+.ay-cost-bars {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--ay-space-2);
+}
+.ay-cost-bars li {
+  display: grid;
+  grid-template-columns: minmax(96px, 1fr) 2fr auto;
+  grid-template-areas: "name track num" "name track share";
+  column-gap: var(--ay-space-3);
+  align-items: center;
+}
+.ay-cost-bars .name {
+  grid-area: name;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ay-cost-bars .track,
+.ay-cost-meter .track {
+  position: relative;
+  display: block;
+  height: 10px;
+  border-radius: var(--ay-radius-pill);
+  background: var(--ay-surface-3);
+  overflow: hidden;
+}
+.ay-cost-bars .track {
+  grid-area: track;
+}
+.ay-cost-bars .bar,
+.ay-cost-meter .fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--ay-accent);
+  border-radius: inherit;
+  transition: width var(--ay-dur-slow) var(--ay-ease);
+}
+.ay-cost-bars .num {
+  grid-area: num;
+  text-align: right;
+}
+.ay-cost-bars .share {
+  grid-area: share;
+  text-align: right;
+  color: var(--ay-fg-muted);
+  font-size: var(--ay-text-xs);
+}
+
+/* Orçamento: medidor com parte projetada tracejada e marca do limiar. */
+.ay-cost-tablewrap {
+  overflow-x: auto;
+}
+.ay-cost-budget .name {
+  display: block;
+}
+.ay-cost-budget .handle {
+  color: var(--ay-fg-muted);
+  font-size: var(--ay-text-xs);
+  font-weight: 400;
+}
+.ay-cost-meter {
+  display: grid;
+  gap: var(--ay-space-1);
+  min-width: 180px;
+}
+.ay-cost-meter .proj {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border: 1px dashed var(--ay-fg-muted);
+  border-radius: inherit;
+  box-sizing: border-box;
+}
+.ay-cost-meter .mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ay-fg);
+}
+.ay-cost-budget tr[data-status="over"] .fill,
+section.ay-cost-org[data-status="over"] .fill {
+  background: var(--ay-danger);
+}
+.ay-cost-budget tr[data-status="warning"] .fill,
+.ay-cost-budget tr[data-status="projected"] .fill,
+section.ay-cost-org[data-status="warning"] .fill,
+section.ay-cost-org[data-status="projected"] .fill {
+  background: var(--ay-warn);
+}
+.ay-cost-none {
+  color: var(--ay-fg-muted);
+}
+
+/* Passo 12 · 20 (GUI-45): orçamento da org no topo, modo ao estourar, selo de pausa e "Retomar". */
+.ay-cost-org {
+  display: grid;
+  gap: var(--ay-space-2);
+  padding: var(--ay-space-4);
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-lg);
+  background: var(--ay-surface);
+}
+.ay-cost-org[data-status="over"] {
+  border-color: var(--ay-danger);
+}
+.ay-cost-org .head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ay-space-2) var(--ay-space-3);
+}
+.ay-cost-org .body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ay-space-2) var(--ay-space-4);
+}
+.ay-cost-org .ay-cost-meter {
+  flex: 1 1 240px;
+  max-width: 520px;
+}
+.ay-cost-statuscell,
+.ay-cost-paused,
+.ay-cost-mode {
+  display: grid;
+  gap: var(--ay-space-1);
+  justify-items: start;
+}
+.ay-cost-mode .label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ay-space-1);
+  white-space: nowrap;
+}
+.ay-cost-mode .label svg {
+  flex: none;
+  color: var(--ay-fg-muted);
+}
+.ay-cost-mode[data-mode="pause"] .label svg {
+  color: var(--ay-danger);
+}
+.ay-cost-mode .model {
+  font-family: var(--ay-font-mono);
+  font-size: var(--ay-text-xs);
+  color: var(--ay-fg-muted);
+  overflow-wrap: anywhere;
+}
+.ay-cost-mode .sub,
+.ay-cost-paused .sub {
+  color: var(--ay-fg-muted);
+  font-size: var(--ay-text-xs);
+}
+.ay-cost-paused .ay-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ay-space-1);
+  white-space: nowrap;
+}
+.ay-cost-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ay-space-2);
+}
+.ay-cost-actions .ay-btn {
+  white-space: nowrap;
+}
+.ay-cost-modefield {
+  display: grid;
+  gap: var(--ay-space-1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ay-cost-days li > span,
+  .ay-cost-bars .bar,
+  .ay-cost-meter .fill {
+    transition: none;
+  }
+}

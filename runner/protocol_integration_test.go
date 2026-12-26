@@ -3,10 +3,15 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -38,7 +43,12 @@ func openTestRunner(t *testing.T) *websocket.Conn {
 
 func writeRequest(t *testing.T, conn *websocket.Conn, id, sessionKey string) {
 	t.Helper()
-	request := requestFrame{Type: "request", ID: id, Op: "brain.turn", Turn: brainTurnWire{RunID: id, Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper", Name: "Helper"}, SessionKey: sessionKey, SystemPrompt: "Stable system", Prompt: "diga oi"}}
+	writeRequestWithPrompt(t, conn, id, sessionKey, "diga oi")
+}
+
+func writeRequestWithPrompt(t *testing.T, conn *websocket.Conn, id, sessionKey, prompt string) {
+	t.Helper()
+	request := requestFrame{Type: "request", ID: id, Op: "brain.turn", Turn: brainTurnWire{RunID: id, Agent: brainAgentWire{ID: "agent-12345678", Handle: "helper", Name: "Helper"}, SessionKey: sessionKey, SystemPrompt: "Stable system", Prompt: prompt}}
 	data, err := json.Marshal(request)
 	if err != nil {
 		t.Fatal(err)
@@ -265,35 +275,149 @@ func TestA11UnknownOperationIsIgnoredAndConnectionContinues(t *testing.T) {
 }
 
 func TestA12TurnSchedulerSerializesOneSessionAndRunsDifferentSessionsInParallel(t *testing.T) {
-	fixture, err := os.ReadFile(filepath.Join("testdata", "claude-2.1.323-success.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	base := t.TempDir()
 	fake := filepath.Join(base, "claude")
 	active := filepath.Join(base, "active")
 	overlaps := filepath.Join(base, "overlaps")
-	script := "#!/bin/sh\ncat >/dev/null\nif ! mkdir \"$ACTIVE_DIR\" 2>/dev/null; then echo overlap >> \"$OVERLAP_LOG\"; fi\nsleep 0.25\nrmdir \"$ACTIVE_DIR\" 2>/dev/null\nprintf '%s' '" + strings.ReplaceAll(string(fixture), "'", "'\\''") + "'\n"
-	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+	barrier := filepath.Join(base, "barrier")
+	trace := filepath.Join(base, "trace")
+	// GUI-69: o CLI falso é este mesmo binário de teste (TestA12FakeClaudeProcess), e não um script que
+	// chama mkdir/ls/wc do sistema. No Ubuntu 26.04 do CI essas ferramentas são as do uutils (Rust) e o
+	// mkdir 0.10 devolveu sucesso para os dois processos na mesma pasta: a trava nunca acusava sobreposição,
+	// o A12 falhava sempre no CI e a metade "mesma sessão em série" passava sem provar nada. Em Go, a trava
+	// é a chamada mkdir(2) do kernel (EEXIST), igual em qualquer máquina. O script abaixo só usa o exec do
+	// próprio sh, sem ferramenta externa.
+	// GUI-38 continua valendo: só turnos com a marca A12-SAME/A12-PARALLEL no prompt tocam na trava e no
+	// encontro; o paralelismo é provado pelo encontro, não por um sleep.
+	shim := "#!/bin/sh\nexec \"$A12_TEST_BINARY\" -test.run='^TestA12FakeClaudeProcess$' -test.count=1\n"
+	if err := os.WriteFile(fake, []byte(shim), 0700); err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("CLAUDE_BIN", fake)
 	t.Setenv("RUNNER_HOME", filepath.Join(base, "home"))
-	t.Setenv("ACTIVE_DIR", active)
-	t.Setenv("OVERLAP_LOG", overlaps)
+	t.Setenv("A12_FAKE_CLAUDE", "1")
+	t.Setenv("A12_TEST_BINARY", binary)
+	t.Setenv("A12_FIXTURE", filepath.Join(mustGetwd(t), "testdata", "claude-2.1.323-success.jsonl"))
+	t.Setenv("A12_ACTIVE_DIR", active)
+	t.Setenv("A12_OVERLAP_LOG", overlaps)
+	t.Setenv("A12_BARRIER_DIR", barrier)
+	t.Setenv("A12_TRACE", trace)
+	t.Cleanup(func() {
+		if t.Failed() {
+			data, _ := os.ReadFile(trace)
+			t.Logf("A12: o que o CLI falso viu:\n%s", data)
+		}
+	})
 	conn := openTestRunner(t)
-	writeRequest(t, conn, "same-1", "same-key")
-	writeRequest(t, conn, "same-2", "same-key")
+	writeRequestWithPrompt(t, conn, "same-1", "same-key", "A12-SAME 1")
+	writeRequestWithPrompt(t, conn, "same-2", "same-key", "A12-SAME 2")
 	collectResults(t, conn, "same-1", "same-2")
 	if _, err := os.Stat(overlaps); !os.IsNotExist(err) {
 		t.Fatalf("A12: same session overlapped, stat=%v", err)
 	}
-	writeRequest(t, conn, "parallel-1", "key-1")
-	writeRequest(t, conn, "parallel-2", "key-2")
+	writeRequestWithPrompt(t, conn, "parallel-1", "key-1", "A12-PARALLEL 1")
+	writeRequestWithPrompt(t, conn, "parallel-2", "key-2", "A12-PARALLEL 2")
 	collectResults(t, conn, "parallel-1", "parallel-2")
+	// A sobreposição dos dois turnos já está garantida pelo encontro; exigir a marca de "overlap" aqui prova
+	// que a trava enxerga sobreposição de verdade, e por isso a metade "mesma sessão" vale.
 	if _, err := os.Stat(overlaps); err != nil {
 		t.Fatalf("A12: different sessions should overlap: %v", err)
 	}
+	if entries, err := os.ReadDir(barrier); err != nil || len(entries) != 2 {
+		t.Fatalf("A12: both parallel turns should meet at the barrier: entries=%d err=%v", len(entries), err)
+	}
+}
+
+// TestA12FakeClaudeProcess é o CLI falso do A12 (GUI-69). Só age quando chamado pelo script do A12; numa
+// execução normal do pacote volta na hora.
+func TestA12FakeClaudeProcess(t *testing.T) {
+	if os.Getenv("A12_FAKE_CLAUDE") != "1" || os.Getenv("A12_TEST_BINARY") == "" {
+		return
+	}
+	os.Exit(runA12FakeClaude())
+}
+
+func runA12FakeClaude() int {
+	input, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		return 3
+	}
+	fixture, err := os.ReadFile(os.Getenv("A12_FIXTURE"))
+	if err != nil {
+		return 4
+	}
+	prompt := string(input)
+	mode := ""
+	switch {
+	case strings.Contains(prompt, "A12-SAME"):
+		mode = "same"
+	case strings.Contains(prompt, "A12-PARALLEL"):
+		mode = "parallel"
+	}
+	pid := os.Getpid()
+	traceA12(fmt.Sprintf("pid=%d mode=%q", pid, mode))
+	if mode != "" {
+		active := os.Getenv("A12_ACTIVE_DIR")
+		acquired := true
+		if err := os.Mkdir(active, 0700); err != nil {
+			acquired = false
+			if !errors.Is(err, fs.ErrExist) {
+				traceA12(fmt.Sprintf("pid=%d mkdir active: %v", pid, err))
+				return 5
+			}
+			appendA12(os.Getenv("A12_OVERLAP_LOG"), "overlap\n")
+		}
+		traceA12(fmt.Sprintf("pid=%d acquired=%v", pid, acquired))
+		if mode == "same" {
+			time.Sleep(250 * time.Millisecond)
+		} else {
+			barrier := os.Getenv("A12_BARRIER_DIR")
+			if err := os.MkdirAll(barrier, 0700); err != nil {
+				return 6
+			}
+			appendA12(filepath.Join(barrier, strconv.Itoa(pid)), "")
+			// Teto de 60 s só para não deixar processo órfão se o teste falhar; o tempo-limite real é o
+			// do collectResults.
+			for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+				if entries, err := os.ReadDir(barrier); err == nil && len(entries) >= 2 {
+					break
+				}
+			}
+			traceA12(fmt.Sprintf("pid=%d met the other turn", pid))
+		}
+		if acquired {
+			_ = os.Remove(active)
+		}
+	}
+	_, _ = os.Stdout.Write(fixture)
+	_, _ = os.Stdout.Write([]byte("\n"))
+	return 0
+}
+
+func appendA12(path, text string) {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		return
+	}
+	_, _ = file.WriteString(text)
+	_ = file.Close()
+}
+
+func traceA12(line string) {
+	appendA12(os.Getenv("A12_TRACE"), line+"\n")
+}
+
+func mustGetwd(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 func collectResults(t *testing.T, conn *websocket.Conn, ids ...string) {

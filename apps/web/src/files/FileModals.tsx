@@ -1,3 +1,4 @@
+import { Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/Button';
@@ -158,7 +159,7 @@ function UploadModal({
         }}
       >
         <div aria-hidden="true" className="big">
-          ⭱
+          <Upload size={30} aria-hidden="true" />
         </div>
         <p>{t('filesUploadDrop')}</p>
         <Button onClick={() => input.current?.click()}>

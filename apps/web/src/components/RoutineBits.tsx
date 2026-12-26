@@ -1,4 +1,5 @@
 import { useQueries, useQueryClient } from '@tanstack/react-query';
+import { TriangleAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
 import type { RoutineDTO, RoutineRunDTO } from '../chat/types';
@@ -189,7 +190,8 @@ export function SecretModal({
     <Modal title={t('routineSecretTitle')} onClose={onClose}>
       <div className="ay-rt-secret">
         <p className="ay-banner warn" role="note">
-          ⚠ {t('routineSecretOnce')}
+          <TriangleAlert size={14} aria-hidden="true" />{' '}
+          {t('routineSecretOnce')}
         </p>
         <div className="ay-k">{t('routineHookUrl')}</div>
         <div className="ay-rt-urlrow">

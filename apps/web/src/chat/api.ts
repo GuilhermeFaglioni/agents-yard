@@ -1,8 +1,19 @@
+import type { ConversationDTO } from '../conversations/types';
+import type {
+  BudgetInput,
+  BudgetSettingsDTO,
+  CostPeriod,
+  CostReportDTO,
+} from '../costs/types';
+import { fetchInboxApi } from '../inbox/api';
 import type { BrowserDesktopDTO, ScreenSessionDTO } from '../screen/types';
+import { fetchWhatsappApi } from '../whatsapp/api';
+import type { WhatsappApi } from '../whatsapp/types';
 import type {
   AgentDmDTO,
   AgentDTO,
   ApprovalDTO,
+  ChannelDisplay,
   ChannelDTO,
   CliAvailability,
   CliToolDTO,
@@ -13,17 +24,20 @@ import type {
   FileRoot,
   FollowUpInterval,
   FollowUpMode,
+  GoalDTO,
+  GoalStatus,
   McpAuth,
   McpServerDTO,
   MemberRef,
   MessageDTO,
+  MyDayDTO,
+  MyDayScope,
   QuestionDTO,
   RoutineDTO,
   RoutineEventFilter,
   RoutineRunDTO,
   RuleDTO,
   RunDTO,
-  ChannelDisplay,
   SkillDTO,
   SkillScope,
   StepDTO,
@@ -68,6 +82,8 @@ export type AgentInput = {
   instructions: string;
   model: string | null;
   effort: Effort | null;
+  /** GUI-27: o servidor aceita no POST; ausente = ferramentas padrão. */
+  tools?: ToolName[];
   channelIds?: string[];
 };
 /** `avatar` só existe no PATCH (o servidor valida com `parseAvatarConfig`). */
@@ -218,6 +234,63 @@ export type RoutinePatch = Partial<
   Omit<RoutineInput, 'owner' | 'scheduleKind'>
 >;
 export type PostResult = { message: MessageDTO; runs: RunDTO[] };
+/** Passo 12 · 04 e 05: `GET /runs/:id/log` (erro, passos de erro e transcrição sem prompt). */
+export type RunLogTurnDTO = {
+  attempt: number;
+  endedAt: string | null;
+  text: string;
+  tools: {
+    name: string;
+    input: string;
+    ok: boolean | null;
+    output: string | null;
+  }[];
+};
+export type RunLogDTO = {
+  errorCode: string | null;
+  errorMessage: string | null;
+  steps: {
+    seq: number;
+    code: string | null;
+    message: string | null;
+    retryable: boolean;
+  }[];
+  transcript?: RunLogTurnDTO[];
+};
+
+/** GUI-26: `GET /search` (busca global por palavra-chave da paleta ⌘K). */
+export type SearchResultsDTO = {
+  messages: {
+    id: string;
+    channelId: string;
+    author: { kind: 'member' | 'agent'; id: string; name: string };
+    createdAt: string;
+    snippet: string;
+  }[];
+  tasks: {
+    id: string;
+    title: string;
+    status: string;
+    snippet: string | null;
+  }[];
+  agents: {
+    id: string;
+    name: string;
+    handle: string;
+    snippet: string | null;
+  }[];
+};
+/** GUI-26: `GET /approvals/pending` (pedidos que a pessoa pode decidir). */
+export type PendingApprovalDTO = {
+  id: string;
+  /** GUI-68: Aprovação humana de workflow (sem canal nem agente). */
+  kind?: 'workflow';
+  channelId: string | null;
+  agent: { id: string; name: string } | null;
+  title: string;
+  risk: 'low' | 'medium' | 'high' | null;
+  workflow?: { id: string; name: string; runId: string };
+};
 
 /** Camada HTTP (contrato §7). Testes usam fakes desta interface. */
 export interface ChatApi {
@@ -353,6 +426,16 @@ export interface ChatApi {
     agentIds: string[],
   ): Promise<SkillDTO>;
   /** Passo 9 R10/R14: regras do agente (qualquer membro lê e adiciona; dono ou autor edita/apaga). */
+  /** Passo 11: objetivos do agente (qualquer membro lê; só o dono escreve). */
+  agentGoals(orgId: string, agentId: string): Promise<GoalDTO[]>;
+  createGoal(orgId: string, agentId: string, text: string): Promise<GoalDTO>;
+  updateGoal(
+    orgId: string,
+    agentId: string,
+    goalId: string,
+    patch: { text?: string; status?: GoalStatus; progress?: number },
+  ): Promise<GoalDTO>;
+  deleteGoal(orgId: string, agentId: string, goalId: string): Promise<void>;
   agentRules(orgId: string, agentId: string): Promise<RuleDTO[]>;
   createRule(orgId: string, agentId: string, text: string): Promise<RuleDTO>;
   updateRule(
@@ -528,6 +611,26 @@ export interface ChatApi {
   commentTask(orgId: string, taskId: string, body: string): Promise<TaskDTO>;
   /** 403 `forbidden`; 409 `task_closed`. */
   cancelTask(orgId: string, taskId: string): Promise<TaskDTO>;
+  /** Passo 12 · 25: conversas do canal, mais novas primeiro. */
+  conversations?(orgId: string, channelId: string): Promise<ConversationDTO[]>;
+  /** Passo 12 · 25: encerra a conversa ativa; 409 se não está ativa. */
+  stopConversation?(
+    orgId: string,
+    conversationId: string,
+  ): Promise<ConversationDTO>;
+  /** Passo 12 · 04: reexecuta a run falha do canal (mesma mensagem de origem). */
+  retryRun(
+    orgId: string,
+    runId: string,
+  ): Promise<{ run: { id: string; status: string } }>;
+  /** Passo 12 · 04: erro da run falha e os passos de erro persistidos. */
+  runLog(orgId: string, runId: string): Promise<RunLogDTO>;
+  /** Passo 12 · 13: o que precisa da pessoa; `team` só para owner (403 `not_owner`). */
+  myDay(orgId: string, scope?: MyDayScope): Promise<MyDayDTO>;
+  /** GUI-26: busca global por palavra-chave (mensagens, tarefas e agentes visíveis). */
+  search(orgId: string, q: string, limit?: number): Promise<SearchResultsDTO>;
+  /** GUI-26: pedidos de aprovação pendentes que a pessoa pode decidir. */
+  pendingApprovals(orgId: string): Promise<PendingApprovalDTO[]>;
   /** §7: 400 `invalid_body`; 403 `forbidden`; 409 `task_closed` | `task_active`. */
   updateTask(orgId: string, taskId: string, patch: TaskPatch): Promise<TaskDTO>;
   /** Passo 7 §5: arquivos. Erros: 503 `machine_offline`; 400 `invalid_path`; 404 `not_found`; 413 `too_large`. */
@@ -551,6 +654,27 @@ export interface ChatApi {
     to: string,
   ): Promise<void>;
   deleteFile(orgId: string, root: FileRoot, path: string): Promise<void>;
+  /** GUI-51: workflows (motor da GUI-49). Opcional para fakes antigos. */
+  workflowsApi?: import('../workflows/types').WorkflowApi;
+  /** Passo 12 · 14: custo dos agentes visíveis (opcional até o servidor entregar). 400 `invalid_range`. */
+  costs?(orgId: string, period: CostPeriod): Promise<CostReportDTO>;
+  /** WhatsApp local (GUI-50): pareamento e conversas; só o dono do workspace. */
+  whatsapp?: WhatsappApi;
+  /** GUI-62: caixa de atendimento sobre o WhatsApp; o membro vê só as conversas dele. */
+  inbox?: import('../inbox/types').InboxApi;
+  /** Passo 12 · 14: orçamento mensal do agente; 403 `not_agent_owner`, 400 `invalid_budget`. */
+  setAgentBudget?(
+    orgId: string,
+    agentId: string,
+    input: BudgetInput,
+  ): Promise<BudgetSettingsDTO>;
+  /** Passo 12 · 20: tira a pausa do orçamento (quem gerencia o agente); 204. */
+  resumeAgentBudget?(orgId: string, agentId: string): Promise<void>;
+  /** Passo 12 · 20: orçamento mensal da org (`null` remove); só owner, 400 `invalid_budget`. */
+  setOrgBudget?(
+    orgId: string,
+    monthlyBudgetUsd: number | null,
+  ): Promise<{ monthlyBudgetUsd: number | null }>;
 }
 
 const rootQuery = (r: FileRoot) =>
@@ -817,6 +941,33 @@ export const fetchApi: ChatApi = {
       method: 'POST',
       body: form,
     });
+  },
+  agentGoals: async (orgId, agentId) =>
+    unwrap<GoalDTO[]>(
+      await getJson(`/api/orgs/${orgId}/agents/${agentId}/goals`),
+      'goals',
+    ),
+  createGoal: async (orgId, agentId, text) =>
+    unwrap<GoalDTO>(
+      await getJson(
+        `/api/orgs/${orgId}/agents/${agentId}/goals`,
+        send('POST', { text }),
+      ),
+      'goal',
+    ),
+  updateGoal: async (orgId, agentId, goalId, patch) =>
+    unwrap<GoalDTO>(
+      await getJson(
+        `/api/orgs/${orgId}/agents/${agentId}/goals/${goalId}`,
+        send('PATCH', patch),
+      ),
+      'goal',
+    ),
+  deleteGoal: async (orgId, agentId, goalId) => {
+    await getJson(
+      `/api/orgs/${orgId}/agents/${agentId}/goals/${goalId}`,
+      send('DELETE'),
+    );
   },
   agentRules: async (orgId, agentId) =>
     unwrap<RuleDTO[]>(
@@ -1108,6 +1259,37 @@ export const fetchApi: ChatApi = {
         postJson({}),
       )
     ).task,
+  conversations: async (orgId, channelId) =>
+    (
+      await getJson<{ conversations: ConversationDTO[] }>(
+        `/api/orgs/${orgId}/channels/${channelId}/conversations`,
+      )
+    ).conversations,
+  stopConversation: async (orgId, conversationId) =>
+    (
+      await getJson<{ conversation: ConversationDTO }>(
+        `/api/orgs/${orgId}/conversations/${conversationId}/stop`,
+        postJson({}),
+      )
+    ).conversation,
+  retryRun: (orgId, runId) =>
+    getJson(`/api/orgs/${orgId}/runs/${runId}/retry`, postJson({})),
+  runLog: (orgId, runId) => getJson(`/api/orgs/${orgId}/runs/${runId}/log`),
+  myDay: (orgId, scope = 'me') =>
+    getJson(`/api/orgs/${orgId}/my-day?scope=${scope}`),
+  search: (orgId, q, limit) =>
+    getJson(
+      `/api/orgs/${orgId}/search?${new URLSearchParams({
+        q,
+        ...(limit ? { limit: String(limit) } : {}),
+      })}`,
+    ),
+  pendingApprovals: async (orgId) =>
+    (
+      await getJson<{ approvals: PendingApprovalDTO[] }>(
+        `/api/orgs/${orgId}/approvals/pending`,
+      )
+    ).approvals,
   listFiles: async (orgId, root, path) =>
     (
       await getJson<{ entries: FileEntry[] }>(
@@ -1140,4 +1322,98 @@ export const fetchApi: ChatApi = {
       send('DELETE'),
     );
   },
+  whatsapp: fetchWhatsappApi,
+  inbox: fetchInboxApi,
+  workflowsApi: {
+    workflows: async (orgId) =>
+      (await getJson<{ workflows: never[] }>(`/api/orgs/${orgId}/workflows`))
+        .workflows,
+    workflow: (orgId, id) => getJson(`/api/orgs/${orgId}/workflows/${id}`),
+    createWorkflow: (orgId, input) =>
+      getJson(`/api/orgs/${orgId}/workflows`, postJson(input)),
+    publishWorkflow: async (orgId, id, definition) =>
+      (
+        await getJson<{ version: never }>(
+          `/api/orgs/${orgId}/workflows/${id}/versions`,
+          postJson({ definition }),
+        )
+      ).version,
+    startWorkflowRun: async (orgId, id, input, options) =>
+      (
+        await getJson<{ run: never }>(
+          `/api/orgs/${orgId}/workflows/${id}/runs`,
+          postJson({
+            ...(input ? { input } : {}),
+            ...(options?.rehearsal ? { rehearsal: true } : {}),
+          }),
+        )
+      ).run,
+    rehearsalReport: async (orgId, runId) =>
+      (
+        await getJson<{ writes: never[] }>(
+          `/api/orgs/${orgId}/workflow-runs/${runId}/rehearsal`,
+        )
+      ).writes,
+    workflowRuns: async (orgId, id) =>
+      (
+        await getJson<{ runs: never[] }>(
+          `/api/orgs/${orgId}/workflows/${id}/runs`,
+        )
+      ).runs,
+    workflowRun: (orgId, runId) =>
+      getJson(`/api/orgs/${orgId}/workflow-runs/${runId}`),
+    retryWorkflowStep: async (orgId, runId, stepId) =>
+      (
+        await getJson<{ run: never }>(
+          `/api/orgs/${orgId}/workflow-runs/${runId}/steps/${stepId}/retry`,
+          postJson({}),
+        )
+      ).run,
+    decideApproval: async (orgId, approvalId, decision) => {
+      await getJson(
+        `/api/orgs/${orgId}/approvals/${approvalId}/decision`,
+        postJson({ decision }),
+      );
+    },
+    workflowDrafts: async (orgId) =>
+      (await getJson<{ drafts: never[] }>(`/api/orgs/${orgId}/workflow-drafts`))
+        .drafts,
+    workflowDraft: (orgId, draftId) =>
+      getJson(`/api/orgs/${orgId}/workflow-drafts/${draftId}`),
+    publishWorkflowDraft: (orgId, draftId) =>
+      getJson(
+        `/api/orgs/${orgId}/workflow-drafts/${draftId}/publish`,
+        postJson({}),
+      ),
+    discardWorkflowDraft: async (orgId, draftId) => {
+      await getJson(
+        `/api/orgs/${orgId}/workflow-drafts/${draftId}/discard`,
+        postJson({}),
+      );
+    },
+  },
+  costs: (orgId, period) =>
+    getJson(`/api/orgs/${orgId}/costs?period=${encodeURIComponent(period)}`),
+  setAgentBudget: async (orgId, agentId, input) =>
+    unwrap<BudgetSettingsDTO>(
+      await getJson(
+        `/api/orgs/${orgId}/agents/${agentId}/budget`,
+        send('PATCH', input),
+      ),
+      'budget',
+    ),
+  resumeAgentBudget: async (orgId, agentId) => {
+    await getJson(
+      `/api/orgs/${orgId}/agents/${agentId}/budget/resume`,
+      send('POST'),
+    );
+  },
+  setOrgBudget: async (orgId, monthlyBudgetUsd) =>
+    unwrap<{ monthlyBudgetUsd: number | null }>(
+      await getJson(
+        `/api/orgs/${orgId}/budget`,
+        send('PATCH', { monthlyBudgetUsd }),
+      ),
+      'budget',
+    ),
 };

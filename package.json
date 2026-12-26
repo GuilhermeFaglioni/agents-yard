@@ -8,18 +8,21 @@
   "scripts": {
     "dev": "concurrently -k -n server,web -c cyan,magenta 'cd apps/server && bun --env-file=../../.env --watch src/index.ts' 'cd apps/web && bun run dev'",
     "build": "bun run --filter '*' build",
-    "typecheck": "bun run --filter '*' typecheck",
-    "lint": "biome check apps packages runner package.json tsconfig.json biome.json .editorconfig .gitignore .env.example README.md Dockerfile docker-compose.yml",
-    "format": "biome format --write apps packages runner package.json tsconfig.json biome.json .editorconfig .gitignore .env.example README.md Dockerfile docker-compose.yml",
-    "test": "bun run --filter \"*\" test && cd runner && go build -o /dev/null ./... && go test ./...",
+    "typecheck": "bun run --filter '*' typecheck && tsc -p e2e",
+    "lint": "biome check apps packages runner e2e package.json tsconfig.json biome.json .editorconfig .gitignore .env.example README.md Dockerfile docker-compose.yml",
+    "format": "biome format --write apps packages runner e2e package.json tsconfig.json biome.json .editorconfig .gitignore .env.example README.md Dockerfile docker-compose.yml",
+    "test": "bun run --filter \"*\" test && bun test ./e2e/lib && cd runner && go build -o /dev/null ./... && go test ./... && cd .. && bun e2e/maybe-run.ts",
     "db:generate": "cd packages/db && bun run generate",
     "db:migrate": "cd packages/db && bun --env-file=../../.env run migrate",
     "db:seed": "cd apps/server && bun --env-file=../../.env run db:seed",
     "runner:build": "cd runner && mkdir -p bin && go build -o bin/agents-yard-runner .",
-    "runner:test": "cd runner && go test ./..."
+    "runner:test": "cd runner && go test ./...",
+    "e2e": "playwright test --config e2e/playwright.config.ts",
+    "test:e2e": "bun run e2e"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.3.8",
+    "@playwright/test": "1.63.0",
     "@types/bun": "^1.4.4",
     "concurrently": "^9.2.1",
     "typescript": "^5.9.3"

@@ -33,3 +33,14 @@ describe('Markdown do agente', () => {
     expect(html('oi @revisor ok')).toContain('class="ay-mention">@revisor');
   });
 });
+
+// GUI-61 · A13: o link do rascunho que o bot manda abre na mesma aba; link externo segue em nova aba.
+it('A13: link relativo abre na mesma aba e externo em nova aba', () => {
+  const internal = html('[Leads](/workflows/drafts/d1)');
+  expect(internal).toContain('href="/workflows/drafts/d1"');
+  expect(internal).not.toContain('target="_blank"');
+  const external = html('[site](https://example.com)');
+  expect(external).toContain('target="_blank"');
+  const protocolRelative = html('[x](//example.com)');
+  expect(protocolRelative).toContain('target="_blank"');
+});

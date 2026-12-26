@@ -1,111 +1,144 @@
-/* Agents Yard — tokens do design system (direção "Argila · Cristal Sans")
- * Escuro é o tema principal; claro em [data-theme="light"].
- * Mapeia para shadcn/ui (variáveis --background, --foreground, ...) e para Tailwind v4 (@theme inline).
- * Fonte da verdade: este arquivo. Descrição e regras de uso: design/design-system.md
+/* Agents Yard — tokens do design system (mundo "Linha": sinalização e mapas de linha de transporte)
+ * Fonte da verdade dos valores; descrição, regras de uso e plano de migração: DESIGN.md (raiz).
+ * Claro é o padrão do papel; escuro em [data-theme="dark"]. A lateral é esmalte azul-profundo nos dois temas
+ * e redefine os tokens de texto/superfície no escopo `.ay-sb` (ver shell.css).
+ * Mapeia para shadcn/ui (--background, --foreground, ...) e para Tailwind v4 (@theme inline).
+ * Cores de superfície, texto, perigo ficam em hex: os testes de contraste leem este arquivo.
  */
 
 :root,
-:root[data-theme="dark"],
-[data-ay-scope][data-theme="dark"] {
-  color-scheme: dark;
-
-  /* Superfícies (do fundo para a frente) */
-  --ay-bg: #141312;
-  --ay-bg-side: #181716;
-  --ay-surface: #1e1d1b;
-  --ay-surface-2: #262523;
-  --ay-surface-3: #2f2d2a;
-
-  /* Linhas */
-  --ay-line: rgba(255, 255, 255, 0.07);
-  --ay-line-strong: rgba(255, 255, 255, 0.13);
-
-  /* Texto */
-  --ay-fg: #e9ebec;
-  --ay-fg-muted: #9ba2a6;
-  --ay-fg-subtle: #8f979b;
-
-  /* Acento (argila) */
-  --ay-accent: #d38b6c;
-  --ay-accent-fg: #2a1409;
-  --ay-accent-soft: rgba(211, 139, 108, 0.13);
-  --ay-accent-text: #e3a186;
-
-  /* Semânticas (status) */
-  --ay-ok: #6cc08b;
-  --ay-warn: #e0b04f;
-  --ay-danger: #e5726b;
-  --ay-info: #6ba7d9;
-
-  /* Vidro */
-  --ay-glass: color-mix(in srgb, var(--ay-surface) 58%, transparent);
-  --ay-glass-line: rgba(255, 255, 255, 0.1);
-  --ay-blur: blur(18px) saturate(1.3);
-
-  /* Elevação */
-  --ay-shadow-glass: 0 14px 40px -16px rgba(0, 0, 0, 0.6);
-  --ay-shadow-float: 0 20px 50px -18px rgba(0, 0, 0, 0.65);
-  --ay-glow: color-mix(in srgb, var(--ay-accent) 55%, transparent);
-
-  /* Borda em gradiente (aplicada por ::before com máscara) */
-  --ay-gradient-border: linear-gradient(
-    160deg,
-    color-mix(in srgb, var(--ay-fg) 30%, transparent),
-    color-mix(in srgb, var(--ay-fg) 5%, transparent) 42%,
-    color-mix(in srgb, var(--ay-accent) 48%, transparent)
-  );
-
-  /* Avatares: matiz (--h) definido por entidade; saturação e luz fixas */
-  --ay-avatar-s: 28%;
-  --ay-avatar-l: 40%;
-  --ay-avatar-fg: #fff;
-}
-
 :root[data-theme="light"],
 [data-ay-scope][data-theme="light"] {
   color-scheme: light;
 
-  --ay-bg: #f7f6f3;
-  --ay-bg-side: #efede8;
-  --ay-surface: #ffffff;
-  --ay-surface-2: #f1efea;
-  --ay-surface-3: #e6e3dc;
+  /* Superfícies (papel azul-gelo, do fundo para a frente) */
+  --ay-bg: #f4f7fb;
+  --ay-bg-side: #0b264a; /* esmalte da lateral */
+  --ay-surface: #fcfeff;
+  --ay-surface-2: #ebf1f7;
+  --ay-surface-3: #dee5ee;
 
-  --ay-line: rgba(0, 0, 0, 0.07);
-  --ay-line-strong: rgba(0, 0, 0, 0.14);
+  /* Linhas */
+  --ay-line: rgba(17, 27, 40, 0.1);
+  --ay-line-strong: rgba(17, 27, 40, 0.2);
 
-  --ay-fg: #1a1d1f;
-  --ay-fg-muted: #596064;
-  --ay-fg-subtle: #5f666a;
+  /* Texto */
+  --ay-fg: #111b28;
+  --ay-fg-muted: #4a5666;
+  --ay-fg-subtle: #586474;
 
-  --ay-accent: #b05a36;
+  /* Acento: cobalto, só para ação primária, seleção e foco */
+  --ay-accent: #1f57d3;
   --ay-accent-fg: #ffffff;
-  --ay-accent-soft: rgba(176, 90, 54, 0.1);
-  --ay-accent-text: #9a4c2b;
+  --ay-accent-soft: rgba(31, 87, 211, 0.1);
+  --ay-accent-text: #1245b9;
 
-  --ay-ok: #2f8a4f;
-  --ay-warn: #a06a0a;
-  --ay-danger: #b3261e;
-  --ay-info: #2d6fa8;
+  /* Estado do trabalho (nunca só cor: sempre com ícone ou rótulo) */
+  --ay-ok: #007840;
+  --ay-warn: #895700;
+  --ay-danger: #b7191c;
+  --ay-info: #006aa0;
+  --ay-ok-soft: rgba(0, 120, 64, 0.1);
+  --ay-warn-soft: rgba(137, 87, 0, 0.12);
+  --ay-danger-soft: rgba(183, 25, 28, 0.09);
+  --ay-info-soft: rgba(0, 106, 160, 0.1);
 
-  --ay-glass: rgba(255, 255, 255, 0.62);
-  --ay-glass-line: rgba(255, 255, 255, 0.9);
-  --ay-shadow-glass: 0 14px 40px -18px rgba(60, 40, 20, 0.28);
-  --ay-shadow-float: 0 20px 50px -18px rgba(60, 40, 20, 0.3);
+  /* Amarelo-sinal: "você está aqui" (canal atual, não lido, parada atual) */
+  --ay-signal: #fbd530;
+  --ay-signal-fg: #2a2100;
+
+  /* Elevação: borda para repouso, sombra só para o que flutua */
+  --ay-shadow-float:
+    0 1px 2px rgba(11, 38, 74, 0.1), 0 12px 32px -12px rgba(11, 38, 74, 0.28);
+  --ay-shadow-modal:
+    0 2px 6px rgba(11, 38, 74, 0.12), 0 24px 60px -20px rgba(11, 38, 74, 0.4);
+
+  /* Lateral esmalte (usados pelo escopo .ay-sb) */
+  --ay-rail-fg: #edf2f8;
+  --ay-rail-muted: #b7c6d8;
+  --ay-rail-subtle: #9eb0c4;
+  --ay-rail-ok: #52cd86;
+  --ay-rail-hover: rgba(255, 255, 255, 0.08);
+  --ay-rail-on: rgba(255, 255, 255, 0.14);
+  --ay-rail-line: rgba(255, 255, 255, 0.12);
+  --ay-rail-field: rgba(255, 255, 255, 0.07);
+
+  /* Avatares: matiz (--h) definido por entidade */
+  --ay-avatar-s: 30%;
+  --ay-avatar-l: 38%;
+  --ay-avatar-fg: #fff;
+}
+
+:root[data-theme="dark"],
+[data-ay-scope][data-theme="dark"] {
+  color-scheme: dark;
+
+  --ay-bg: #10161f;
+  --ay-bg-side: #030c1d;
+  --ay-surface: #161f2a;
+  --ay-surface-2: #1f2835;
+  --ay-surface-3: #293442;
+
+  --ay-line: rgba(230, 236, 242, 0.09);
+  --ay-line-strong: rgba(230, 236, 242, 0.2);
+
+  --ay-fg: #e6ecf2;
+  --ay-fg-muted: #a8b2be;
+  --ay-fg-subtle: #94a0ae;
+
+  --ay-accent: #5fa7ff;
+  --ay-accent-fg: #07162c;
+  --ay-accent-soft: rgba(95, 167, 255, 0.14);
+  --ay-accent-text: #88c1ff;
+
+  --ay-ok: #52cd86;
+  --ay-warn: #f0bb3b;
+  --ay-danger: #ff7e70;
+  --ay-info: #64bced;
+  --ay-ok-soft: rgba(82, 205, 134, 0.13);
+  --ay-warn-soft: rgba(240, 187, 59, 0.14);
+  --ay-danger-soft: rgba(255, 126, 112, 0.13);
+  --ay-info-soft: rgba(100, 188, 237, 0.13);
+
+  --ay-signal: #fbd530;
+  --ay-signal-fg: #2a2100;
+
+  --ay-shadow-float:
+    0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px -12px rgba(0, 0, 0, 0.7);
+  --ay-shadow-modal:
+    0 2px 6px rgba(0, 0, 0, 0.45), 0 24px 60px -20px rgba(0, 0, 0, 0.8);
+
+  --ay-rail-hover: rgba(255, 255, 255, 0.06);
+  --ay-rail-on: rgba(255, 255, 255, 0.11);
+  --ay-rail-line: rgba(255, 255, 255, 0.09);
+  --ay-rail-field: rgba(255, 255, 255, 0.05);
 }
 
 /* Tokens independentes de tema */
 :root {
-  /* Tipografia */
-  --ay-font-sans: "Onest", system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* Linhas de time (cor de identidade de cada time; sempre acompanhada do nome) */
+  --ay-line-1: #2f6fe0;
+  --ay-line-2: #0d9a5b;
+  --ay-line-3: #d98a00;
+  --ay-line-4: #d63f33;
+  --ay-line-5: #b43fb0;
+  --ay-line-6: #0a8fa6;
+
+  /* Tipografia: uma família para tudo; mono só para código, caminhos e números */
+  --ay-font-sans:
+    "Atkinson Hyperlegible Next", system-ui, -apple-system, "Segoe UI",
+    sans-serif;
   --ay-font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
-  --ay-text-xs: 11.5px;
-  --ay-text-sm: 12.5px;
-  --ay-text-base: 14.5px; /* corpo de mensagem */
-  --ay-text-md: 16px;
-  --ay-text-lg: 20px; /* título de canal */
-  --ay-text-xl: 28px;
+  /* Escala fixa (razão ~1.14), em rem; o corpo de mensagem é 15px */
+  --ay-text-xs: 0.75rem; /* 12 */
+  --ay-text-sm: 0.8125rem; /* 13 */
+  --ay-text-base: 0.9375rem; /* 15: mensagem */
+  --ay-text-md: 1.0625rem; /* 17 */
+  --ay-text-lg: 1.25rem; /* 20: título de canal */
+  --ay-text-xl: 1.625rem; /* 26 */
   --ay-leading: 1.5;
+  --ay-leading-tight: 1.25;
+  --ay-measure: 68ch;
 
   /* Espaçamento: base de 4px */
   --ay-space-1: 4px;
@@ -115,40 +148,44 @@
   --ay-space-5: 20px;
   --ay-space-6: 24px;
   --ay-space-8: 32px;
+  --ay-space-10: 40px;
+  --ay-space-12: 56px;
 
-  /* Raios */
-  --ay-radius-sm: 10px;
-  --ay-radius-md: 14px;
-  --ay-radius-lg: 20px;
-  --ay-radius-bubble: 6px 20px 20px 20px;
-  --ay-radius-agent: 38%; /* avatar de agente: quadrado arredondado */
+  /* Raios: controles 6, painéis 10, cartões 14, pílula para etiquetas */
+  --ay-radius-xs: 4px;
+  --ay-radius-sm: 6px;
+  --ay-radius-md: 10px;
+  --ay-radius-lg: 14px;
+  --ay-radius-agent: 28%; /* avatar de agente: quadrado arredondado */
   --ay-radius-pill: 999px;
 
-  /* Movimento */
-  --ay-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --ay-dur-fast: 100ms;
-  --ay-dur: 150ms;
-  --ay-dur-slow: 200ms;
-  --ay-dur-enter: 400ms;
-  --ay-ease-out: cubic-bezier(
-    0.2,
-    0.8,
-    0.2,
+  /* Movimento: informa estado, nunca decora. Entradas em expo-out; sem quique. */
+  --ay-ease: cubic-bezier(0.16, 1, 0.3, 1); /* padrão: expo-out */
+  --ay-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ay-ease-in: cubic-bezier(
+    0.7,
+    0,
+    0.84,
+    0
+  ); /* saídas: começa devagar e some rápido */
+  --ay-ease-in-out: cubic-bezier(
+    0.65,
+    0,
+    0.35,
     1
-  ); /* troca de página, painel, mensagem nova */
-  --ay-ease-spring: cubic-bezier(
-    0.34,
-    1.4,
-    0.5,
-    1
-  ); /* modal, knob do switch, badge */
-  --ay-dur-page: 300ms;
-  --ay-dur-panel: 300ms;
-  --ay-dur-rail: 280ms;
+  ); /* movimento contínuo (marcador entre paradas) */
+  --ay-dur-fast: 100ms; /* hover, pressionar */
+  --ay-dur: 160ms; /* troca de estado */
+  --ay-dur-slow: 240ms; /* marcador, cartão */
+  --ay-dur-enter: 240ms; /* mensagem nova, cartão novo (GUI-23: era 320ms) */
+  --ay-dur-exit: 160ms; /* saídas (toast): mais curtas que as entradas */
+  --ay-dur-page: 240ms;
+  --ay-dur-panel: 280ms;
+  --ay-dur-rail: 240ms;
 
   /* Avatar do agente (vetor 120x120, escala livre) */
   --ay-avatar-sm: 24px; /* listas e presença */
-  --ay-avatar-md: 48px; /* mensagens */
+  --ay-avatar-md: 40px; /* mensagens */
   --ay-avatar-lg: 96px; /* cartões, ficha do agente */
   --ay-avatar-xl: 192px; /* construtor */
   --ay-avatar-radius: 24%;
@@ -160,19 +197,33 @@
   --ay-avatar-bg-sleep: hsl(236 34% 19%);
 
   /* Layout do app */
-  --ay-sidebar-w: 264px;
+  --ay-sidebar-w: 248px;
   --ay-aside-w: 320px;
   --ay-panel-w: 360px;
-  --ay-rail-w: 68px;
+  --ay-rail-w: 64px;
   --ay-header-h: 56px;
+  --ay-target: 36px; /* alvo mínimo de toque em controles densos (32px em tabelas) */
 }
 
+/* Movimento reduzido: tudo vira troca instantânea; o estado continua legível sem animação */
 @media (prefers-reduced-motion: reduce) {
   :root {
     --ay-dur-fast: 0ms;
     --ay-dur: 0ms;
     --ay-dur-slow: 0ms;
     --ay-dur-enter: 0ms;
+    --ay-dur-exit: 0ms;
+    --ay-dur-page: 0ms;
+    --ay-dur-panel: 0ms;
+    --ay-dur-rail: 0ms;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -245,8 +296,6 @@
   --color-warn: var(--ay-warn);
   --color-danger: var(--ay-danger);
   --color-info: var(--ay-info);
-  --color-glass: var(--ay-glass);
-  --color-glass-line: var(--ay-glass-line);
 
   --font-sans: var(--ay-font-sans);
   --font-mono: var(--ay-font-mono);
@@ -256,7 +305,6 @@
   --radius-lg: var(--ay-radius-lg);
   --radius-xl: 24px;
 
-  --shadow-glass: var(--ay-shadow-glass);
   --shadow-float: var(--ay-shadow-float);
   --ease-out-expo: var(--ay-ease);
 }

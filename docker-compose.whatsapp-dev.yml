@@ -1,0 +1,8 @@
+# Só para desenvolvimento: publica o whatsmiau em 127.0.0.1 para o `bun run dev` fora do compose.
+# Uso: docker compose --profile whatsapp -f docker-compose.yml -f docker-compose.whatsapp-dev.yml up whatsmiau redis
+services:
+  whatsmiau:
+    ports:
+      - "127.0.0.1:8081:8081"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

@@ -1,0 +1,3 @@
+[test]
+# Monta o banco modelo antes dos testes (docs/specs/estabilidade/02-banco-de-teste-rapido.md, R4).
+preload = ["./src/test-preload.ts"]

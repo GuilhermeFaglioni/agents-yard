@@ -1,3 +1,10 @@
+import {
+  createHash,
+  createHmac,
+  randomBytes,
+  timingSafeEqual,
+} from 'node:crypto';
+import { isIP } from 'node:net';
 import type { Db } from '@agents-yard/db';
 import {
   isValidTimeZone,
@@ -5,11 +12,11 @@ import {
   resolveTimeZone,
   schema,
 } from '@agents-yard/db';
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { isIP } from 'node:net';
 import {
   type AgentDmDTO,
   type AgentDTO,
+  addAgentGoal,
+  approvalToolFields,
   type ChannelDTO,
   connectorCatalog,
   createAuthorizationUrl,
@@ -20,11 +27,23 @@ import {
   formatStepSummary,
   GatewayError,
   hashOAuthState,
+  listAgentGoals,
+  loadCostReport,
   type MemberRef,
   type MessageDTO,
   newOAuthState,
+  presetSetup,
   type RunDTO,
+  redactActivity,
+  removeAgentGoal,
+  resumeAgentBudget,
+  SEMANTIC_KINDS,
+  SemanticEmbedderError,
+  type SemanticSourceKind,
   type StepDTO,
+  semanticSearch,
+  setAgentBudget,
+  setOrgBudget,
   type TaskDTO,
   type TaskEdit,
   type TaskEventDTO,
@@ -32,13 +51,14 @@ import {
   type TaskRunsDTO,
   type TaskStatus,
   type TeamDTO,
-  type WebhookDispatchPayload,
   TeamError,
   TOOL_NAMES,
+  updateAgentGoal,
+  type WebhookDispatchPayload,
 } from '@agents-yard/engine';
-import { approvalToolFields } from '@agents-yard/engine';
-import { parseSkillMarkdown } from '@agents-yard/protocol';
 import type { FsResult, FsRoot } from '@agents-yard/protocol';
+import { parseSkillMarkdown } from '@agents-yard/protocol';
+import { createHashEmbedder, type Embedder } from '@agents-yard/providers';
 import { parseAvatarConfig } from '@agents-yard/ui/avatar-config';
 import {
   and,
@@ -57,13 +77,33 @@ import type { Context } from 'hono';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
+import { canManageAgent } from './agent-permissions';
 import type { createAuth } from './auth';
+import { healthPayload } from './health';
 import type { FileOperation } from './machines/hub';
 import { MachineFileError } from './machines/hub';
-import { registerScreenRoutes, type ScreenRouteDeps } from './screen-routes';
+import {
+  mcpPrincipalFrom,
+  mcpSessionFor,
+  registerMcpRoutes,
+} from './mcp-server';
+import { loadMyDay } from './my-day';
+import { type PushRouteDeps, registerPushRoutes } from './push/routes';
 import type { EventBus, EventReference } from './realtime/events';
+import { registerScreenRoutes, type ScreenRouteDeps } from './screen-routes';
+import {
+  pendingApprovalsFor,
+  SEARCH_DEFAULT_LIMIT,
+  SEARCH_MAX_LIMIT,
+  searchOrg,
+} from './search';
 import { decryptSecret, encryptSecret, secretNames } from './secrets';
 import { importSkillDirectory, importSkillZip } from './skills/import';
+import {
+  registerWhatsappRoutes,
+  type WhatsappRouteDeps,
+} from './whatsapp/routes';
+import { registerWorkflowRoutes, type WorkflowEngine } from './workflow-routes';
 
 type Auth = ReturnType<typeof createAuth>;
 type Session = NonNullable<Awaited<ReturnType<Auth['api']['getSession']>>>;
@@ -174,9 +214,7 @@ type Engine = {
   listAgentCollections: (
     orgId: string,
     agentId: string,
-  ) => Promise<
-    { id: string; name: string; fields: unknown[] }[]
-  >;
+  ) => Promise<{ id: string; name: string; fields: unknown[] }[]>;
   listAgentRecords: (
     orgId: string,
     agentId: string,
@@ -215,7 +253,9 @@ type Engine = {
     channelId?: string;
     originChannelId?: string;
     originMessageId?: string;
-    author: { kind: 'member'; memberId: string } | { kind: 'agent'; agentId: string };
+    author:
+      | { kind: 'member'; memberId: string }
+      | { kind: 'agent'; agentId: string };
     title: string;
     description?: string;
     criteria: string[];
@@ -233,21 +273,56 @@ type Engine = {
     reminderOffsetMinutes?: number;
     followUp?: 'live' | 'checkups' | 'result_only';
     followUpInterval?: 5 | 15 | 30 | 60;
-  channelDisplay?: 'running' | 'done' | 'message' | 'hidden';
+    channelDisplay?: 'running' | 'done' | 'message' | 'hidden';
     originKind?: 'manual' | 'routine' | 'webhook' | 'app_event' | 'agent';
     originId?: string | null;
     routineRunId?: string;
     eventDepth?: number;
     eventContext?: string;
   }) => Promise<TaskDTO>;
-  createRoutine: (input: import('@agents-yard/engine').RoutineCreate) => Promise<typeof schema.routines.$inferSelect>;
-  enqueueWebhookDispatch: (tx: Tx, payload: WebhookDispatchPayload) => Promise<void>;
+  createRoutine: (
+    input: import('@agents-yard/engine').RoutineCreate,
+  ) => Promise<typeof schema.routines.$inferSelect>;
+  enqueueWebhookDispatch: (
+    tx: Tx,
+    payload: WebhookDispatchPayload,
+  ) => Promise<void>;
   dispatchWebhookDelivery: (payload: WebhookDispatchPayload) => Promise<void>;
-  listRoutines: (orgId: string) => Promise<(typeof schema.routines.$inferSelect)[]>;
-  updateRoutine: (orgId: string, routineId: string, patch: Partial<Pick<import('@agents-yard/engine').RoutineCreate, 'name' | 'cronExpression' | 'destinationChannelId' | 'taskTitle' | 'taskDescription' | 'taskCriteria' | 'assignee' | 'followUp' | 'followUpInterval' | 'dailyLimit' | 'eventFilter'>>) => Promise<typeof schema.routines.$inferSelect | undefined>;
-  pauseRoutine: (orgId: string, routineId: string) => Promise<typeof schema.routines.$inferSelect>;
-  resumeRoutine: (orgId: string, routineId: string) => Promise<typeof schema.routines.$inferSelect>;
-  deleteRoutine: (orgId: string, routineId: string) => Promise<typeof schema.routines.$inferSelect>;
+  listRoutines: (
+    orgId: string,
+  ) => Promise<(typeof schema.routines.$inferSelect)[]>;
+  updateRoutine: (
+    orgId: string,
+    routineId: string,
+    patch: Partial<
+      Pick<
+        import('@agents-yard/engine').RoutineCreate,
+        | 'name'
+        | 'cronExpression'
+        | 'destinationChannelId'
+        | 'taskTitle'
+        | 'taskDescription'
+        | 'taskCriteria'
+        | 'assignee'
+        | 'followUp'
+        | 'followUpInterval'
+        | 'dailyLimit'
+        | 'eventFilter'
+      >
+    >,
+  ) => Promise<typeof schema.routines.$inferSelect | undefined>;
+  pauseRoutine: (
+    orgId: string,
+    routineId: string,
+  ) => Promise<typeof schema.routines.$inferSelect>;
+  resumeRoutine: (
+    orgId: string,
+    routineId: string,
+  ) => Promise<typeof schema.routines.$inferSelect>;
+  deleteRoutine: (
+    orgId: string,
+    routineId: string,
+  ) => Promise<typeof schema.routines.$inferSelect>;
   runRoutineNow: (orgId: string, routineId: string) => Promise<unknown>;
   listTasks: (input: {
     orgId: string;
@@ -281,12 +356,42 @@ type Engine = {
     memberId: string;
     body: string;
   }) => Promise<TaskDTO>;
+  retryRun: (
+    runId: string,
+    actor?: { memberId: string | null },
+  ) => Promise<
+    | { ok: true }
+    | {
+        ok: false;
+        code:
+          | 'not_found'
+          | 'not_failed'
+          | 'task_run'
+          | 'task_not_blocked'
+          | 'parent_not_waiting';
+      }
+  >;
   resumeTask: (input: {
     orgId: string;
     taskId: string;
     actor: { kind: 'member'; id: string };
     note: string;
   }) => Promise<TaskDTO>;
+  listConversations: (
+    orgId: string,
+    channelId: string,
+    limit?: number,
+  ) => Promise<import('@agents-yard/engine').ConversationDTO[]>;
+  stopConversation: (input: {
+    orgId: string;
+    conversationId: string;
+  }) => Promise<
+    | {
+        ok: true;
+        conversation: import('@agents-yard/engine').ConversationDTO;
+      }
+    | { ok: false; code: 'not_found' | 'not_active' }
+  >;
   cancelTask: (input: {
     orgId: string;
     taskId: string;
@@ -327,7 +432,7 @@ type Engine = {
       answer: string;
     }): Promise<unknown>;
   };
-};
+} & WorkflowEngine;
 
 const messageInput = z.object({
   body: z.string().trim().min(1).max(20_000),
@@ -338,6 +443,35 @@ const toolsInput = z
   .array(z.enum(TOOL_NAMES))
   .max(8)
   .refine((items) => new Set(items).size === items.length);
+const goalInput = z.object({ text: z.string() }).strict();
+/** Passo 12 · 14: orçamento mensal do agente (`null` remove; limites validados no engine). */
+const budgetInput = z
+  .object({
+    monthlyBudgetUsd: z.number().nullable(),
+    alertPercent: z.number().optional(),
+    // Passo 12 · 20: modo, modelo de reserva e limite por execução (validados no engine → invalid_budget).
+    mode: z.string().optional(),
+    fallbackModel: z.string().nullable().optional(),
+    runBudgetUsd: z.number().nullable().optional(),
+  })
+  .strict();
+const orgBudgetInput = z
+  .object({ monthlyBudgetUsd: z.number().nullable() })
+  .strict();
+const COST_PERIODS = ['month', 'last_month', '7d', '30d'] as const;
+const goalPatchInput = z
+  .object({
+    text: z.string().optional(),
+    status: z.enum(['active', 'done']).optional(),
+    progress: z.number().int().min(0).max(100).optional(),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.text !== undefined ||
+      value.status !== undefined ||
+      value.progress !== undefined,
+  );
 const memoryInput = z
   .object({ memory: z.string() })
   .strict()
@@ -475,7 +609,9 @@ const taskCreateInput = z
     dueAt: z.string().datetime().nullable().optional(),
     reminderOffsetMinutes: z.number().int().min(1).max(10080).optional(),
     followUp: z.enum(['live', 'checkups', 'result_only']).optional(),
-    followUpInterval: z.union([z.literal(5), z.literal(15), z.literal(30), z.literal(60)]).optional(),
+    followUpInterval: z
+      .union([z.literal(5), z.literal(15), z.literal(30), z.literal(60)])
+      .optional(),
     channelDisplay: z.enum(['running', 'done', 'message', 'hidden']).optional(),
     description: z.string().optional(),
     criteria: z.array(z.string()),
@@ -489,6 +625,7 @@ const taskCreateInput = z
     originChannelId: z.string().min(1).optional(),
     originMessageId: z.string().min(1).optional(),
     parentTaskId: z.string().min(1).optional(),
+    rehearsal: z.boolean().optional(),
     subtasks: z
       .array(
         z
@@ -541,39 +678,57 @@ const taskEditInput = z
   })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0);
-const routineEventFilterInput = z.object({
-  events: z.array(z.string().trim().min(1).max(100)).max(50).optional(),
-  teamId: z.string().min(1).optional(),
-  agentId: z.string().min(1).optional(),
-  assigneeId: z.string().min(1).optional(),
-  channelId: z.string().min(1).optional(),
-  keyword: z.string().trim().min(1).max(200).optional(),
-}).strict();
+const routineEventFilterInput = z
+  .object({
+    events: z.array(z.string().trim().min(1).max(100)).max(50).optional(),
+    teamId: z.string().min(1).optional(),
+    agentId: z.string().min(1).optional(),
+    assigneeId: z.string().min(1).optional(),
+    channelId: z.string().min(1).optional(),
+    keyword: z.string().trim().min(1).max(200).optional(),
+  })
+  .strict();
 const orgSettingsPatchInput = z
   .object({ timezone: z.string().refine(isValidTimeZone) })
   .strict();
-const routineCreateInput = z.object({
-  name: z.string().trim().min(1).max(120),
-  owner: z.object({ kind: z.enum(['agent', 'team']), id: z.string().min(1) }).strict(),
-  scheduleKind: z.enum(['cron', 'webhook', 'app_event']),
-  cronExpression: z.string().max(120).nullable().optional(),
-  destinationChannelId: z.string().min(1).nullable().optional(),
-  taskTitle: z.string().trim().min(1).max(200), taskDescription: z.string().max(20_000).optional(),
-  taskCriteria: z.array(z.string().trim().min(1).max(500)).min(1).max(20),
-  assignee: z.object({ kind: z.enum(['agent', 'team']), id: z.string().min(1) }).strict(),
-  followUp: z.enum(['live', 'checkups', 'result_only']).optional(),
-  followUpInterval: z.union([z.literal(5), z.literal(15), z.literal(30), z.literal(60)]).optional(),
-  channelDisplay: z.enum(['running', 'done', 'message', 'hidden']).optional(),
-  dailyLimit: z.number().int().min(1).max(1000).optional(),
-  eventFilter: routineEventFilterInput.optional(),
-}).strict();
-const routinePatchInput = routineCreateInput.partial().omit({ owner: true, scheduleKind: true }).strict().refine((patch) => Object.keys(patch).length > 0);
+const routineCreateInput = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    owner: z
+      .object({ kind: z.enum(['agent', 'team']), id: z.string().min(1) })
+      .strict(),
+    scheduleKind: z.enum(['cron', 'webhook', 'app_event']),
+    cronExpression: z.string().max(120).nullable().optional(),
+    destinationChannelId: z.string().min(1).nullable().optional(),
+    taskTitle: z.string().trim().min(1).max(200),
+    taskDescription: z.string().max(20_000).optional(),
+    taskCriteria: z.array(z.string().trim().min(1).max(500)).min(1).max(20),
+    assignee: z
+      .object({ kind: z.enum(['agent', 'team']), id: z.string().min(1) })
+      .strict(),
+    followUp: z.enum(['live', 'checkups', 'result_only']).optional(),
+    followUpInterval: z
+      .union([z.literal(5), z.literal(15), z.literal(30), z.literal(60)])
+      .optional(),
+    channelDisplay: z.enum(['running', 'done', 'message', 'hidden']).optional(),
+    dailyLimit: z.number().int().min(1).max(1000).optional(),
+    eventFilter: routineEventFilterInput.optional(),
+  })
+  .strict();
+const routinePatchInput = routineCreateInput
+  .partial()
+  .omit({ owner: true, scheduleKind: true })
+  .strict()
+  .refine((patch) => Object.keys(patch).length > 0);
 const MAX_WEBHOOK_BODY_BYTES = 256 * 1024;
 type DbTx = Parameters<Parameters<Db['transaction']>[0]>[0];
-type WebhookBodyRead = { bytes: Uint8Array; tooLarge: false } | { bytes: null; tooLarge: true };
+type WebhookBodyRead =
+  | { bytes: Uint8Array; tooLarge: false }
+  | { bytes: null; tooLarge: true };
 async function readWebhookBody(request: Request): Promise<WebhookBodyRead> {
   const contentLength = Number(request.headers.get('content-length'));
-  if (Number.isFinite(contentLength) && contentLength > MAX_WEBHOOK_BODY_BYTES) return { bytes: null, tooLarge: true };
+  if (Number.isFinite(contentLength) && contentLength > MAX_WEBHOOK_BODY_BYTES)
+    return { bytes: null, tooLarge: true };
   const reader = request.body?.getReader();
   if (!reader) return { bytes: new Uint8Array(), tooLarge: false };
   const chunks: Uint8Array[] = [];
@@ -590,7 +745,10 @@ async function readWebhookBody(request: Request): Promise<WebhookBodyRead> {
   }
   const bytes = new Uint8Array(size);
   let offset = 0;
-  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
   return { bytes, tooLarge: false };
 }
 function equalSecret(candidate: string, expected: string) {
@@ -599,32 +757,49 @@ function equalSecret(candidate: string, expected: string) {
     createHash('sha256').update(expected, 'utf8').digest(),
   );
 }
-function validWebhookHmac(header: string | undefined, rawBody: Uint8Array, secret: string) {
+function validWebhookHmac(
+  header: string | undefined,
+  rawBody: Uint8Array,
+  secret: string,
+) {
   const match = header?.match(/^sha256=([a-f\d]{64})$/i);
   if (!match?.[1]) return false;
   const provided = Buffer.from(match[1], 'hex');
   const expected = createHmac('sha256', secret).update(rawBody).digest();
-  return provided.length === expected.length && timingSafeEqual(provided, expected);
+  return (
+    provided.length === expected.length && timingSafeEqual(provided, expected)
+  );
 }
 function eventNameFromWebhook(headers: Headers, payload: unknown) {
   const githubEvent = headers.get('x-github-event')?.trim();
   const yardEvent = headers.get('x-yard-event')?.trim();
   const base = githubEvent || yardEvent;
   if (!base) return null;
-  const action = payload && typeof payload === 'object' && 'action' in payload && typeof payload.action === 'string'
-    ? payload.action.trim()
-    : '';
+  const action =
+    payload &&
+    typeof payload === 'object' &&
+    'action' in payload &&
+    typeof payload.action === 'string'
+      ? payload.action.trim()
+      : '';
   return action ? `${base}.${action}` : base;
 }
 function webhookClientIp(socketIp: string | undefined, headers: Headers) {
   const peerIp = socketIp?.trim() || 'unknown';
-  const trustedProxies = (process.env.TRUSTED_PROXY ?? '').split(',').map((value) => value.trim()).filter(Boolean);
+  const trustedProxies = (process.env.TRUSTED_PROXY ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
   let ip = peerIp;
   if (trustedProxies.includes(peerIp)) {
     const forwarded = headers.get('x-forwarded-for')?.split(',') ?? [];
     for (const value of forwarded.reverse()) {
       const candidate = value.trim();
-      if (!candidate || isIP(candidate) === 0 || trustedProxies.includes(candidate))
+      if (
+        !candidate ||
+        isIP(candidate) === 0 ||
+        trustedProxies.includes(candidate)
+      )
         continue;
       ip = candidate;
       break;
@@ -632,7 +807,10 @@ function webhookClientIp(socketIp: string | undefined, headers: Headers) {
   }
   return createHash('sha256').update(ip.slice(0, 255), 'utf8').digest('hex');
 }
-async function insertWebhookDelivery(tx: DbTx, delivery: typeof schema.webhookDeliveries.$inferInsert) {
+async function insertWebhookDelivery(
+  tx: DbTx,
+  delivery: typeof schema.webhookDeliveries.$inferInsert,
+) {
   await tx.insert(schema.webhookDeliveries).values(delivery);
   // Retention: at most 50 finished rows per routine; queued (not yet processed) deliveries are never deleted.
   await tx.execute(sql`delete from webhook_deliveries
@@ -646,40 +824,83 @@ function safeRoutineDto(routine: typeof schema.routines.$inferSelect) {
   void secretCiphertext;
   return dto;
 }
-async function consumeWebhookRequest(db: Db, routine: typeof schema.routines.$inferSelect, ipHash: string, now: Date) {
+async function consumeWebhookRequest(
+  db: Db,
+  routine: typeof schema.routines.$inferSelect,
+  ipHash: string,
+  now: Date,
+) {
   const windowStartedAt = new Date(Math.floor(now.getTime() / 60_000) * 60_000);
   return db.transaction(async (tx) => {
-    const [blocked] = await tx.select({ blockedUntil: schema.webhookRateLimits.blockedUntil })
+    const [blocked] = await tx
+      .select({ blockedUntil: schema.webhookRateLimits.blockedUntil })
       .from(schema.webhookRateLimits)
-      .where(and(
-        eq(schema.webhookRateLimits.limiterKind, 'ip_rejections'),
-        eq(schema.webhookRateLimits.bucketKey, `${routine.id}:${ipHash}`),
-        sql`${schema.webhookRateLimits.blockedUntil} > ${now}`,
-      ))
-      .orderBy(desc(schema.webhookRateLimits.windowStartedAt)).limit(1);
-    if (blocked?.blockedUntil) return { blockedUntil: blocked.blockedUntil, count: 0 };
-    const [bucket] = await tx.insert(schema.webhookRateLimits).values({
-      id: newId(), orgId: routine.orgId, routineId: routine.id, limiterKind: 'routine_requests',
-      bucketKey: routine.id, windowStartedAt, requestCount: 1,
-    }).onConflictDoUpdate({
-      target: [schema.webhookRateLimits.limiterKind, schema.webhookRateLimits.bucketKey, schema.webhookRateLimits.windowStartedAt],
-      set: { requestCount: sql`${schema.webhookRateLimits.requestCount} + 1` },
-    }).returning({ requestCount: schema.webhookRateLimits.requestCount });
+      .where(
+        and(
+          eq(schema.webhookRateLimits.limiterKind, 'ip_rejections'),
+          eq(schema.webhookRateLimits.bucketKey, `${routine.id}:${ipHash}`),
+          sql`${schema.webhookRateLimits.blockedUntil} > ${now}`,
+        ),
+      )
+      .orderBy(desc(schema.webhookRateLimits.windowStartedAt))
+      .limit(1);
+    if (blocked?.blockedUntil)
+      return { blockedUntil: blocked.blockedUntil, count: 0 };
+    const [bucket] = await tx
+      .insert(schema.webhookRateLimits)
+      .values({
+        id: newId(),
+        orgId: routine.orgId,
+        routineId: routine.id,
+        limiterKind: 'routine_requests',
+        bucketKey: routine.id,
+        windowStartedAt,
+        requestCount: 1,
+      })
+      .onConflictDoUpdate({
+        target: [
+          schema.webhookRateLimits.limiterKind,
+          schema.webhookRateLimits.bucketKey,
+          schema.webhookRateLimits.windowStartedAt,
+        ],
+        set: {
+          requestCount: sql`${schema.webhookRateLimits.requestCount} + 1`,
+        },
+      })
+      .returning({ requestCount: schema.webhookRateLimits.requestCount });
     return { blockedUntil: null, count: bucket?.requestCount ?? 0 };
   });
 }
-async function incrementWebhookIpRejections(tx: DbTx, orgId: string, routineId: string, ipHash: string, now: Date) {
+async function incrementWebhookIpRejections(
+  tx: DbTx,
+  orgId: string,
+  routineId: string,
+  ipHash: string,
+  now: Date,
+) {
   const windowStartedAt = new Date(Math.floor(now.getTime() / 60_000) * 60_000);
-  await tx.insert(schema.webhookRateLimits).values({
-    id: newId(), orgId, routineId, limiterKind: 'ip_rejections', bucketKey: `${routineId}:${ipHash}`,
-    windowStartedAt, requestCount: 1,
-  }).onConflictDoUpdate({
-    target: [schema.webhookRateLimits.limiterKind, schema.webhookRateLimits.bucketKey, schema.webhookRateLimits.windowStartedAt],
-    set: {
-      requestCount: sql`${schema.webhookRateLimits.requestCount} + 1`,
-      blockedUntil: sql`case when ${schema.webhookRateLimits.requestCount} + 1 >= 10 then coalesce(${schema.webhookRateLimits.blockedUntil}, ${now}::timestamptz + interval '15 minutes') else ${schema.webhookRateLimits.blockedUntil} end`,
-    },
-  });
+  await tx
+    .insert(schema.webhookRateLimits)
+    .values({
+      id: newId(),
+      orgId,
+      routineId,
+      limiterKind: 'ip_rejections',
+      bucketKey: `${routineId}:${ipHash}`,
+      windowStartedAt,
+      requestCount: 1,
+    })
+    .onConflictDoUpdate({
+      target: [
+        schema.webhookRateLimits.limiterKind,
+        schema.webhookRateLimits.bucketKey,
+        schema.webhookRateLimits.windowStartedAt,
+      ],
+      set: {
+        requestCount: sql`${schema.webhookRateLimits.requestCount} + 1`,
+        blockedUntil: sql`case when ${schema.webhookRateLimits.requestCount} + 1 >= 10 then coalesce(${schema.webhookRateLimits.blockedUntil}, ${now}::timestamptz + interval '15 minutes') else ${schema.webhookRateLimits.blockedUntil} end`,
+      },
+    });
 }
 const skillScope = z.enum(['workspace', 'teams', 'agents']);
 const skillSlug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -749,7 +970,10 @@ async function cleanupDeletedAgentScreens(
         eq(schema.approvals.orgId, orgId),
         eq(schema.approvals.agentId, agentId),
         eq(schema.approvals.status, 'pending'),
-        inArray(schema.approvals.toolName, ['desktop_session', 'desktop_dangerous']),
+        inArray(schema.approvals.toolName, [
+          'desktop_session',
+          'desktop_dangerous',
+        ]),
       ),
     );
   for (const runId of new Set(pending.map((p) => p.runId)))
@@ -760,6 +984,43 @@ async function cleanupDeletedAgentScreens(
     await screen.rememberProfileDeletion(orgId, machineId, agentId);
 }
 
+/** Passo 12 · 05: turnos da run para "Ver log", sem o prompt (instruções e memória do agente). */
+const RUN_LOG_MAX = 2000;
+const cutLog = (value: string) =>
+  value.length > RUN_LOG_MAX ? `${value.slice(0, RUN_LOG_MAX)}…` : value;
+function runLogTranscript(raw: unknown) {
+  const turns = (raw as { turns?: unknown } | null)?.turns;
+  if (!Array.isArray(turns)) return [];
+  return turns.map((turn: Record<string, unknown>) => {
+    const events = Array.isArray(turn.events)
+      ? (turn.events as Record<string, unknown>[])
+      : [];
+    const results = new Map<string, Record<string, unknown>>();
+    for (const event of events)
+      if (event.type === 'tool_result' && typeof event.toolUseId === 'string')
+        results.set(event.toolUseId, event);
+    return {
+      attempt: typeof turn.attempt === 'number' ? turn.attempt : 0,
+      endedAt: typeof turn.endedAt === 'string' ? turn.endedAt : null,
+      text: events
+        .filter((event) => event.type === 'text_delta')
+        .map((event) => String(event.text ?? ''))
+        .join(''),
+      tools: events
+        .filter((event) => event.type === 'tool_call')
+        .map((event) => {
+          const result = results.get(String(event.toolUseId));
+          return {
+            name: String(event.name ?? ''),
+            input: cutLog(JSON.stringify(event.input ?? null)),
+            ok: result ? result.ok === true : null,
+            output: result ? cutLog(String(result.output ?? '')) : null,
+          };
+        }),
+    };
+  });
+}
+
 export function createApp({
   db,
   auth,
@@ -768,9 +1029,16 @@ export function createApp({
   fileOperation,
   cliCheck,
   screen,
+  push,
+  whatsapp,
   trustedOrigins,
+  embedder,
 }: {
   screen?: ScreenRouteDeps;
+  /** Notificações push (spec passo-12/16); sem isso as rotas não existem. */
+  push?: PushRouteDeps;
+  /** WhatsApp local (GUI-50); sem isso as rotas respondem `unconfigured`. */
+  whatsapp?: WhatsappRouteDeps;
   db: Db;
   auth: Auth;
   engine: Engine;
@@ -784,83 +1052,220 @@ export function createApp({
     command: string,
   ) => Promise<'installed' | 'missing' | null>;
   trustedOrigins: string[];
+  /** Embedder da busca semântica (GUI-31); padrão: hash local. */
+  embedder?: Embedder;
 }) {
-  const app = new Hono<{ Bindings: { requestIP?: string }; Variables: { session: Session } }>();
+  const semanticEmbedder = embedder ?? createHashEmbedder();
+  const app = new Hono<{
+    Bindings: { requestIP?: string };
+    Variables: { session: Session };
+  }>();
   const publishTeamEvent = async (event: EventReference) => {
     try {
       await eventBus?.publish(event);
     } catch (error) {
-      console.error('post-commit realtime publish failed', { eventType: event.type, error });
+      console.error('post-commit realtime publish failed', {
+        eventType: event.type,
+        error,
+      });
     }
   };
-  const publishWebhookDelivery = (orgId: string, routineId: string, deliveryId: string, status: string) =>
-    publishTeamEvent({ type: 'webhook.delivery', orgId, routineId, deliveryId, status });
-  const publishRoutineUpdated = (orgId: string, routineId: string) => publishTeamEvent({ type: 'routine.updated', orgId, routineId });
+  const publishWebhookDelivery = (
+    orgId: string,
+    routineId: string,
+    deliveryId: string,
+    status: string,
+  ) =>
+    publishTeamEvent({
+      type: 'webhook.delivery',
+      orgId,
+      routineId,
+      deliveryId,
+      status,
+    });
+  const publishRoutineUpdated = (orgId: string, routineId: string) =>
+    publishTeamEvent({ type: 'routine.updated', orgId, routineId });
   app.post('/hooks/:routineId', async (c) => {
     const routineId = c.req.param('routineId');
-    const [routine] = await db.select().from(schema.routines).where(and(
-      eq(schema.routines.id, routineId), eq(schema.routines.enabled, true),
-      eq(schema.routines.scheduleKind, 'webhook'), isNull(schema.routines.deletedAt),
-    ));
-    if (!routine) return c.json({ error: { code: 'not_found', message: 'Webhook not found' } }, 404);
+    const [routine] = await db
+      .select()
+      .from(schema.routines)
+      .where(
+        and(
+          eq(schema.routines.id, routineId),
+          eq(schema.routines.enabled, true),
+          eq(schema.routines.scheduleKind, 'webhook'),
+          isNull(schema.routines.deletedAt),
+        ),
+      );
+    if (!routine)
+      return c.json(
+        { error: { code: 'not_found', message: 'Webhook not found' } },
+        404,
+      );
     const now = new Date();
     const ipHash = webhookClientIp(c.env?.requestIP, c.req.raw.headers);
     const requestSlot = await consumeWebhookRequest(db, routine, ipHash, now);
-    const recordRejected = async (status: number, errorCode: string, payloadSha256: string | null, eventName: string | null, countIpRejection = true) => {
+    const recordRejected = async (
+      status: number,
+      errorCode: string,
+      payloadSha256: string | null,
+      eventName: string | null,
+      countIpRejection = true,
+    ) => {
       const deliveryId = newId();
       await db.transaction(async (tx) => {
         await insertWebhookDelivery(tx, {
-          id: deliveryId, orgId: routine.orgId, routineId, receivedAt: now, eventName,
-          status: 'rejected', httpStatus: status, payloadSha256, errorCode,
+          id: deliveryId,
+          orgId: routine.orgId,
+          routineId,
+          receivedAt: now,
+          eventName,
+          status: 'rejected',
+          httpStatus: status,
+          payloadSha256,
+          errorCode,
         });
-        if (countIpRejection) await incrementWebhookIpRejections(tx, routine.orgId, routine.id, ipHash, now);
+        if (countIpRejection)
+          await incrementWebhookIpRejections(
+            tx,
+            routine.orgId,
+            routine.id,
+            ipHash,
+            now,
+          );
       });
-      await publishWebhookDelivery(routine.orgId, routineId, deliveryId, 'rejected');
+      await publishWebhookDelivery(
+        routine.orgId,
+        routineId,
+        deliveryId,
+        'rejected',
+      );
     };
     if (requestSlot.blockedUntil) {
-      const retryAfter = Math.max(1, Math.ceil((requestSlot.blockedUntil.getTime() - now.getTime()) / 1000));
+      const retryAfter = Math.max(
+        1,
+        Math.ceil((requestSlot.blockedUntil.getTime() - now.getTime()) / 1000),
+      );
       c.header('Retry-After', String(retryAfter));
-      return c.json({ error: { code: 'rate_limited', message: 'Webhook requests are temporarily blocked' } }, 429);
+      return c.json(
+        {
+          error: {
+            code: 'rate_limited',
+            message: 'Webhook requests are temporarily blocked',
+          },
+        },
+        429,
+      );
     }
     if (requestSlot.count > 60) {
-      const retryAfter = Math.max(1, 60 - Math.floor((now.getTime() % 60_000) / 1000));
+      const retryAfter = Math.max(
+        1,
+        60 - Math.floor((now.getTime() % 60_000) / 1000),
+      );
       await recordRejected(429, 'webhook_rate_limit', null, null);
       c.header('Retry-After', String(retryAfter));
-      return c.json({ error: { code: 'rate_limited', message: 'Webhook request limit exceeded' } }, 429);
+      return c.json(
+        {
+          error: {
+            code: 'rate_limited',
+            message: 'Webhook request limit exceeded',
+          },
+        },
+        429,
+      );
     }
-    const contentType = c.req.header('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
+    const contentType = c.req
+      .header('content-type')
+      ?.split(';', 1)[0]
+      ?.trim()
+      .toLowerCase();
     if (contentType !== 'application/json') {
       await recordRejected(415, 'unsupported_media_type', null, null);
-      return c.json({ error: { code: 'unsupported_media_type', message: 'Expected application/json' } }, 415);
+      return c.json(
+        {
+          error: {
+            code: 'unsupported_media_type',
+            message: 'Expected application/json',
+          },
+        },
+        415,
+      );
     }
     const bodyRead = await readWebhookBody(c.req.raw);
     if (bodyRead.tooLarge) {
       await recordRejected(413, 'payload_too_large', null, null);
-      return c.json({ error: { code: 'payload_too_large', message: 'Webhook body exceeds 256 KiB' } }, 413);
+      return c.json(
+        {
+          error: {
+            code: 'payload_too_large',
+            message: 'Webhook body exceeds 256 KiB',
+          },
+        },
+        413,
+      );
     }
     const rawBody = bodyRead.bytes;
     const payloadSha256 = createHash('sha256').update(rawBody).digest('hex');
     if (!routine.secretCiphertext) {
       await recordRejected(401, 'invalid_signature', payloadSha256, null);
-      return c.json({ error: { code: 'unauthorized', message: 'Webhook authentication failed' } }, 401);
+      return c.json(
+        {
+          error: {
+            code: 'unauthorized',
+            message: 'Webhook authentication failed',
+          },
+        },
+        401,
+      );
     }
     let secret: string;
     try {
-      secret = decryptSecret<string>(routine.secretCiphertext, process.env.SECRETS_KEY, {
-        orgId: routine.orgId, table: 'routines', recordId: routine.id, field: 'secret_ciphertext',
-      });
+      secret = decryptSecret<string>(
+        routine.secretCiphertext,
+        process.env.SECRETS_KEY,
+        {
+          orgId: routine.orgId,
+          table: 'routines',
+          recordId: routine.id,
+          field: 'secret_ciphertext',
+        },
+      );
     } catch {
-      await recordRejected(503, 'secret_unavailable', payloadSha256, null, false);
-      return c.json({ error: { code: 'webhook_unavailable', message: 'Webhook authentication is temporarily unavailable' } }, 503);
+      await recordRejected(
+        503,
+        'secret_unavailable',
+        payloadSha256,
+        null,
+        false,
+      );
+      return c.json(
+        {
+          error: {
+            code: 'webhook_unavailable',
+            message: 'Webhook authentication is temporarily unavailable',
+          },
+        },
+        503,
+      );
     }
     const authorization = c.req.header('authorization') ?? '';
     const bearer = /^Bearer\s+(.+)$/i.exec(authorization)?.[1];
-    const authenticated = validWebhookHmac(c.req.header('x-hub-signature-256'), rawBody, secret)
-      || validWebhookHmac(c.req.header('x-yard-signature'), rawBody, secret)
-      || (bearer !== undefined && equalSecret(bearer, secret));
+    const authenticated =
+      validWebhookHmac(c.req.header('x-hub-signature-256'), rawBody, secret) ||
+      validWebhookHmac(c.req.header('x-yard-signature'), rawBody, secret) ||
+      (bearer !== undefined && equalSecret(bearer, secret));
     if (!authenticated) {
       await recordRejected(401, 'invalid_signature', payloadSha256, null);
-      return c.json({ error: { code: 'unauthorized', message: 'Webhook authentication failed' } }, 401);
+      return c.json(
+        {
+          error: {
+            code: 'unauthorized',
+            message: 'Webhook authentication failed',
+          },
+        },
+        401,
+      );
     }
     let payload: unknown;
     let bodyText: string;
@@ -869,94 +1274,272 @@ export function createApp({
       payload = JSON.parse(bodyText);
     } catch {
       await recordRejected(400, 'invalid_json', payloadSha256, null);
-      return c.json({ error: { code: 'invalid_json', message: 'Webhook body must be valid JSON' } }, 400);
+      return c.json(
+        {
+          error: {
+            code: 'invalid_json',
+            message: 'Webhook body must be valid JSON',
+          },
+        },
+        400,
+      );
     }
-    if (c.req.header('x-github-event')?.trim().toLowerCase() === 'ping') return c.json({ ok: true }, 200);
+    if (c.req.header('x-github-event')?.trim().toLowerCase() === 'ping')
+      return c.json({ ok: true }, 200);
     const eventName = eventNameFromWebhook(c.req.raw.headers, payload);
     const providerDeliveryId = c.req.header('x-github-delivery')?.trim();
     if (providerDeliveryId && providerDeliveryId.length > 200) {
-      await recordRejected(400, 'invalid_delivery_id', payloadSha256, eventName);
-      return c.json({ error: { code: 'invalid_delivery_id', message: 'X-GitHub-Delivery must be at most 200 characters' } }, 400);
+      await recordRejected(
+        400,
+        'invalid_delivery_id',
+        payloadSha256,
+        eventName,
+      );
+      return c.json(
+        {
+          error: {
+            code: 'invalid_delivery_id',
+            message: 'X-GitHub-Delivery must be at most 200 characters',
+          },
+        },
+        400,
+      );
     }
     const eventFilter = routine.eventFilter ?? {};
-    if (eventFilter.events?.length && (!eventName || !eventFilter.events.includes(eventName))) {
+    if (
+      eventFilter.events?.length &&
+      (!eventName || !eventFilter.events.includes(eventName))
+    ) {
       const filteredId = newId();
-      await db.transaction((tx) => insertWebhookDelivery(tx, {
-        id: filteredId, orgId: routine.orgId, routineId, receivedAt: now, eventName,
-        status: 'rejected', httpStatus: 202, payloadSha256, errorCode: 'event_filter',
-      }));
-      await publishWebhookDelivery(routine.orgId, routineId, filteredId, 'rejected');
+      await db.transaction((tx) =>
+        insertWebhookDelivery(tx, {
+          id: filteredId,
+          orgId: routine.orgId,
+          routineId,
+          receivedAt: now,
+          eventName,
+          status: 'rejected',
+          httpStatus: 202,
+          payloadSha256,
+          errorCode: 'event_filter',
+        }),
+      );
+      await publishWebhookDelivery(
+        routine.orgId,
+        routineId,
+        filteredId,
+        'rejected',
+      );
       return c.json({ accepted: true, filtered: true }, 202);
     }
 
     const deliveryId = providerDeliveryId
-      ? createHash('sha256').update(`${routineId}:${providerDeliveryId}`).digest('hex')
+      ? createHash('sha256')
+          .update(`${routineId}:${providerDeliveryId}`)
+          .digest('hex')
       : newId();
     const reservation = await db.transaction(async (tx) => {
-      const [locked] = await tx.select().from(schema.routines).where(and(
-        eq(schema.routines.id, routineId), eq(schema.routines.orgId, routine.orgId),
-        eq(schema.routines.enabled, true), eq(schema.routines.scheduleKind, 'webhook'), isNull(schema.routines.deletedAt),
-      )).for('update');
+      const [locked] = await tx
+        .select()
+        .from(schema.routines)
+        .where(
+          and(
+            eq(schema.routines.id, routineId),
+            eq(schema.routines.orgId, routine.orgId),
+            eq(schema.routines.enabled, true),
+            eq(schema.routines.scheduleKind, 'webhook'),
+            isNull(schema.routines.deletedAt),
+          ),
+        )
+        .for('update');
       if (!locked) return null;
-      const [existingDelivery] = await tx.select().from(schema.webhookDeliveries).where(and(
-        eq(schema.webhookDeliveries.id, deliveryId), eq(schema.webhookDeliveries.routineId, routineId),
-      ));
-      if (existingDelivery && existingDelivery.payloadSha256 !== payloadSha256) return { kind: 'conflict' as const };
-      const [existingRun] = await tx.select().from(schema.routineRuns).where(and(
-        eq(schema.routineRuns.routineId, routineId), eq(schema.routineRuns.sourceEventId, deliveryId),
-      ));
-      if (existingRun && existingRun.payloadSha256 !== payloadSha256) return { kind: 'conflict' as const };
+      const [existingDelivery] = await tx
+        .select()
+        .from(schema.webhookDeliveries)
+        .where(
+          and(
+            eq(schema.webhookDeliveries.id, deliveryId),
+            eq(schema.webhookDeliveries.routineId, routineId),
+          ),
+        );
+      if (existingDelivery && existingDelivery.payloadSha256 !== payloadSha256)
+        return { kind: 'conflict' as const };
+      const [existingRun] = await tx
+        .select()
+        .from(schema.routineRuns)
+        .where(
+          and(
+            eq(schema.routineRuns.routineId, routineId),
+            eq(schema.routineRuns.sourceEventId, deliveryId),
+          ),
+        );
+      if (existingRun && existingRun.payloadSha256 !== payloadSha256)
+        return { kind: 'conflict' as const };
       const duplicateSince = new Date(now.getTime() - 24 * 60 * 60_000);
-      const [duplicateRun] = await tx.select().from(schema.routineRuns).where(and(
-        eq(schema.routineRuns.routineId, routineId), eq(schema.routineRuns.triggerKind, 'webhook'),
-        eq(schema.routineRuns.payloadSha256, payloadSha256), gte(schema.routineRuns.scheduledFor, duplicateSince),
-      )).limit(1);
+      const [duplicateRun] = await tx
+        .select()
+        .from(schema.routineRuns)
+        .where(
+          and(
+            eq(schema.routineRuns.routineId, routineId),
+            eq(schema.routineRuns.triggerKind, 'webhook'),
+            eq(schema.routineRuns.payloadSha256, payloadSha256),
+            gte(schema.routineRuns.scheduledFor, duplicateSince),
+          ),
+        )
+        .limit(1);
       if (existingRun || duplicateRun) {
         const duplicateDeliveryId = newId();
         await insertWebhookDelivery(tx, {
-          id: duplicateDeliveryId, orgId: locked.orgId, routineId, receivedAt: now, eventName,
-          status: 'rejected', httpStatus: 409, payloadSha256, errorCode: 'duplicate_delivery',
+          id: duplicateDeliveryId,
+          orgId: locked.orgId,
+          routineId,
+          receivedAt: now,
+          eventName,
+          status: 'rejected',
+          httpStatus: 409,
+          payloadSha256,
+          errorCode: 'duplicate_delivery',
         });
         return { kind: 'duplicate' as const, deliveryId: duplicateDeliveryId };
       }
-      const localDay = new Intl.DateTimeFormat('en-CA', { timeZone: locked.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
-      const dayRuns = await tx.execute(sql`select id from routine_runs where routine_id = ${routineId} and status <> 'skipped' and (scheduled_for at time zone ${locked.timezone})::date = ${localDay}::date`);
-      const overLimit = ((dayRuns as { rows?: unknown[] }).rows?.length ?? 0) >= locked.dailyLimit;
-      const [run] = await tx.insert(schema.routineRuns).values({
-        id: newId(), orgId: locked.orgId, routineId, scheduledFor: now,
-        status: overLimit ? 'skipped' : 'queued', ...(overLimit ? { errorCode: 'daily_limit' } : {}),
-        triggerKind: 'webhook', eventDepth: 1, sourceEventId: deliveryId, payloadSha256,
-      }).onConflictDoNothing().returning();
-      const persistedRun = run ?? (await tx.select().from(schema.routineRuns).where(and(
-        eq(schema.routineRuns.routineId, routineId), eq(schema.routineRuns.sourceEventId, deliveryId),
-      )))[0];
-      if (!persistedRun) throw new Error('Webhook routine run was not reserved');
+      const localDay = new Intl.DateTimeFormat('en-CA', {
+        timeZone: locked.timezone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(now);
+      const dayRuns = await tx.execute(
+        sql`select id from routine_runs where routine_id = ${routineId} and status <> 'skipped' and (scheduled_for at time zone ${locked.timezone})::date = ${localDay}::date`,
+      );
+      const overLimit =
+        ((dayRuns as { rows?: unknown[] }).rows?.length ?? 0) >=
+        locked.dailyLimit;
+      const [run] = await tx
+        .insert(schema.routineRuns)
+        .values({
+          id: newId(),
+          orgId: locked.orgId,
+          routineId,
+          scheduledFor: now,
+          status: overLimit ? 'skipped' : 'queued',
+          ...(overLimit ? { errorCode: 'daily_limit' } : {}),
+          triggerKind: 'webhook',
+          eventDepth: 1,
+          sourceEventId: deliveryId,
+          payloadSha256,
+        })
+        .onConflictDoNothing()
+        .returning();
+      const persistedRun =
+        run ??
+        (
+          await tx
+            .select()
+            .from(schema.routineRuns)
+            .where(
+              and(
+                eq(schema.routineRuns.routineId, routineId),
+                eq(schema.routineRuns.sourceEventId, deliveryId),
+              ),
+            )
+        )[0];
+      if (!persistedRun)
+        throw new Error('Webhook routine run was not reserved');
       const delivery = existingDelivery ?? {
-        id: deliveryId, orgId: locked.orgId, routineId, receivedAt: now, eventName,
-        status: persistedRun.status === 'skipped' ? 'rejected' : 'queued', httpStatus: 202,
-        payloadSha256, taskId: null, errorCode: persistedRun.status === 'skipped' ? 'daily_limit' : null,
+        id: deliveryId,
+        orgId: locked.orgId,
+        routineId,
+        receivedAt: now,
+        eventName,
+        status: persistedRun.status === 'skipped' ? 'rejected' : 'queued',
+        httpStatus: 202,
+        payloadSha256,
+        taskId: null,
+        errorCode: persistedRun.status === 'skipped' ? 'daily_limit' : null,
       };
       if (!existingDelivery) await insertWebhookDelivery(tx, delivery);
-      if (!overLimit) await engine.enqueueWebhookDispatch(tx, {
-        deliveryId, routineId, runId: persistedRun.id, payloadSha256, eventContext: bodyText,
-      });
-      return { kind: 'reserved' as const, existed: !!existingDelivery, delivery, run: persistedRun, overLimit: persistedRun.status === 'skipped' };
+      if (!overLimit)
+        await engine.enqueueWebhookDispatch(tx, {
+          deliveryId,
+          routineId,
+          runId: persistedRun.id,
+          payloadSha256,
+          eventContext: bodyText,
+        });
+      return {
+        kind: 'reserved' as const,
+        existed: !!existingDelivery,
+        delivery,
+        run: persistedRun,
+        overLimit: persistedRun.status === 'skipped',
+      };
     });
-    if (!reservation) return c.json({ error: { code: 'not_found', message: 'Webhook not found' } }, 404);
+    if (!reservation)
+      return c.json(
+        { error: { code: 'not_found', message: 'Webhook not found' } },
+        404,
+      );
     if (reservation.kind === 'conflict') {
       await recordRejected(409, 'delivery_conflict', payloadSha256, eventName);
-      return c.json({ error: { code: 'delivery_conflict', message: 'Webhook delivery identifier was reused with another body' } }, 409);
+      return c.json(
+        {
+          error: {
+            code: 'delivery_conflict',
+            message: 'Webhook delivery identifier was reused with another body',
+          },
+        },
+        409,
+      );
     }
     if (reservation.kind === 'duplicate') {
-      await db.transaction((tx) => incrementWebhookIpRejections(tx, routine.orgId, routine.id, ipHash, now));
-      await publishWebhookDelivery(routine.orgId, routineId, reservation.deliveryId, 'rejected');
-      return c.json({ error: { code: 'duplicate_delivery', message: 'Webhook delivery was already received' } }, 409);
+      await db.transaction((tx) =>
+        incrementWebhookIpRejections(
+          tx,
+          routine.orgId,
+          routine.id,
+          ipHash,
+          now,
+        ),
+      );
+      await publishWebhookDelivery(
+        routine.orgId,
+        routineId,
+        reservation.deliveryId,
+        'rejected',
+      );
+      return c.json(
+        {
+          error: {
+            code: 'duplicate_delivery',
+            message: 'Webhook delivery was already received',
+          },
+        },
+        409,
+      );
     }
-    if (!reservation.existed) await publishWebhookDelivery(routine.orgId, routineId, reservation.delivery.id, reservation.delivery.status);
-    if (reservation.overLimit) return c.json({ accepted: true, skipped: 'daily_limit', deliveryId }, 202);
+    if (!reservation.existed)
+      await publishWebhookDelivery(
+        routine.orgId,
+        routineId,
+        reservation.delivery.id,
+        reservation.delivery.status,
+      );
+    if (reservation.overLimit)
+      return c.json(
+        { accepted: true, skipped: 'daily_limit', deliveryId },
+        202,
+      );
     return c.json({ accepted: true, deliveryId }, 202);
   });
-  app.get('/api/health', (c) => c.json({ status: 'ok' }));
+  app.get('/api/health', async (c) =>
+    c.json(
+      await healthPayload({
+        APP_VERSION: process.env.APP_VERSION,
+        DEPLOY_STATE_FILE: process.env.DEPLOY_STATE_FILE,
+      }),
+    ),
+  );
   app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw));
   app.use('/api/*', async (c, next) => {
     if (
@@ -965,7 +1548,23 @@ export function createApp({
       c.req.path.startsWith('/api/auth/')
     )
       return next();
-    const session = await auth.api.getSession({ headers: c.req.raw.headers });
+    const mcpPrincipal = mcpPrincipalFrom(c.env);
+    if (
+      mcpPrincipal &&
+      !c.req.path.startsWith(`/api/orgs/${mcpPrincipal.orgId}/`)
+    )
+      return c.json(
+        {
+          error: {
+            code: 'forbidden',
+            message: 'Token is limited to its organization',
+          },
+        },
+        403,
+      );
+    const session = mcpPrincipal
+      ? ((await mcpSessionFor(db, mcpPrincipal)) as unknown as Session | null)
+      : await auth.api.getSession({ headers: c.req.raw.headers });
     if (!session)
       return c.json(
         { error: { code: 'unauthorized', message: 'Authentication required' } },
@@ -973,6 +1572,7 @@ export function createApp({
       );
     c.set('session', session);
     if (
+      !mcpPrincipal &&
       c.req.path.startsWith('/api/orgs/') &&
       ['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.req.method)
     ) {
@@ -994,8 +1594,14 @@ export function createApp({
         .toLowerCase();
       const bodylessTaskCancel =
         c.req.method === 'POST' && /\/tasks\/[^/]+\/cancel$/.test(c.req.path);
-      const bodylessRoutineAction = c.req.method === 'POST' && /\/routines\/[^/]+\/(pause|resume|run)$/.test(c.req.path);
-      const bodylessRoutineDelete = c.req.method === 'DELETE' && /\/routines\/[^/]+$/.test(c.req.path);
+      const bodylessConversationStop =
+        c.req.method === 'POST' &&
+        /^\/api\/orgs\/[^/]+\/conversations\/[^/]+\/stop$/.test(c.req.path);
+      const bodylessRoutineAction =
+        c.req.method === 'POST' &&
+        /\/routines\/[^/]+\/(pause|resume|run)$/.test(c.req.path);
+      const bodylessRoutineDelete =
+        c.req.method === 'DELETE' && /\/routines\/[^/]+$/.test(c.req.path);
       const bodylessTeamMember =
         /\/teams\/[^/]+\/members\/[^/]+$/.test(c.req.path) &&
         (c.req.method === 'POST' || c.req.method === 'DELETE');
@@ -1010,6 +1616,11 @@ export function createApp({
       const bodylessRecordDelete =
         c.req.method === 'DELETE' &&
         /^\/api\/orgs\/[^/]+\/agents\/[^/]+\/records\/[^/]+$/.test(c.req.path);
+      const bodylessAgentItemDelete =
+        c.req.method === 'DELETE' &&
+        /^\/api\/orgs\/[^/]+\/agents\/[^/]+\/(?:goals|rules)\/[^/]+$/.test(
+          c.req.path,
+        );
       const bodylessChannelDelete =
         c.req.method === 'DELETE' &&
         /^\/api\/orgs\/[^/]+\/channels\/[^/]+$/.test(c.req.path);
@@ -1018,6 +1629,26 @@ export function createApp({
       const bodylessMcpConnect =
         c.req.method === 'POST' &&
         /\/mcp-servers\/[^/]+\/connect$/.test(c.req.path);
+      const bodylessMcpDelete =
+        c.req.method === 'DELETE' &&
+        /^\/api\/orgs\/[^/]+\/mcp-servers\/[^/]+$/.test(c.req.path);
+      // Ações sem corpo do WhatsApp (o web chama sem content-type): connect, logout, marcar lida e cancelar envio.
+      const bodylessWhatsappAction =
+        (c.req.method === 'POST' &&
+          /^\/api\/orgs\/[^/]+\/whatsapp\/(?:connect|logout|conversations\/[^/]+\/read)$/.test(
+            c.req.path,
+          )) ||
+        (c.req.method === 'DELETE' &&
+          /^\/api\/orgs\/[^/]+\/whatsapp\/outbox\/[^/]+$/.test(c.req.path));
+      // Publicar ou descartar um rascunho de workflow do bot (GUI-61): sem corpo.
+      const bodylessWorkflowDraftAction =
+        c.req.method === 'POST' &&
+        /^\/api\/orgs\/[^/]+\/workflow-drafts\/[^/]+\/(?:publish|discard)$/.test(
+          c.req.path,
+        );
+      const bodylessMcpTokenDelete =
+        c.req.method === 'DELETE' &&
+        /^\/api\/orgs\/[^/]+\/mcp-tokens\/[^/]+$/.test(c.req.path);
       const bodylessSkillDelete =
         c.req.method === 'DELETE' &&
         /^\/api\/orgs\/[^/]+\/skills\/[^/]+(?:\/files\/[^/]+)?$/.test(
@@ -1032,6 +1663,7 @@ export function createApp({
       if (
         contentType !== 'application/json' &&
         !bodylessTaskCancel &&
+        !bodylessConversationStop &&
         !bodylessRoutineAction &&
         !bodylessRoutineDelete &&
         !bodylessTeamMember &&
@@ -1039,10 +1671,15 @@ export function createApp({
         !bodylessChannelMemberDelete &&
         !bodylessFileDelete &&
         !bodylessAgentDelete &&
+        !bodylessAgentItemDelete &&
         !bodylessChannelDelete &&
         !bodylessRecordDelete &&
         !bodylessMcpConnect &&
+        !bodylessMcpDelete &&
         !bodylessSkillDelete &&
+        !bodylessMcpTokenDelete &&
+        !bodylessWhatsappAction &&
+        !bodylessWorkflowDraftAction &&
         !multipartSkillImport
       )
         return c.json(
@@ -1057,6 +1694,7 @@ export function createApp({
     }
     return next();
   });
+  registerMcpRoutes(app, { db, trustedOrigins });
   const memberFor = async (orgId: string, userId: string) => {
     const [member] = await db
       .select()
@@ -1083,6 +1721,32 @@ export function createApp({
         403,
         'not_owner',
         'Only organization owners can manage agents',
+      );
+    return member;
+  };
+  const requireAgentManager = async (
+    orgId: string,
+    userId: string,
+    agentId: string,
+  ) => {
+    const member = await requireOrg(orgId, userId);
+    const [agent] = await db
+      .select({ ownerMemberId: schema.agents.ownerMemberId })
+      .from(schema.agents)
+      .where(
+        and(eq(schema.agents.id, agentId), eq(schema.agents.orgId, orgId)),
+      );
+    if (!agent) throw new HttpError(404, 'not_found', 'Agent not found');
+    if (
+      !canManageAgent(member, orgId, {
+        orgId,
+        ownerMemberId: agent.ownerMemberId,
+      })
+    )
+      throw new HttpError(
+        403,
+        'not_agent_owner',
+        'Only the agent owner or an organization owner can manage this agent',
       );
     return member;
   };
@@ -1337,7 +2001,10 @@ export function createApp({
             : error.code === 'Conflict'
               ? 'conflict'
               : 'not_member';
-      return c.json({ error: { code, message: error.message } }, status as 400 | 403 | 404 | 409);
+      return c.json(
+        { error: { code, message: error.message } },
+        status as 400 | 403 | 404 | 409,
+      );
     }
     if (error instanceof GatewayError) {
       const code =
@@ -1414,6 +2081,23 @@ export function createApp({
     const channels = await engine.listChannels(orgId, member.id);
     return c.json({ channels });
   });
+  // Busca global da paleta ⌘K (docs/specs/passo-12/11-paleta-de-comandos.md, R1–R3).
+  app.get('/api/orgs/:orgId/search', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const requested = Number(c.req.query('limit') ?? SEARCH_DEFAULT_LIMIT);
+    const limit = Number.isInteger(requested)
+      ? Math.min(SEARCH_MAX_LIMIT, Math.max(1, requested))
+      : SEARCH_DEFAULT_LIMIT;
+    return c.json(
+      await searchOrg(db, {
+        orgId,
+        memberId: member.id,
+        query: c.req.query('q') ?? '',
+        limit,
+      }),
+    );
+  });
   app.post('/api/orgs/:orgId/dms', async (c) => {
     const orgId = c.req.param('orgId');
     const member = await requireOrg(orgId, c.get('session').user.id);
@@ -1432,17 +2116,75 @@ export function createApp({
     const orgId = c.req.param('orgId');
     const member = await requireOrg(orgId, c.get('session').user.id);
     const agents = await engine.listAgents(orgId);
+    const userId = c.get('session').user.id;
     const visibleAgents = await Promise.all(
       agents.map(async (agent) => {
-        const taskId = agent.activity.taskId;
-        if (!taskId || (await canMemberSeeTask(orgId, taskId, member.id)))
-          return agent;
-        const activity = { ...agent.activity };
-        delete activity.taskId;
-        return { ...agent, activity };
+        const { taskId, channelId } = agent.activity;
+        const task =
+          !taskId || (await canMemberSeeTask(orgId, taskId, member.id));
+        const channel =
+          !channelId ||
+          (await requireChannel(orgId, channelId, userId).then(
+            () => true,
+            () => false,
+          ));
+        if (task && channel) return agent;
+        return {
+          ...agent,
+          activity: redactActivity(agent.activity, { task, channel }),
+        };
       }),
     );
-    return c.json({ agents: visibleAgents });
+    return c.json({
+      agents: visibleAgents.map((agent) => ({
+        ...agent,
+        canManage: canManageAgent(member, orgId, {
+          orgId,
+          ownerMemberId: agent.ownerMemberId,
+        }),
+      })),
+    });
+  });
+  app.patch('/api/orgs/:orgId/agents/:agentId/owner', async (c) => {
+    const { orgId, agentId } = c.req.param();
+    await requireOwner(orgId, c.get('session').user.id);
+    const body = (await c.req.json().catch(() => null)) as {
+      ownerMemberId?: unknown;
+    } | null;
+    const ownerMemberId = body?.ownerMemberId;
+    if (ownerMemberId !== null && typeof ownerMemberId !== 'string')
+      throw new HttpError(
+        400,
+        'invalid_body',
+        'ownerMemberId must be a member id or null',
+      );
+    if (typeof ownerMemberId === 'string') {
+      const [member] = await db
+        .select({ id: schema.members.id })
+        .from(schema.members)
+        .where(
+          and(
+            eq(schema.members.id, ownerMemberId),
+            eq(schema.members.orgId, orgId),
+          ),
+        );
+      if (!member)
+        throw new HttpError(
+          400,
+          'invalid_owner',
+          'Owner must be a member of this organization',
+        );
+    }
+    const [updated] = await db
+      .update(schema.agents)
+      .set({ ownerMemberId })
+      .where(and(eq(schema.agents.id, agentId), eq(schema.agents.orgId, orgId)))
+      .returning({
+        id: schema.agents.id,
+        ownerMemberId: schema.agents.ownerMemberId,
+      });
+    if (!updated) throw new HttpError(404, 'not_found', 'Agent not found');
+    return c.json({ agent: updated });
   });
   app.get('/api/orgs/:orgId/agents/:agentId/dms', async (c) => {
     const { orgId, agentId } = c.req.param();
@@ -1451,7 +2193,7 @@ export function createApp({
   });
   app.post('/api/orgs/:orgId/agents', async (c) => {
     const orgId = c.req.param('orgId');
-    await requireOwner(orgId, c.get('session').user.id);
+    const creator = await requireOwner(orgId, c.get('session').user.id);
     const input = agentCreateInput.safeParse(
       await c.req.json().catch(() => null),
     );
@@ -1468,11 +2210,18 @@ export function createApp({
     });
     for (const channelId of new Set(input.data.channelIds ?? []))
       await publishTeamEvent({ type: 'channel.members', orgId, channelId });
-    return c.json({ agent }, 201);
+    await db
+      .update(schema.agents)
+      .set({ ownerMemberId: creator.id })
+      .where(eq(schema.agents.id, agent.id));
+    return c.json(
+      { agent: { ...agent, ownerMemberId: creator.id, canManage: true } },
+      201,
+    );
   });
   app.patch('/api/orgs/:orgId/agents/:agentId', async (c) => {
-    const orgId = c.req.param('orgId');
-    await requireOwner(orgId, c.get('session').user.id);
+    const { orgId, agentId } = c.req.param();
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
     const patch = agentPatchInput.safeParse(
       await c.req.json().catch(() => null),
     );
@@ -1520,7 +2269,7 @@ export function createApp({
   });
   app.patch('/api/orgs/:orgId/agents/:agentId/memory', async (c) => {
     const { orgId, agentId } = c.req.param();
-    await requireOwner(orgId, c.get('session').user.id);
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
     const parsed = memoryInput.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success)
       throw new HttpError(400, 'invalid_body', 'Invalid memory');
@@ -1540,8 +2289,8 @@ export function createApp({
     return c.json({ agentId: agent.id, memory: agent.memory });
   });
   app.delete('/api/orgs/:orgId/agents/:agentId', async (c) => {
-    const orgId = c.req.param('orgId');
-    await requireOwner(orgId, c.get('session').user.id);
+    const { orgId, agentId } = c.req.param();
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
     const doomed = screen
       ? (
           await db
@@ -1843,40 +2592,74 @@ export function createApp({
   app.get('/api/orgs/:orgId/routines', async (c) => {
     const orgId = c.req.param('orgId');
     await requireOrg(orgId, c.get('session').user.id);
-    return c.json({ routines: (await engine.listRoutines(orgId)).map(safeRoutineDto) });
+    return c.json({
+      routines: (await engine.listRoutines(orgId)).map(safeRoutineDto),
+    });
   });
   app.post('/api/orgs/:orgId/routines', async (c) => {
     const orgId = c.req.param('orgId');
     const member = await requireOwner(orgId, c.get('session').user.id);
-    const body = routineCreateInput.safeParse(await c.req.json().catch(() => null));
-    if (!body.success) throw new HttpError(400, 'invalid_body', 'Invalid routine');
-    const input = Object.fromEntries(Object.entries(body.data).filter(([, value]) => value !== undefined)) as Omit<import('@agents-yard/engine').RoutineCreate, 'createdByMemberId'>;
+    const body = routineCreateInput.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid routine');
+    const input = Object.fromEntries(
+      Object.entries(body.data).filter(([, value]) => value !== undefined),
+    ) as Omit<import('@agents-yard/engine').RoutineCreate, 'createdByMemberId'>;
     const id = newId();
-    const webhookSecret = input.scheduleKind === 'webhook' ? randomBytes(32).toString('base64url') : undefined;
+    const webhookSecret =
+      input.scheduleKind === 'webhook'
+        ? randomBytes(32).toString('base64url')
+        : undefined;
     const secretCiphertext = webhookSecret
-      ? encryptSecret(webhookSecret, process.env.SECRETS_KEY, { orgId, table: 'routines', recordId: id, field: 'secret_ciphertext' })
+      ? encryptSecret(webhookSecret, process.env.SECRETS_KEY, {
+          orgId,
+          table: 'routines',
+          recordId: id,
+          field: 'secret_ciphertext',
+        })
       : undefined;
     const routine = await engine.createRoutine({
-      ...input, id, createdByMemberId: member.id,
+      ...input,
+      id,
+      createdByMemberId: member.id,
       ...(secretCiphertext ? { secretCiphertext } : {}),
     });
     await publishRoutineUpdated(orgId, routine.id);
-    return c.json({ routine: safeRoutineDto(routine), ...(webhookSecret ? { webhookSecret } : {}) }, 201);
+    return c.json(
+      {
+        routine: safeRoutineDto(routine),
+        ...(webhookSecret ? { webhookSecret } : {}),
+      },
+      201,
+    );
   });
   app.get('/api/orgs/:orgId/routines/:routineId', async (c) => {
     const orgId = c.req.param('orgId');
     await requireOrg(orgId, c.get('session').user.id);
-    const routine = (await engine.listRoutines(orgId)).find(({ id }) => id === c.req.param('routineId'));
+    const routine = (await engine.listRoutines(orgId)).find(
+      ({ id }) => id === c.req.param('routineId'),
+    );
     if (!routine) throw new HttpError(404, 'not_found', 'Routine not found');
     return c.json({ routine: safeRoutineDto(routine) });
   });
   app.patch('/api/orgs/:orgId/routines/:routineId', async (c) => {
     const orgId = c.req.param('orgId');
     await requireOwner(orgId, c.get('session').user.id);
-    const body = routinePatchInput.safeParse(await c.req.json().catch(() => null));
-    if (!body.success) throw new HttpError(400, 'invalid_body', 'Invalid routine');
-    const patch = Object.fromEntries(Object.entries(body.data).filter(([, value]) => value !== undefined)) as Parameters<typeof engine.updateRoutine>[2];
-    const routine = await engine.updateRoutine(orgId, c.req.param('routineId'), patch);
+    const body = routinePatchInput.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!body.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid routine');
+    const patch = Object.fromEntries(
+      Object.entries(body.data).filter(([, value]) => value !== undefined),
+    ) as Parameters<typeof engine.updateRoutine>[2];
+    const routine = await engine.updateRoutine(
+      orgId,
+      c.req.param('routineId'),
+      patch,
+    );
     if (!routine) throw new HttpError(404, 'not_found', 'Routine not found');
     await publishRoutineUpdated(orgId, routine.id);
     return c.json({ routine: safeRoutineDto(routine) });
@@ -1905,43 +2688,115 @@ export function createApp({
   app.post('/api/orgs/:orgId/routines/:routineId/run', async (c) => {
     const orgId = c.req.param('orgId');
     await requireOwner(orgId, c.get('session').user.id);
-    return c.json({ run: await engine.runRoutineNow(orgId, c.req.param('routineId')) }, 202);
+    return c.json(
+      { run: await engine.runRoutineNow(orgId, c.req.param('routineId')) },
+      202,
+    );
   });
   app.get('/api/orgs/:orgId/routines/:routineId/runs', async (c) => {
     const orgId = c.req.param('orgId');
     await requireOrg(orgId, c.get('session').user.id);
     const routineId = c.req.param('routineId');
-    const [routine] = await db.select({ id: schema.routines.id }).from(schema.routines).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt)));
+    const [routine] = await db
+      .select({ id: schema.routines.id })
+      .from(schema.routines)
+      .where(
+        and(
+          eq(schema.routines.id, routineId),
+          eq(schema.routines.orgId, orgId),
+          isNull(schema.routines.deletedAt),
+        ),
+      );
     if (!routine) throw new HttpError(404, 'not_found', 'Routine not found');
-    const runs = await db.select().from(schema.routineRuns).where(and(eq(schema.routineRuns.orgId, orgId), eq(schema.routineRuns.routineId, routineId))).orderBy(desc(schema.routineRuns.createdAt)).limit(100);
+    const runs = await db
+      .select()
+      .from(schema.routineRuns)
+      .where(
+        and(
+          eq(schema.routineRuns.orgId, orgId),
+          eq(schema.routineRuns.routineId, routineId),
+        ),
+      )
+      .orderBy(desc(schema.routineRuns.createdAt))
+      .limit(100);
     return c.json({ runs });
   });
-  app.post('/api/orgs/:orgId/routines/:routineId/webhook-secret/rotate', async (c) => {
-    const orgId = c.req.param('orgId');
-    await requireOwner(orgId, c.get('session').user.id);
-    const routineId = c.req.param('routineId');
-    const [routine] = await db.select().from(schema.routines).where(and(
-      eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt),
-    ));
-    if (!routine) throw new HttpError(404, 'not_found', 'Routine not found');
-    if (routine.scheduleKind !== 'webhook') throw new HttpError(400, 'invalid_routine_kind', 'Only webhook routines have a secret');
-    const webhookSecret = randomBytes(32).toString('base64url');
-    const secretCiphertext = encryptSecret(webhookSecret, process.env.SECRETS_KEY, { orgId, table: 'routines', recordId: routineId, field: 'secret_ciphertext' });
-    await db.update(schema.routines).set({ secretCiphertext, updatedAt: new Date() }).where(and(eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId)));
-    await publishRoutineUpdated(orgId, routineId);
-    return c.json({ webhookSecret });
-  });
+  app.post(
+    '/api/orgs/:orgId/routines/:routineId/webhook-secret/rotate',
+    async (c) => {
+      const orgId = c.req.param('orgId');
+      await requireOwner(orgId, c.get('session').user.id);
+      const routineId = c.req.param('routineId');
+      const [routine] = await db
+        .select()
+        .from(schema.routines)
+        .where(
+          and(
+            eq(schema.routines.id, routineId),
+            eq(schema.routines.orgId, orgId),
+            isNull(schema.routines.deletedAt),
+          ),
+        );
+      if (!routine) throw new HttpError(404, 'not_found', 'Routine not found');
+      if (routine.scheduleKind !== 'webhook')
+        throw new HttpError(
+          400,
+          'invalid_routine_kind',
+          'Only webhook routines have a secret',
+        );
+      const webhookSecret = randomBytes(32).toString('base64url');
+      const secretCiphertext = encryptSecret(
+        webhookSecret,
+        process.env.SECRETS_KEY,
+        {
+          orgId,
+          table: 'routines',
+          recordId: routineId,
+          field: 'secret_ciphertext',
+        },
+      );
+      await db
+        .update(schema.routines)
+        .set({ secretCiphertext, updatedAt: new Date() })
+        .where(
+          and(
+            eq(schema.routines.id, routineId),
+            eq(schema.routines.orgId, orgId),
+          ),
+        );
+      await publishRoutineUpdated(orgId, routineId);
+      return c.json({ webhookSecret });
+    },
+  );
   app.get('/api/orgs/:orgId/routines/:routineId/deliveries', async (c) => {
     const orgId = c.req.param('orgId');
     await requireOrg(orgId, c.get('session').user.id);
     const routineId = c.req.param('routineId');
-    const [routine] = await db.select({ id: schema.routines.id }).from(schema.routines).where(and(
-      eq(schema.routines.id, routineId), eq(schema.routines.orgId, orgId), isNull(schema.routines.deletedAt),
-    ));
+    const [routine] = await db
+      .select({ id: schema.routines.id })
+      .from(schema.routines)
+      .where(
+        and(
+          eq(schema.routines.id, routineId),
+          eq(schema.routines.orgId, orgId),
+          isNull(schema.routines.deletedAt),
+        ),
+      );
     if (!routine) throw new HttpError(404, 'not_found', 'Routine not found');
-    const deliveries = await db.select().from(schema.webhookDeliveries).where(and(
-      eq(schema.webhookDeliveries.orgId, orgId), eq(schema.webhookDeliveries.routineId, routineId),
-    )).orderBy(desc(schema.webhookDeliveries.receivedAt), desc(schema.webhookDeliveries.id)).limit(50);
+    const deliveries = await db
+      .select()
+      .from(schema.webhookDeliveries)
+      .where(
+        and(
+          eq(schema.webhookDeliveries.orgId, orgId),
+          eq(schema.webhookDeliveries.routineId, routineId),
+        ),
+      )
+      .orderBy(
+        desc(schema.webhookDeliveries.receivedAt),
+        desc(schema.webhookDeliveries.id),
+      )
+      .limit(50);
     return c.json({ deliveries });
   });
   app.get('/api/orgs/:orgId/tasks', async (c) => {
@@ -1986,6 +2841,15 @@ export function createApp({
         : {}),
     });
     return c.json({ tasks });
+  });
+  app.get('/api/orgs/:orgId/tasks/:taskId/rehearsal', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const task = await engine.loadTask(orgId, c.req.param('taskId'));
+    await requireVisibleTask(orgId, task, member.id);
+    return c.json({
+      writes: await engine.getRehearsalReport(orgId, { taskId: task.id }),
+    });
   });
   app.get('/api/orgs/:orgId/tasks/:taskId', async (c) => {
     const orgId = c.req.param('orgId');
@@ -2236,11 +3100,19 @@ export function createApp({
       title: body.data.title,
       criteria: body.data.criteria,
       assignee: body.data.assignee,
-      ...(body.data.dueAt !== undefined ? { dueAt: body.data.dueAt ? new Date(body.data.dueAt) : null } : {}),
-      ...(body.data.reminderOffsetMinutes !== undefined ? { reminderOffsetMinutes: body.data.reminderOffsetMinutes } : {}),
+      ...(body.data.dueAt !== undefined
+        ? { dueAt: body.data.dueAt ? new Date(body.data.dueAt) : null }
+        : {}),
+      ...(body.data.reminderOffsetMinutes !== undefined
+        ? { reminderOffsetMinutes: body.data.reminderOffsetMinutes }
+        : {}),
       ...(body.data.followUp ? { followUp: body.data.followUp } : {}),
-      ...(body.data.followUpInterval ? { followUpInterval: body.data.followUpInterval } : {}),
-      ...(body.data.channelDisplay ? { channelDisplay: body.data.channelDisplay } : {}),
+      ...(body.data.followUpInterval
+        ? { followUpInterval: body.data.followUpInterval }
+        : {}),
+      ...(body.data.channelDisplay
+        ? { channelDisplay: body.data.channelDisplay }
+        : {}),
       ...(body.data.originChannelId
         ? { originChannelId: body.data.originChannelId }
         : {}),
@@ -2250,6 +3122,7 @@ export function createApp({
       ...(body.data.parentTaskId
         ? { parentTaskId: body.data.parentTaskId }
         : {}),
+      ...(body.data.rehearsal ? { rehearsal: true } : {}),
       ...(body.data.subtasks
         ? {
             subtasks: body.data.subtasks.map((subtask) => ({
@@ -2358,8 +3231,12 @@ export function createApp({
       taskId: c.req.param('taskId'),
       memberId: member.id,
       patch: {
-        ...(body.data.dueAt !== undefined ? { dueAt: body.data.dueAt ? new Date(body.data.dueAt) : null } : {}),
-        ...(body.data.reminderOffsetMinutes !== undefined ? { reminderOffsetMinutes: body.data.reminderOffsetMinutes } : {}),
+        ...(body.data.dueAt !== undefined
+          ? { dueAt: body.data.dueAt ? new Date(body.data.dueAt) : null }
+          : {}),
+        ...(body.data.reminderOffsetMinutes !== undefined
+          ? { reminderOffsetMinutes: body.data.reminderOffsetMinutes }
+          : {}),
         ...(body.data.title !== undefined ? { title: body.data.title } : {}),
         ...(body.data.description !== undefined
           ? { description: body.data.description }
@@ -2416,6 +3293,135 @@ export function createApp({
     });
     return c.json({ task });
   });
+  // Passo 12 · 24: conversas entre agentes do canal.
+  app.get('/api/orgs/:orgId/channels/:channelId/conversations', async (c) => {
+    const orgId = c.req.param('orgId');
+    const channelId = c.req.param('channelId');
+    await requireChannel(orgId, channelId, c.get('session').user.id);
+    return c.json({
+      conversations: await engine.listConversations(orgId, channelId, 50),
+    });
+  });
+  app.post('/api/orgs/:orgId/conversations/:conversationId/stop', async (c) => {
+    const orgId = c.req.param('orgId');
+    const conversationId = c.req.param('conversationId');
+    await requireOrg(orgId, c.get('session').user.id);
+    const [row] = await db
+      .select({ channelId: schema.conversations.channelId })
+      .from(schema.conversations)
+      .where(
+        and(
+          eq(schema.conversations.orgId, orgId),
+          eq(schema.conversations.id, conversationId),
+        ),
+      );
+    if (!row) throw new HttpError(404, 'not_found', 'Conversation not found');
+    await requireChannel(orgId, row.channelId, c.get('session').user.id);
+    const result = await engine.stopConversation({ orgId, conversationId });
+    if (!result.ok) {
+      if (result.code === 'not_found')
+        throw new HttpError(404, 'not_found', 'Conversation not found');
+      throw new HttpError(
+        409,
+        'conversation_not_active',
+        'Conversation is not active',
+      );
+    }
+    return c.json({ conversation: result.conversation });
+  });
+  // Passo 12 · 04: a falha de run do canal pode ser reexecutada e tem log (erro e passos de erro).
+  const requireRunInChannel = async (
+    orgId: string,
+    runId: string,
+    userId: string,
+  ) => {
+    const [run] = await db
+      .select({
+        id: schema.agentRuns.id,
+        status: schema.agentRuns.status,
+        channelId: schema.agentRuns.channelId,
+      })
+      .from(schema.agentRuns)
+      .where(
+        and(eq(schema.agentRuns.orgId, orgId), eq(schema.agentRuns.id, runId)),
+      );
+    if (!run?.channelId) throw new HttpError(404, 'not_found', 'Run not found');
+    const { member } = await requireChannel(orgId, run.channelId, userId);
+    return { run, member };
+  };
+
+  app.post('/api/orgs/:orgId/runs/:runId/retry', async (c) => {
+    const orgId = c.req.param('orgId');
+    const runId = c.req.param('runId');
+    const { member } = await requireRunInChannel(
+      orgId,
+      runId,
+      c.get('session').user.id,
+    );
+    const result = await engine.retryRun(runId, { memberId: member.id });
+    if (!result.ok) {
+      if (result.code === 'not_found')
+        throw new HttpError(404, 'not_found', 'Run not found');
+      if (result.code === 'not_failed')
+        throw new HttpError(409, 'run_not_failed', 'Run did not fail');
+      if (result.code === 'task_not_blocked')
+        throw new HttpError(
+          409,
+          'task_not_blocked',
+          'The task is no longer blocked by this run',
+        );
+      if (result.code === 'parent_not_waiting')
+        throw new HttpError(
+          409,
+          'parent_not_waiting',
+          'The parent run is no longer waiting for this delegation',
+        );
+      throw new HttpError(409, 'task_run', 'Task runs cannot be retried here');
+    }
+    return c.json({ run: { id: runId, status: 'queued' } });
+  });
+
+  app.get('/api/orgs/:orgId/runs/:runId/log', async (c) => {
+    const orgId = c.req.param('orgId');
+    const runId = c.req.param('runId');
+    await requireRunInChannel(orgId, runId, c.get('session').user.id);
+    const [run] = await db
+      .select({
+        errorCode: schema.agentRuns.errorCode,
+        errorMessage: schema.agentRuns.errorMessage,
+        transcript: schema.agentRuns.transcript,
+      })
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, runId));
+    const errorSteps = await db
+      .select({
+        seq: schema.agentRunSteps.seq,
+        data: schema.agentRunSteps.data,
+      })
+      .from(schema.agentRunSteps)
+      .where(
+        and(
+          eq(schema.agentRunSteps.runId, runId),
+          eq(schema.agentRunSteps.kind, 'error'),
+        ),
+      )
+      .orderBy(asc(schema.agentRunSteps.seq));
+    return c.json({
+      errorCode: run?.errorCode ?? null,
+      errorMessage: run?.errorMessage ?? null,
+      steps: errorSteps.map(({ seq, data }) => {
+        const failure = (data ?? {}) as Record<string, unknown>;
+        return {
+          seq,
+          code: typeof failure.code === 'string' ? failure.code : null,
+          message: typeof failure.message === 'string' ? failure.message : null,
+          retryable: failure.retryable === true,
+        };
+      }),
+      transcript: runLogTranscript(run?.transcript),
+    });
+  });
+
   app.get('/api/orgs/:orgId/channels/:channelId/messages', async (c) => {
     const orgId = c.req.param('orgId');
     const channelId = c.req.param('channelId');
@@ -2713,6 +3719,9 @@ export function createApp({
         title: row.title,
         detail: row.detail,
         ...(await approvalToolFields(db, row)),
+        directory: row.directory,
+        reason: row.reason,
+        risk: row.risk as 'low' | 'medium' | 'high' | null,
         status: row.status,
         decidedBy: row.decidedByMemberId
           ? { id: row.decidedByMemberId, name: memberName ?? '' }
@@ -2744,11 +3753,52 @@ export function createApp({
       questions,
     });
   });
-  app.post('/api/orgs/:orgId/approvals/:approvalId/decision', async (c) => {
-    if (!engine.gateway)
-      throw new HttpError(500, 'internal_error', 'Gateway unavailable');
+  // Pedidos pendentes para a paleta ⌘K (docs/specs/passo-12/11-paleta-de-comandos.md, R4).
+  app.get('/api/orgs/:orgId/approvals/pending', async (c) => {
     const orgId = c.req.param('orgId');
     const member = await requireOrg(orgId, c.get('session').user.id);
+    // GUI-68: aprovações de workflow entram na mesma lista, com `kind: 'workflow'`.
+    const workflowApprovals = (
+      await engine.listPendingWorkflowApprovals(orgId, member)
+    ).map((approval) => ({
+      kind: 'workflow' as const,
+      id: approval.id,
+      channelId: null,
+      agent: null,
+      title: approval.title,
+      detail: approval.detail,
+      risk: null,
+      expiresAt: approval.expiresAt,
+      workflow: approval.workflow,
+    }));
+    return c.json({
+      approvals: [
+        ...(await pendingApprovalsFor(db, { orgId, member })),
+        ...workflowApprovals,
+      ],
+    });
+  });
+  app.post('/api/orgs/:orgId/approvals/:approvalId/decision', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    // GUI-68: Aprovação humana de workflow usa a mesma rota; o id é o do passo.
+    if (await engine.isWorkflowApproval(orgId, c.req.param('approvalId'))) {
+      const parsed = z
+        .object({ decision: z.enum(['approve', 'deny']) })
+        .strict()
+        .safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success)
+        throw new HttpError(400, 'invalid_body', 'Invalid decision');
+      const approval = await engine.decideWorkflowApproval({
+        orgId,
+        approvalId: c.req.param('approvalId'),
+        member,
+        decision: parsed.data.decision,
+      });
+      return c.json({ approval });
+    }
+    if (!engine.gateway)
+      throw new HttpError(500, 'internal_error', 'Gateway unavailable');
     const body = z
       .object({
         decision: z.enum(['approve', 'deny']),
@@ -2780,7 +3830,7 @@ export function createApp({
   // Registros estruturados (docs/specs/registros-por-agente R9): só o dono lê e apaga.
   app.get('/api/orgs/:orgId/agents/:agentId/collections', async (c) => {
     const { orgId, agentId } = c.req.param();
-    await requireOwner(orgId, c.get('session').user.id);
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
     return c.json({
       collections: await engine.listAgentCollections(orgId, agentId),
     });
@@ -2789,7 +3839,7 @@ export function createApp({
     '/api/orgs/:orgId/agents/:agentId/collections/:name/records',
     async (c) => {
       const { orgId, agentId, name } = c.req.param();
-      await requireOwner(orgId, c.get('session').user.id);
+      await requireAgentManager(orgId, c.get('session').user.id, agentId);
       const requested = Number(c.req.query('limit') ?? 200);
       const limit = Number.isInteger(requested)
         ? Math.min(200, Math.max(1, requested))
@@ -2803,11 +3853,141 @@ export function createApp({
     '/api/orgs/:orgId/agents/:agentId/records/:recordId',
     async (c) => {
       const { orgId, agentId, recordId } = c.req.param();
-      await requireOwner(orgId, c.get('session').user.id);
+      await requireAgentManager(orgId, c.get('session').user.id, agentId);
       await engine.deleteAgentRecord(orgId, agentId, recordId);
       return c.body(null, 204);
     },
   );
+  // Passo 12 · 13 (GUI-28): "Meu dia". Membro vê o que é dele; só o owner da org pede o time.
+  app.get('/api/orgs/:orgId/my-day', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const scope = c.req.query('scope') ?? 'me';
+    if (scope !== 'me' && scope !== 'team')
+      throw new HttpError(400, 'invalid_query', 'Invalid my-day scope');
+    if (scope === 'team' && member.role !== 'owner')
+      throw new HttpError(
+        403,
+        'not_owner',
+        'Only organization owners can see the team',
+      );
+    return c.json(await loadMyDay(db, { orgId, member, scope }));
+  });
+  app.get('/api/orgs/:orgId/agents/:agentId/goals', async (c) => {
+    const { orgId, agentId } = c.req.param();
+    await requireOrg(orgId, c.get('session').user.id);
+    return c.json({ goals: await listAgentGoals(db, orgId, agentId) });
+  });
+  app.post('/api/orgs/:orgId/agents/:agentId/goals', async (c) => {
+    const { orgId, agentId } = c.req.param();
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
+    const parsed = goalInput.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid goal');
+    const goal = await addAgentGoal(db, orgId, agentId, parsed.data.text);
+    await publishTeamEvent({
+      type: 'agent.goal.updated',
+      orgId,
+      agentId,
+      goalId: goal.id,
+    });
+    return c.json({ goal }, 201);
+  });
+  app.patch('/api/orgs/:orgId/agents/:agentId/goals/:goalId', async (c) => {
+    const { orgId, agentId, goalId } = c.req.param();
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
+    const parsed = goalPatchInput.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!parsed.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid goal');
+    const goal = await updateAgentGoal(db, orgId, agentId, goalId, parsed.data);
+    await publishTeamEvent({
+      type: 'agent.goal.updated',
+      orgId,
+      agentId,
+      goalId,
+    });
+    return c.json({ goal });
+  });
+  app.delete('/api/orgs/:orgId/agents/:agentId/goals/:goalId', async (c) => {
+    const { orgId, agentId, goalId } = c.req.param();
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
+    await removeAgentGoal(db, orgId, agentId, goalId);
+    await publishTeamEvent({
+      type: 'agent.goal.updated',
+      orgId,
+      agentId,
+      goalId,
+    });
+    return c.body(null, 204);
+  });
+  // Passo 12 · 14 (GUI-30): custo vem de `usage_records`; membro vê só os próprios agentes.
+  app.get('/api/orgs/:orgId/costs', async (c) => {
+    const { orgId } = c.req.param();
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const period = c.req.query('period');
+    const from = c.req.query('from');
+    const to = c.req.query('to');
+    const preset = COST_PERIODS.find((p) => p === period);
+    if (period !== undefined && !preset)
+      throw new HttpError(400, 'invalid_range', 'Invalid cost period');
+    const report = await loadCostReport(db, {
+      orgId,
+      viewer: {
+        memberId: member.id,
+        role: member.role === 'owner' ? 'owner' : 'member',
+      },
+      ...(preset ? { period: preset } : {}),
+      ...(from !== undefined ? { from } : {}),
+      ...(to !== undefined ? { to } : {}),
+    });
+    return c.json(report);
+  });
+  app.patch('/api/orgs/:orgId/agents/:agentId/budget', async (c) => {
+    const { orgId, agentId } = c.req.param();
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
+    const parsed = budgetInput.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid budget');
+    const {
+      monthlyBudgetUsd,
+      alertPercent,
+      mode,
+      fallbackModel,
+      runBudgetUsd,
+    } = parsed.data;
+    const budget = await setAgentBudget(db, orgId, agentId, {
+      monthlyBudgetUsd,
+      ...(alertPercent !== undefined ? { alertPercent } : {}),
+      ...(mode !== undefined ? { mode } : {}),
+      ...(fallbackModel !== undefined ? { fallbackModel } : {}),
+      ...(runBudgetUsd !== undefined ? { runBudgetUsd } : {}),
+    });
+    await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+    return c.json({ budget });
+  });
+  // Passo 12 · 20 (R8): tira a pausa do orçamento; quem gerencia o agente.
+  app.post('/api/orgs/:orgId/agents/:agentId/budget/resume', async (c) => {
+    const { orgId, agentId } = c.req.param();
+    await requireAgentManager(orgId, c.get('session').user.id, agentId);
+    if (!(await resumeAgentBudget(db, orgId, agentId)))
+      throw new HttpError(404, 'not_found', 'Agent not found');
+    await publishTeamEvent({ type: 'agent.updated', orgId, agentId });
+    return c.body(null, 204);
+  });
+  // Passo 12 · 20 (R8): orçamento mensal da org; só owner.
+  app.patch('/api/orgs/:orgId/budget', async (c) => {
+    const { orgId } = c.req.param();
+    await requireOwner(orgId, c.get('session').user.id);
+    const parsed = orgBudgetInput.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!parsed.success)
+      throw new HttpError(400, 'invalid_body', 'Invalid budget');
+    const budget = await setOrgBudget(db, orgId, parsed.data.monthlyBudgetUsd);
+    return c.json({ budget });
+  });
   app.get('/api/orgs/:orgId/agents/:agentId/rules', async (c) => {
     const orgId = c.req.param('orgId');
     const agentId = c.req.param('agentId');
@@ -2965,6 +4145,59 @@ export function createApp({
     });
     return c.body(null, 204);
   });
+  app.get('/api/orgs/:orgId/search/semantic', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const query = z
+      .object({
+        q: z.string().trim().min(2).max(500),
+        limit: z.coerce.number().int().min(1).max(20).default(10),
+        kinds: z
+          .string()
+          .optional()
+          .transform((value) =>
+            value
+              ? value
+                  .split(',')
+                  .map((kind) => kind.trim())
+                  .filter(Boolean)
+              : [],
+          )
+          .pipe(
+            z.array(
+              z.enum(
+                SEMANTIC_KINDS as [SemanticSourceKind, ...SemanticSourceKind[]],
+              ),
+            ),
+          ),
+      })
+      .safeParse(c.req.query());
+    if (!query.success)
+      throw new HttpError(400, 'invalid_query', 'Invalid query');
+    try {
+      const results = await semanticSearch(db, semanticEmbedder, {
+        orgId,
+        viewer: { kind: 'member', memberId: member.id },
+        query: query.data.q,
+        limit: query.data.limit,
+        kinds: query.data.kinds,
+      });
+      return c.json({ embedder: semanticEmbedder.id, results });
+    } catch (error) {
+      if (error instanceof SemanticEmbedderError) {
+        console.error('semantic search embedder failed', {
+          orgId,
+          error: error.causeError,
+        });
+        throw new HttpError(
+          503,
+          'embeddings_unavailable',
+          'Embeddings provider is unavailable',
+        );
+      }
+      throw error;
+    }
+  });
   app.post('/api/orgs/:orgId/questions/:questionId/answer', async (c) => {
     if (!engine.gateway)
       throw new HttpError(500, 'internal_error', 'Gateway unavailable');
@@ -3065,7 +4298,11 @@ export function createApp({
     if (skillBytes > 64 * 1024)
       throw new HttpError(413, 'too_large', 'SKILL.md exceeds 64 KiB');
     if (skillBytes + attachmentBytes > 1024 * 1024)
-      throw new HttpError(413, 'too_large', 'Skill files exceed 1 MiB in total');
+      throw new HttpError(
+        413,
+        'too_large',
+        'Skill files exceed 1 MiB in total',
+      );
   };
   const validateSkillTargets = async (
     orgId: string,
@@ -3408,8 +4645,7 @@ export function createApp({
           and(eq(schema.skills.id, skillId), eq(schema.skills.orgId, orgId)),
         )
         .for('update');
-      if (!existing)
-        throw new HttpError(404, 'not_found', 'Skill not found');
+      if (!existing) throw new HttpError(404, 'not_found', 'Skill not found');
       if (
         body.data.name !== undefined &&
         body.data.name !== existing.name &&
@@ -3430,16 +4666,13 @@ export function createApp({
         nextName,
         nextWhenToUse,
         nextInstructions,
-        existing.scope === 'agents' ? stored?.size ?? 0 : 0,
+        existing.scope === 'agents' ? (stored?.size ?? 0) : 0,
       );
       const [updated] = await tx
         .update(schema.skills)
         .set({ ...body.data, updatedAt: new Date() })
         .where(
-          and(
-            eq(schema.skills.id, skillId),
-            eq(schema.skills.orgId, orgId),
-          ),
+          and(eq(schema.skills.id, skillId), eq(schema.skills.orgId, orgId)),
         )
         .returning({ id: schema.skills.id });
       return updated;
@@ -3531,15 +4764,9 @@ export function createApp({
     await requireOwner(orgId, c.get('session').user.id);
     const rows = await db
       .delete(schema.skills)
-      .where(
-        and(
-          eq(schema.skills.id, skillId),
-          eq(schema.skills.orgId, orgId),
-        ),
-      )
+      .where(and(eq(schema.skills.id, skillId), eq(schema.skills.orgId, orgId)))
       .returning({ id: schema.skills.id });
-    if (!rows.length)
-      throw new HttpError(404, 'not_found', 'Skill not found');
+    if (!rows.length) throw new HttpError(404, 'not_found', 'Skill not found');
     await publishTeamEvent({ type: 'skill.deleted', orgId, skillId });
     return c.body(null, 204);
   });
@@ -3553,11 +4780,7 @@ export function createApp({
       return '';
     });
     if (bodyReadFailed)
-      throw new HttpError(
-        413,
-        'too_large',
-        'Attachment exceeds 10 MiB',
-      );
+      throw new HttpError(413, 'too_large', 'Attachment exceeds 10 MiB');
     let parsedBody: unknown = null;
     try {
       parsedBody = JSON.parse(rawBody);
@@ -4407,12 +5630,18 @@ export function createApp({
               : {}),
           }
         : undefined;
+      const presetForScopes = server.presetKey
+        ? connectorCatalog.find((entry) => entry.key === server.presetKey)
+        : undefined;
       const client = await createAuthorizationUrl(
         metadata,
         redirectUri,
         state,
         verifier,
         fallback,
+        presetForScopes?.kind === 'mcp'
+          ? presetForScopes.oauthScopes
+          : undefined,
       );
       const attemptId = newId();
       await db
@@ -4473,7 +5702,11 @@ export function createApp({
         mcpServerId: id,
       });
       return c.json({ authorizationUrl: client.url });
-    } catch {
+    } catch (error) {
+      console.error('mcp oauth start failed', {
+        mcpServerId: id,
+        error: error instanceof Error ? error.message : String(error),
+      });
       throw new HttpError(
         400,
         'oauth_unavailable',
@@ -4681,7 +5914,11 @@ export function createApp({
         mcpServerId: server.id,
       });
       return oauthPage(c, 'connected', 200);
-    } catch {
+    } catch (error) {
+      console.error('mcp oauth callback failed', {
+        mcpServerId: server.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
       await db
         .update(schema.mcpServers)
         .set({ oauthStatus: 'expired', updatedAt: new Date() })
@@ -5000,6 +6237,7 @@ export function createApp({
             : clis.find((row) => row.presetKey === preset.key);
         return {
           ...preset,
+          setup: presetSetup(preset),
           installed: installed ? { id: installed.id } : null,
           ...(installed && preset.kind === 'mcp'
             ? {
@@ -5028,13 +6266,27 @@ export function createApp({
       }),
     });
   });
+  /** Nome que o runner usa como chave do MCP (letras, números, ponto e hífen): espaços e acentos viram hífen. */
+  const mcpRuntimeName = (value: string): string => {
+    const slug = value
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^A-Za-z0-9.-]+/g, '-')
+      .replace(/^[-.]+|[-.]+$/g, '')
+      .slice(0, 100);
+    return slug && slug.toLowerCase() !== 'yard' ? slug : 'mcp';
+  };
   app.post('/api/orgs/:orgId/connectors/catalog/:key/install', async (c) => {
     const orgId = c.req.param('orgId'),
       key = c.req.param('key');
     await requireOwner(orgId, c.get('session').user.id);
     const preset = connectorCatalog.find((entry) => entry.key === key);
     if (!preset)
-      throw new HttpError(404, 'preset_not_found', 'Connector preset not found');
+      throw new HttpError(
+        404,
+        'preset_not_found',
+        'Connector preset not found',
+      );
     const body = z
       .object({
         authMode: z.enum(['oauth', 'token']).optional(),
@@ -5042,6 +6294,13 @@ export function createApp({
         trusted: z.boolean().optional(),
         name: z.string().trim().min(1).max(100).optional(),
         agentIds: z.array(z.string().min(1).max(100)).max(100).optional(),
+        oauthClient: z
+          .object({
+            clientId: z.string().trim().min(1).max(512),
+            clientSecret: z.string().min(1).max(4096).optional(),
+          })
+          .strict()
+          .optional(),
       })
       .strict()
       .safeParse(await c.req.json().catch(() => null));
@@ -5052,6 +6311,20 @@ export function createApp({
         'Invalid connector installation',
       );
     const input = body.data;
+    // Passo 12 · 18: só presets sem registro dinâmico aceitam (e exigem) um app OAuth próprio.
+    const needsOauthApp = preset.kind === 'mcp' && !!preset.oauthApp;
+    if (input.oauthClient && !needsOauthApp)
+      throw new HttpError(
+        400,
+        'invalid_body',
+        'This preset does not take an OAuth client',
+      );
+    if (needsOauthApp && !input.oauthClient)
+      throw new HttpError(
+        400,
+        'oauth_client_required',
+        'This preset needs the client ID of your own OAuth app',
+      );
     const agentIds = input.agentIds ?? [];
     if (
       new Set(agentIds).size !== agentIds.length ||
@@ -5161,7 +6434,10 @@ export function createApp({
         'Connector preset is already installed',
       );
     const id = newId(),
-      name = input.name ?? preset.name['pt-BR'];
+      name =
+        preset.kind === 'mcp'
+          ? mcpRuntimeName(input.name ?? preset.name['pt-BR'])
+          : (input.name ?? preset.name['pt-BR']);
     if (preset.kind === 'mcp') {
       const auth =
         input.authMode === 'token'
@@ -5200,6 +6476,25 @@ export function createApp({
             url: preset.url ?? null,
             command: preset.command ?? null,
             args: preset.args ?? [],
+            ...(input.oauthClient
+              ? {
+                  oauthClientId: input.oauthClient.clientId,
+                  ...(input.oauthClient.clientSecret
+                    ? {
+                        oauthClientSecretCiphertext: encryptSecret(
+                          input.oauthClient.clientSecret,
+                          process.env.SECRETS_KEY,
+                          {
+                            orgId,
+                            table: 'mcp_servers',
+                            recordId: id,
+                            field: 'oauth_client_secret_ciphertext',
+                          },
+                        ),
+                      }
+                    : {}),
+                }
+              : {}),
             headersCiphertext: encryptFor(
               headers,
               orgId,
@@ -5648,9 +6943,31 @@ export function createApp({
   if (screen)
     registerScreenRoutes(
       app,
-      { db, requireOrg, requireOwner, HttpError, publishTeamEvent },
+      {
+        db,
+        requireOrg,
+        requireOwner,
+        requireAgentManager,
+        HttpError,
+        publishTeamEvent,
+      },
       screen,
     );
+  if (push)
+    registerPushRoutes(app as never, { db, requireOrg, HttpError }, push);
+  registerWhatsappRoutes(
+    app as never,
+    {
+      db,
+      requireOwner,
+      requireOrg,
+      HttpError,
+      publish: publishTeamEvent,
+      embedder: semanticEmbedder,
+    },
+    whatsapp,
+  );
+  registerWorkflowRoutes(app, { engine, requireOrg, requireOwner, HttpError });
   return app;
 }
 

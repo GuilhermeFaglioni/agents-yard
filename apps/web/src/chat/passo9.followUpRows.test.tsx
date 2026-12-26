@@ -1,8 +1,8 @@
 import '../testDom';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { MessageList } from '../components/MessageList';
-import { Harness, T } from '../testShell';
 import { taskFixture } from '../tasks/fixtures';
+import { Harness, T } from '../testShell';
 import { channelReducer, emptyChannelState } from './reducer';
 import { buildRows } from './rows';
 import type {

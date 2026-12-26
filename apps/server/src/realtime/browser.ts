@@ -11,7 +11,12 @@ import type {
   TaskEventDTO,
   TeamDTO,
 } from '@agents-yard/engine';
-import { approvalToolFields, TeamError } from '@agents-yard/engine';
+import {
+  approvalToolFields,
+  loadConversation,
+  redactActivity,
+  TeamError,
+} from '@agents-yard/engine';
 import { and, eq } from 'drizzle-orm';
 import type { createAuth } from '../auth';
 import { createMemoryEventBus, type EventBus } from './events';
@@ -463,17 +468,17 @@ export function createBrowserRealtime({
   ) => {
     for (const connection of sockets) {
       if (!(await isOrgAuthorized(connection, orgId))) continue;
-      const taskId = agent.activity.taskId;
-      const visible = !taskId || (await canSeeTask(connection, orgId, taskId));
-      const viewerAgent = visible
-        ? agent
-        : {
-            ...agent,
-            activity: {
-              state: agent.activity.state,
-              ...(agent.activity.runId ? { runId: agent.activity.runId } : {}),
-            },
-          };
+      const { taskId, channelId } = agent.activity;
+      const task = !taskId || (await canSeeTask(connection, orgId, taskId));
+      const channel =
+        !channelId || (await isAuthorized(connection, orgId, channelId));
+      const viewerAgent =
+        task && channel
+          ? agent
+          : {
+              ...agent,
+              activity: redactActivity(agent.activity, { task, channel }),
+            };
       const payload =
         type === 'agent.activity'
           ? {
@@ -620,6 +625,31 @@ export function createBrowserRealtime({
               type: reference.type,
               agentId: reference.agentId,
               ruleId: reference.ruleId,
+            }),
+          ),
+        );
+        return;
+      }
+      if (reference.type === 'whatsapp.updated') {
+        // WhatsApp é o número pessoal do dono: o aviso vai só para donos e leva só ids.
+        await enqueue(`org:${reference.orgId}`, async () =>
+          sendToOwners(reference.orgId, async () =>
+            JSON.stringify({
+              type: reference.type,
+              conversationId: reference.conversationId,
+            }),
+          ),
+        );
+        return;
+      }
+      if (reference.type === 'agent.goal.updated') {
+        // GUI-29: só ids; a web revalida os objetivos do agente
+        await enqueue(`org:${reference.orgId}`, async () =>
+          sendToOrg(reference.orgId, async () =>
+            JSON.stringify({
+              type: reference.type,
+              agentId: reference.agentId,
+              goalId: reference.goalId,
             }),
           ),
         );
@@ -854,6 +884,9 @@ export function createBrowserRealtime({
                 title: approval.title,
                 detail: approval.detail,
                 ...(await approvalToolFields(db, approval)),
+                directory: approval.directory,
+                reason: approval.reason,
+                risk: approval.risk as 'low' | 'medium' | 'high' | null,
                 status: approval.status,
                 decidedBy: approval.decidedByMemberId
                   ? {
@@ -930,7 +963,18 @@ export function createBrowserRealtime({
               type: reference.type,
               run: await engine.loadRun(reference.runId),
             };
-          else if (
+          else if (reference.type === 'conversation.updated') {
+            const conversation = await ignoreMissing(
+              async () =>
+                (await loadConversation(
+                  db,
+                  reference.orgId,
+                  reference.conversationId,
+                )) ?? undefined,
+            );
+            if (!conversation) return '';
+            event = { type: reference.type, conversation };
+          } else if (
             reference.type === 'channel.created' ||
             reference.type === 'channel.updated'
           ) {
@@ -976,6 +1020,9 @@ export function createBrowserRealtime({
                 title: a.title,
                 detail: a.detail,
                 ...(await approvalToolFields(db, a)),
+                directory: a.directory,
+                reason: a.reason,
+                risk: a.risk as 'low' | 'medium' | 'high' | null,
                 status: a.status,
                 decidedBy: a.decidedByMemberId
                   ? { id: a.decidedByMemberId, name: row.memberName ?? '' }

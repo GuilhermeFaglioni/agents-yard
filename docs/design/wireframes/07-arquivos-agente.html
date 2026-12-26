@@ -733,7 +733,7 @@ $('#tree').addEventListener('click',e=>{const r=e.target.closest('.tr[data-p]');
  if(b){e.stopPropagation();const a=b.dataset.a;if(a==='dl')toast('⭳ Baixando <b>'+esc(n.n)+'</b>…');if(a==='rn'){openFile(n.p);startRename()}if(a==='rm')askDelete(n);return}
  if(n.t==='d'){openSet.has(n.p)?openSet.delete(n.p):openSet.add(n.p);selDir=n.p;renderFs()}else openFile(n.p)});
 function openFile(p){const n=IDX[p];if(!n)return;selFile=p;app.dataset.pg='file';setPanel(true);renderViewer();if(app.dataset.screen==='arquivos')renderFs()}
-function reveal(p){const parts=p.split('/');let key=parts[0]==='workspace'?'workspace':parts[0]+'/'+parts[1];root=parts[0]==='workspace'?'ws':parts[0]==='teams'?'times':'ag';if(root!=='ws')scope[root]=parts[1];
+function reveal(p){const parts=p.split('/');const key=parts[0]==='workspace'?'workspace':parts[0]+'/'+parts[1];root=parts[0]==='workspace'?'ws':parts[0]==='teams'?'times':'ag';if(root!=='ws')scope[root]=parts[1];
  let acc='';parts.slice(0,-1).forEach(s=>{acc+=s+'/';openSet.add(acc)});selDir=null;go('arquivos');openFile(p)}
 const MDS={'README.md':'<h1>Site novo</h1><p>Landing page da campanha de lançamento.</p><h2>Desenvolvimento</h2><ul><li>Instale com <code>bun install</code></li><li>Rode <code>bun dev</code></li></ul><h2>Deploy</h2><p>Todo merge na <code>main</code> publica sozinho.</p>','revisao.md':'<h1>Revisão do README</h1><ul><li>Falta a seção <b>Instalação</b>.</li><li>Incluir o comando de teste.</li><li>Atualizar a versão do Bun.</li></ul>'};
 const TXT={'notas.txt':['Ideias para a campanha:','- vídeo curto de 30s','- depoimento de cliente','- cupom de lançamento'],'package.json':['{','  "name": "site",','  "scripts": { "dev": "bun --watch src/index.ts" },','  "dependencies": { "react": "^19.0.0" }','}']};

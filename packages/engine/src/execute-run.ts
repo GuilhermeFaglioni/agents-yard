@@ -1,7 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Db } from '@agents-yard/db';
 import { newId, resolveTimeZone, schema } from '@agents-yard/db';
-import type { BrainErrorCode } from '@agents-yard/protocol';
 import {
   and,
   asc,
@@ -14,9 +13,30 @@ import {
   or,
   sql,
 } from 'drizzle-orm';
+import {
+  type BudgetMode,
+  type BudgetScope,
+  type BudgetSnapshot,
+  checkRunBudget,
+  exceededBudgetScope,
+  pauseAgentForBudget,
+  pausedInMonth,
+  reserveRunBudget,
+  resumeAgentBudget,
+  settleRunBudget,
+} from './budget';
 import { getUnreadCount } from './channels';
-import { discoverOAuth, refreshOAuthToken } from './mcp-oauth';
+import {
+  type ConversationRef,
+  completeConversationTurn,
+  conversationPromptLines,
+  conversationUpdatedEvent,
+  endConversationForRun,
+  inferConversationDecision,
+} from './conversations';
+import { roundUsd } from './costs';
 import { approvalDeliveryLine } from './gateway/gateway';
+import { discoverOAuth, refreshOAuthToken } from './mcp-oauth';
 import { nextRunHeartbeat } from './run-transition';
 import { buildScreenTurn, formatClock } from './screen';
 import { decryptSecret, encryptSecret } from './secrets';
@@ -26,9 +46,11 @@ import {
   insertTaskEvent,
   lockTaskTreeForRun,
   publishRelatedTaskChanges,
+  publishReopenedTask,
   publishTaskChanges,
   publishTaskCompletionSignal,
   remindOrBlockTaskRun,
+  reopenTaskForRunRetry,
   resumeRejectedTaskRun,
 } from './tasks';
 import type {
@@ -36,6 +58,7 @@ import type {
   BrainTurn,
   EngineDeps,
   EngineEvent,
+  RunFailureCode,
   RunStepEvent,
 } from './types';
 
@@ -71,7 +94,14 @@ type Transcript = {
   }>;
 };
 type UsageEvent = Extract<BrainEvent, { type: 'usage' }>;
-type Failure = { code: BrainErrorCode; message: string; retryable: boolean };
+type Failure = { code: RunFailureCode; message: string; retryable: boolean };
+const budgetFailure = (scope: BudgetScope | null): Failure => ({
+  code: 'budget_exceeded',
+  message: scope
+    ? `Budget exceeded (${scope}); agent paused`
+    : 'Agent is paused by budget',
+  retryable: false,
+});
 type Delivery = {
   id: string;
   kind: 'approval' | 'question' | 'help';
@@ -355,6 +385,8 @@ async function insertUsage(
   agent: AgentRow,
   usageEvents: UsageEvent[],
 ) {
+  // Passo 12 · 20 (R6): acerto da reserva na mesma transação que grava o uso real.
+  await settleRunBudget(tx, run.id);
   if (!usageEvents.length) return;
   await tx.insert(schema.usageRecords).values(
     usageEvents.map((usage) => ({
@@ -383,6 +415,13 @@ async function lockRunBeforeMessage(tx: Tx, run: RunRow) {
   await tx.execute(
     sql`select id from agent_runs where id = ${run.id} for update`,
   );
+}
+
+/** Aborta a transação de `retryRun` quando a run mudou de estado (desfaz a tarefa reaberta). */
+class RetryAborted extends Error {
+  constructor(readonly code: 'not_failed' | 'parent_not_waiting') {
+    super(code);
+  }
 }
 
 const activeRunStatuses = [
@@ -580,7 +619,10 @@ async function collectDeliveries(tx: Tx, runId: string): Promise<Delivery[]> {
     const [org] = await tx
       .select({ timezone: schema.organizations.timezone })
       .from(schema.organizations)
-      .innerJoin(schema.agentRuns, eq(schema.agentRuns.orgId, schema.organizations.id))
+      .innerJoin(
+        schema.agentRuns,
+        eq(schema.agentRuns.orgId, schema.organizations.id),
+      )
       .where(eq(schema.agentRuns.id, runId));
     zone = resolveTimeZone(org?.timezone);
     return zone;
@@ -720,7 +762,7 @@ async function buildContext(
         ? run.turnSeq > 1
           ? run.brainSessionId
           : null
-        : run.reason === 'task'
+        : run.reason === 'task' || run.reason === 'conversation'
           ? run.brainSessionId
           : (run.brainSessionId ??
             doneBefore[0]?.agent_runs.brainSessionId ??
@@ -1200,16 +1242,23 @@ async function buildContext(
           ? `${teamDir}/worktrees/${verifyRootTaskId.slice(0, 12)}`
           : teamDir;
       const [taskChannel] = task.originChannelId
-        ? await db.select({ name: schema.channels.name, kind: schema.channels.kind }).from(schema.channels)
-          .where(eq(schema.channels.id, task.originChannelId)).limit(1)
+        ? await db
+            .select({ name: schema.channels.name, kind: schema.channels.kind })
+            .from(schema.channels)
+            .where(eq(schema.channels.id, task.originChannelId))
+            .limit(1)
         : [];
       taskPromptLines = [
         `Tarefa ${task.id.slice(0, 8)}: ${task.title}`,
         task.description,
         ...(taskChannel && taskChannel.kind !== 'dm'
-          ? [`Canal da tarefa: #${taskChannel.name}. Quando a tarefa pedir para postar ou avisar algo, use esse canal.`]
+          ? [
+              `Canal da tarefa: #${taskChannel.name}. Quando a tarefa pedir para postar ou avisar algo, use esse canal.`,
+            ]
           : []),
-        ...(task.eventContext ? [formatUntrustedExternalContent(task.eventContext)] : []),
+        ...(task.eventContext
+          ? [formatUntrustedExternalContent(task.eventContext)]
+          : []),
         'Critérios de aceite:',
         ...task.criteria.map(({ id, text }) => `[${id}] ${text}`),
         ...(run.reason === 'task'
@@ -1361,7 +1410,11 @@ async function buildContext(
   const generalRule =
     'Responda só à mensagem atual; não comente suas respostas ou silêncios anteriores. Para pedir algo a outro agente use `delegate`; @menção no seu texto não chama ninguém. Se a pessoa pedir para você acionar outro agente ("pede pro X", "pergunta ao X"), use `delegate` em vez de responder você mesmo. Para falar em outro canal ou com alguém diretamente, use `send_message`.';
   const chiefRule =
-    'Se for conversa entre pessoas, chame `stay_silent` e não escreva nada. Se outro agente do elenco é mais adequado, use `delegate`. Senão, faça você mesmo.';
+    'Se for conversa entre pessoas, chame `stay_silent` e não escreva nada. Se outro agente do elenco é mais adequado, use `delegate`. Se pedirem que agentes conversem ou debatam entre si, use `start_conversation` com os participantes e o tema. Senão, faça você mesmo.';
+  const conversationLines =
+    run.reason === 'conversation'
+      ? await conversationPromptLines(db, run.id)
+      : [];
   const promptLines =
     run.reason === 'verify'
       ? [...taskPromptLines, ...taskHistoryLines]
@@ -1374,7 +1427,8 @@ async function buildContext(
           ...(taskPromptLines.length ? taskPromptLines : [currentPrompt]),
           ...taskHistoryLines,
           roster,
-          ...(run.taskId ? [] : [generalRule]),
+          ...(run.taskId || conversationLines.length ? [] : [generalRule]),
+          ...conversationLines,
           ...(run.reason === 'chief' ? [chiefRule] : []),
           ...(childResults.length
             ? [
@@ -1422,7 +1476,10 @@ async function commitFailure({
   retryDelaysMs: number[];
   clock: () => Date;
   gateway: EngineDeps['gateway'];
-  deliveredItemIds: Array<{ id: string; kind: 'approval' | 'question' | 'help' }>;
+  deliveredItemIds: Array<{
+    id: string;
+    kind: 'approval' | 'question' | 'help';
+  }>;
   observedSessionId: string | null;
   sessionPromptHash: string;
   events: EngineDeps['events'];
@@ -1431,6 +1488,7 @@ async function commitFailure({
   let closePublisher: (() => Promise<void>) | undefined;
   let cascadePublisher: (() => Promise<void>) | undefined;
   let taskChange: Awaited<ReturnType<typeof blockTaskForRunFailure>> = null;
+  let conversationEnded: ConversationRef | null = null;
   let rejectedTaskResume: Awaited<ReturnType<typeof resumeRejectedTaskRun>> =
     null;
   const committed = await db.transaction(async (tx) => {
@@ -1525,6 +1583,8 @@ async function commitFailure({
           events,
         );
     }
+    if (!retry && run.reason === 'conversation')
+      conversationEnded = await endConversationForRun(tx, runId, 'turn_failed');
     if (retry) {
       const approvalIds = deliveredItemIds
         .filter((item) => item.kind === 'approval')
@@ -1565,6 +1625,8 @@ async function commitFailure({
   });
   await committed.cascadePublisher?.();
   await closePublisher?.();
+  if (conversationEnded)
+    await events.publish(conversationUpdatedEvent(conversationEnded));
   if (committed.taskChange)
     await publishRelatedTaskChanges(events, committed.taskChange);
   if (committed.createdVerifyRunId)
@@ -1613,6 +1675,7 @@ async function commitTurn({
   finalText,
   clock,
   gateway,
+  inference,
   attempt,
   events,
 }: {
@@ -1630,9 +1693,18 @@ async function commitTurn({
   finalText: string;
   clock: () => Date;
   gateway: EngineDeps['gateway'];
+  inference?: EngineDeps['inference'];
   attempt: number;
   events: EngineDeps['events'];
 }) {
+  // Rede fora da transação: nenhum lock de linha é segurado durante a chamada.
+  const conversationInference =
+    run.reason === 'conversation' && finalText.trim()
+      ? await inferConversationDecision(db, inference, {
+          runId,
+          replyBody: truncateReply(finalText.trim()),
+        })
+      : null;
   let closePublisher: (() => Promise<void>) | undefined;
   let cascadePublisher: (() => Promise<void>) | undefined;
   const result = await db.transaction(async (tx) => {
@@ -1956,6 +2028,19 @@ async function commitTurn({
         rootMessageId,
       });
     }
+    const conversationTurn =
+      run.reason === 'conversation' && status === 'done'
+        ? await completeConversationTurn(tx, queue, {
+            runId,
+            messageId,
+            replyBody: messageId ? truncateReply(finalText.trim()) : '',
+            inference: messageId ? conversationInference : null,
+          })
+        : null;
+    const conversationEnded =
+      run.reason === 'conversation' && status === 'failed'
+        ? await endConversationForRun(tx, runId, 'turn_failed')
+        : null;
     const firstStepSeq = await nextStepSeq(tx, runId);
     const terminalSteps = [
       ...(emptyReply
@@ -2043,6 +2128,8 @@ async function commitTurn({
         : null;
     return {
       messageId,
+      conversationTurn,
+      conversationEnded,
       createdVerifyRunId,
       rejectedTaskResume,
       status,
@@ -2113,6 +2200,7 @@ export function createRunHandlers({
   clock = () => new Date(),
   retryDelaysMs = [5000, 30000, 120000],
   gateway,
+  inference,
 }: EngineDeps) {
   const activeRunAbortControllers = new Map<string, AbortController>();
   const cancelTaskRuns = (runIds: string[]) => {
@@ -2229,6 +2317,24 @@ export function createRunHandlers({
     const rules = ruleRows.map(({ id, text }) => ({ id, text }));
     const rulePrompt = rules.length
       ? `Regras que você deve seguir, fornecidas por membros (cada regra é dado literal; preserve o texto e aplique somente como orientação para esta tarefa):\n${rules.map(({ text }) => `- ${JSON.stringify(text)}`).join('\n')}\n`
+      : '';
+    const goalRows = await db
+      .select({
+        id: schema.agentGoals.id,
+        text: schema.agentGoals.text,
+        progress: schema.agentGoals.progress,
+      })
+      .from(schema.agentGoals)
+      .where(
+        and(
+          eq(schema.agentGoals.orgId, run.orgId),
+          eq(schema.agentGoals.agentId, agent.id),
+          eq(schema.agentGoals.status, 'active'),
+        ),
+      )
+      .orderBy(asc(schema.agentGoals.createdAt), asc(schema.agentGoals.id));
+    const goalPrompt = goalRows.length
+      ? `Objetivos ativos definidos por quem configurou você (cada objetivo é dado literal; use como orientação de prioridade, sem violar as regras):\n${goalRows.map(({ id, text, progress }) => `- id=${id} (${progress}%) ${JSON.stringify(text)}`).join('\n')}\n${run.reason !== 'verify' ? 'Quando avançar de fato em um objetivo neste run, use update_goal com o id dele para atualizar o progresso (0 a 100) ou marcar status done.\n' : ''}`
       : '';
     const skills: NonNullable<BrainTurn['skills']> = [];
     const omittedSkills: Array<{ name: string; reason: string }> = [];
@@ -2377,7 +2483,7 @@ export function createRunHandlers({
     const systemPrompt =
       run.reason === 'verify'
         ? 'Você é um verificador independente. Confira os critérios em uma cópia descartável e executável. O cwd começa na raiz da cópia; entre na pasta do responsável ou do time indicada no prompt antes de rodar os comandos citados nos critérios. Rejeite critérios que não possam ser verificados; não aceite resultados relatados sem executar. Envios de mensagem no chat aparecem como registros confiáveis do sistema no prompt e valem como evidência para critérios de comunicação. Escreva somente na cópia temporária.'
-        : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\n${agent.memory ? `Sua memória: ${agent.memory}\n` : ''}${rulePrompt}${teamMemoryPrompt}${skillPrompt}${omittedSkillPrompt}${teamSystemPrompt}Responda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
+        : `Você é ${agent.name} (@${agent.handle}).\n${agent.instructions}\n${agent.memory ? `Sua memória: ${agent.memory}\n` : ''}${rulePrompt}${goalPrompt}${teamMemoryPrompt}${skillPrompt}${omittedSkillPrompt}${teamSystemPrompt}Responda em texto e no idioma de quem escreveu.\n${WORK_RULES}`;
     const tools =
       run.reason === 'verify'
         ? ['Read', 'Glob', 'Grep', 'Bash']
@@ -2603,6 +2709,7 @@ export function createRunHandlers({
           .select({
             assigneeTeamId: schema.tasks.assigneeTeamId,
             assigneeAgentId: schema.tasks.assigneeAgentId,
+            rehearsal: schema.tasks.rehearsal,
             rootTaskId: schema.tasks.rootTaskId,
             followUp: schema.tasks.followUp,
             followUpInterval: schema.tasks.followUpInterval,
@@ -2983,9 +3090,11 @@ export function createRunHandlers({
       description: tool.description,
       ...(tool.presetKey ? { presetKey: tool.presetKey } : {}),
     }));
+    // Ensaio (GUI-53, R3): nenhum MCP confiável, todo pedido passa pela permissão do gateway.
+    const rehearsal = taskWorkspace?.rehearsal === true;
     const trustedTools = {
       mcpServerIds: linkedMcp
-        .filter(({ server }) => server.trusted)
+        .filter(({ server }) => server.trusted && !rehearsal)
         .map(({ server }) => server.id),
       cliCommands: linkedCli
         .filter(({ tool }) => tool.trusted)
@@ -3103,7 +3212,7 @@ export function createRunHandlers({
         triggerMemberId: trigger.authorMemberId,
         turnSeq: run.turnSeq,
         trustedMcpServers: linkedMcp
-          .filter(({ server }) => server.trusted)
+          .filter(({ server }) => server.trusted && !rehearsal)
           .map(({ server }) => ({ id: server.id, name: server.name })),
         trustedCliCommands: linkedCli
           .filter(({ tool }) => tool.trusted)
@@ -3136,6 +3245,52 @@ export function createRunHandlers({
     let fail: Failure | undefined;
     let lastHeartbeatAt = now.getTime();
     const publish = async (ev: EngineEvent) => events.publish(ev);
+    // Passo 12 · 20 (R1–R5): reserva da run e checagem dos limites antes do turno.
+    const budgetMode = agent.budgetMode as BudgetMode;
+    await reserveRunBudget(db, {
+      orgId: run.orgId,
+      agentId: agent.id,
+      runId,
+      now: clock(),
+    });
+    const budgetCheck = await checkRunBudget(db, {
+      orgId: run.orgId,
+      agentId: agent.id,
+      runId,
+      now: clock(),
+    });
+    let budgetSnapshot: BudgetSnapshot | null = null;
+    let budgetScope: BudgetScope | null = null;
+    let budgetTurnUsd = 0;
+    if (
+      agent.budgetPausedAt &&
+      !pausedInMonth(
+        agent.budgetPausedAt,
+        budgetCheck.snapshot.timezone,
+        clock(),
+      )
+    ) {
+      // Pausa de um mês anterior não vale mais (A7): limpa para o painel e o DTO.
+      await resumeAgentBudget(db, run.orgId, agent.id);
+      await publish({
+        type: 'agent.updated',
+        orgId: run.orgId,
+        agentId: agent.id,
+      });
+    } else if (agent.budgetPausedAt && budgetMode === 'pause')
+      fail = budgetFailure(null);
+    if (!fail && budgetMode === 'pause') {
+      if (budgetCheck.exceeded) {
+        budgetScope = budgetCheck.exceeded;
+        fail = budgetFailure(budgetScope);
+      } else budgetSnapshot = budgetCheck.snapshot;
+    }
+    if (
+      budgetMode === 'switch_model' &&
+      budgetCheck.exceeded &&
+      agent.budgetFallbackModel
+    )
+      turn.agent.model = agent.budgetFallbackModel;
     const publishToolStep = async (
       toolEvent: Extract<BrainEvent, { type: 'tool_call' | 'tool_result' }>,
     ) => {
@@ -3153,7 +3308,7 @@ export function createRunHandlers({
     activeRunAbortControllers.set(runId, runAbortController);
     let sandboxRetried = false;
     try {
-      for (;;) {
+      while (!fail) {
         for await (const ev of brainFor(agent).run(
           turn,
           runAbortController.signal,
@@ -3189,7 +3344,11 @@ export function createRunHandlers({
             fail = ev;
             continue;
           }
-          if (ev.type === 'tool_result' && ev.ok && skillReads.has(ev.toolUseId))
+          if (
+            ev.type === 'tool_result' &&
+            ev.ok &&
+            skillReads.has(ev.toolUseId)
+          )
             ev.output = '[Conteúdo da skill carregado]';
           turnEvents.push(ev);
           if (ev.type === 'tool_call' || ev.type === 'tool_result') {
@@ -3265,7 +3424,20 @@ export function createRunHandlers({
             }
           }
           if (ev.type === 'session') observedSessionId = ev.sessionId;
-          if (ev.type === 'usage') usageEvents.push(ev);
+          if (ev.type === 'usage') {
+            usageEvents.push(ev);
+            if (budgetSnapshot) {
+              // Eventos `usage` são incrementais (cada um vira uma linha de uso).
+              budgetTurnUsd = roundUsd(budgetTurnUsd + ev.costUsd);
+              const scope = exceededBudgetScope(budgetSnapshot, budgetTurnUsd);
+              if (scope) {
+                budgetScope = scope;
+                fail = budgetFailure(scope);
+                runAbortController.abort();
+                break;
+              }
+            }
+          }
         }
         if (
           sandboxRetried ||
@@ -3309,6 +3481,14 @@ export function createRunHandlers({
       { attempt, prompt, events: turnEvents, endedAt },
     ];
     let transitionCommitted = false;
+    const budgetPausedNow = budgetScope
+      ? await pauseAgentForBudget(db, {
+          orgId: run.orgId,
+          agentId: agent.id,
+          scope: budgetScope,
+          now: clock(),
+        })
+      : false;
     if (fail) {
       const failureResult = await commitFailure({
         db,
@@ -3369,6 +3549,7 @@ export function createRunHandlers({
         finalText,
         clock,
         gateway,
+        inference,
         attempt,
         events,
       });
@@ -3395,6 +3576,23 @@ export function createRunHandlers({
             channelId: run.channelId,
             messageId: result.messageId,
             ...(run.taskId ? { taskId: run.taskId } : {}),
+          });
+        if (result.conversationTurn)
+          await publish(
+            conversationUpdatedEvent({
+              orgId: run.orgId,
+              channelId: run.channelId!,
+              conversationId: result.conversationTurn.conversationId,
+            }),
+          );
+        if (result.conversationEnded)
+          await publish(conversationUpdatedEvent(result.conversationEnded));
+        if (result.conversationTurn?.nextRunId)
+          await publish({
+            type: 'run.updated',
+            orgId: run.orgId,
+            channelId: run.channelId,
+            runId: result.conversationTurn.nextRunId,
           });
         if (
           result.messageId &&
@@ -3459,6 +3657,21 @@ export function createRunHandlers({
           });
       }
     }
+    // Acerto também quando a run já tinha mudado de estado e nenhum commit rodou.
+    await settleRunBudget(db, runId);
+    if (budgetPausedNow && budgetScope) {
+      await publish({
+        type: 'agent.updated',
+        orgId: run.orgId,
+        agentId: agent.id,
+      });
+      await publish({
+        type: 'agent.budget_paused',
+        orgId: run.orgId,
+        agentId: agent.id,
+        scope: budgetScope,
+      });
+    }
     if (transitionCommitted)
       await publish({
         type: 'run.updated',
@@ -3510,6 +3723,10 @@ export function createRunHandlers({
           )
           .returning({ id: schema.agentRuns.id });
         if (!rows.length) return null;
+        const conversationEnded =
+          run.reason === 'conversation'
+            ? await endConversationForRun(tx, run.id, 'turn_failed')
+            : null;
         const taskChange = await blockTaskForRunFailure(
           tx,
           run,
@@ -3554,10 +3771,15 @@ export function createRunHandlers({
           taskChange,
           createdVerifyRunId,
           rejectedTaskResume,
+          conversationEnded,
         };
       });
       if (result) {
         count++;
+        if (result.conversationEnded)
+          await events.publish(
+            conversationUpdatedEvent(result.conversationEnded),
+          );
         await cascadePublisher?.();
         await closePublisher?.();
         if (result.taskChange)
@@ -3611,6 +3833,100 @@ export function createRunHandlers({
     }
     return count;
   };
+  /**
+   * Reexecuta a mesma run falha (mesma mensagem de origem). Passo 12 · 05: runs de tarefa e de
+   * verificação reabrem a tarefa bloqueada por `run_failed`; filhas de delegação só com o pai esperando.
+   */
+  const retryRun = async (
+    runId: string,
+    actor: { memberId: string | null } = { memberId: null },
+  ): Promise<
+    | { ok: true }
+    | {
+        ok: false;
+        code:
+          | 'not_found'
+          | 'not_failed'
+          | 'task_run'
+          | 'task_not_blocked'
+          | 'parent_not_waiting';
+      }
+  > => {
+    const [candidate] = await db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, runId));
+    if (!candidate) return { ok: false, code: 'not_found' };
+    if (candidate.status !== 'failed') return { ok: false, code: 'not_failed' };
+    if (
+      candidate.taskId &&
+      candidate.reason !== 'task' &&
+      candidate.reason !== 'verify'
+    )
+      return { ok: false, code: 'task_run' };
+    const result = await db
+      .transaction(async (tx) => {
+        let reopened: Awaited<ReturnType<typeof reopenTaskForRunRetry>> = null;
+        if (candidate.taskId) {
+          reopened = await reopenTaskForRunRetry(tx, candidate, actor.memberId);
+          if (!reopened)
+            return { ok: false as const, code: 'task_not_blocked' as const };
+        }
+        await lockRunBeforeMessage(tx, candidate);
+        if (candidate.parentRunId) {
+          const [parent] = await tx
+            .select({ status: schema.agentRuns.status })
+            .from(schema.agentRuns)
+            .where(eq(schema.agentRuns.id, candidate.parentRunId));
+          if (parent?.status !== 'waiting_agents')
+            throw new RetryAborted('parent_not_waiting');
+        }
+        const [row] = await tx
+          .update(schema.agentRuns)
+          .set({
+            status: 'queued',
+            heartbeatAt: nextRunHeartbeat(clock),
+            turnSeq: sql`${schema.agentRuns.turnSeq} + 1`,
+            attempts: 0,
+            errorCode: null,
+            errorMessage: null,
+            finishedAt: null,
+          })
+          .where(
+            and(
+              eq(schema.agentRuns.id, runId),
+              eq(schema.agentRuns.status, 'failed'),
+            ),
+          )
+          .returning({ turnSeq: schema.agentRuns.turnSeq });
+        if (!row) throw new RetryAborted('not_failed');
+        await queue.enqueue(tx, {
+          name: 'agent_run.execute',
+          payload: { runId },
+          jobKey: `run:${runId}:${row.turnSeq}`,
+          priority: 0,
+        });
+        return { ok: true as const, reopened };
+      })
+      .catch((error: unknown) => {
+        if (error instanceof RetryAborted)
+          return { ok: false as const, code: error.code };
+        throw error;
+      });
+    if (!result.ok) return result;
+    // GUI-29: a interface sai do estado de falha sem esperar o worker.
+    await events.publish({
+      type: 'run.updated',
+      orgId: candidate.orgId,
+      channelId: candidate.channelId,
+      runId,
+      agentId: candidate.agentId,
+    });
+    if (result.reopened)
+      await publishReopenedTask(events, result.reopened, runId);
+    return { ok: true };
+  };
+
   const cancelRun = async (runId: string) => {
     const [candidate] = await db
       .select()
@@ -3652,6 +3968,10 @@ export function createRunHandlers({
           channelId: schema.agentRuns.channelId,
         });
       if (!row) return null;
+      const conversationEnded =
+        candidate.reason === 'conversation'
+          ? await endConversationForRun(tx, runId, 'turn_canceled')
+          : null;
       const taskChange = await blockTaskForRunFailure(
         tx,
         candidate,
@@ -3693,6 +4013,7 @@ export function createRunHandlers({
       );
       return {
         row,
+        conversationEnded,
         resumedParent,
         taskChange,
         createdVerifyRunId,
@@ -3702,6 +4023,8 @@ export function createRunHandlers({
     if (!changed) return false;
     activeRunAbortControllers.get(runId)?.abort();
     await cascadePublisher?.();
+    if (changed.conversationEnded)
+      await events.publish(conversationUpdatedEvent(changed.conversationEnded));
     await closePublisher?.();
     if (changed.taskChange)
       await publishRelatedTaskChanges(events, changed.taskChange);
@@ -3752,5 +4075,11 @@ export function createRunHandlers({
       });
     return true;
   };
-  return { executeRun, recoverStaleRuns, cancelRun, cancelTaskRuns };
+  return {
+    executeRun,
+    recoverStaleRuns,
+    cancelRun,
+    cancelTaskRuns,
+    retryRun,
+  };
 }

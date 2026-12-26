@@ -118,7 +118,7 @@ describe('editar MCP/CLI: draft sincroniza com o DTO salvo', () => {
     fireEvent.change(within(panel).getByLabelText(T('secretValue')), {
       target: { value: 'debug' },
     });
-    fireEvent.click(within(panel).getByText(`＋ ${T('secretAdd')}`));
+    fireEvent.click(within(panel).getByText(T('secretAdd')));
     fireEvent.change(within(panel).getByLabelText(T('secretName')), {
       target: { value: 'NEW_VAR' },
     });
@@ -154,7 +154,7 @@ describe('editar MCP/CLI: draft sincroniza com o DTO salvo', () => {
     fireEvent.change(within(panel).getByLabelText(T('secretValue')), {
       target: { value: 'tok' },
     });
-    fireEvent.click(within(panel).getByText(`＋ ${T('secretAdd')}`));
+    fireEvent.click(within(panel).getByText(T('secretAdd')));
     fireEvent.change(within(panel).getByLabelText(T('secretName')), {
       target: { value: 'NEW_VAR' },
     });
@@ -259,7 +259,7 @@ describe('editar MCP: alternar transporte e autenticação', () => {
     const api = createFakeChat().api;
     const createMcp = mock(api.createMcpServer);
     view({ ...api, createMcpServer: createMcp } as ChatApi, 'mcps');
-    fireEvent.click(await screen.findByText(`＋ ${T('connCustomNew')}`));
+    fireEvent.click(await screen.findByText(T('connCustomNew')));
     const dlg = await screen.findByRole('dialog');
     fireEvent.change(within(dlg).getByLabelText(T('mcpName')), {
       target: { value: 'Linear' },
@@ -305,18 +305,19 @@ describe('CLIs: erro em agents não prende o skeleton', () => {
   });
 });
 
+const Live = ({ api, qc }: { api: ChatApi; qc: QueryClient }) => {
+  void qc;
+  const agents = useQuery({
+    queryKey: agentsKey('o1'),
+    queryFn: () => api.agents('o1'),
+  });
+  const agent = agents.data?.find((a) => a.id === 'a1');
+  return agent ? (
+    <AgentConnectionsTab api={api} orgId="o1" agent={agent} isOwner />
+  ) : null;
+};
+
 describe('AgentConnectionsTab', () => {
-  const Live = ({ api, qc }: { api: ChatApi; qc: QueryClient }) => {
-    void qc;
-    const agents = useQuery({
-      queryKey: agentsKey('o1'),
-      queryFn: () => api.agents('o1'),
-    });
-    const agent = agents.data?.find((a) => a.id === 'a1');
-    return agent ? (
-      <AgentConnectionsTab api={api} orgId="o1" agent={agent} isOwner />
-    ) : null;
-  };
   const mountLive = (api: ChatApi) => {
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false } },

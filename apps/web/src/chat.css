@@ -11,22 +11,25 @@ body,
 }
 body {
   margin: 0;
-  background:
-    radial-gradient(
-      700px 440px at 6% 0%,
-      color-mix(in srgb, var(--ay-accent) 20%, transparent),
-      transparent 70%
-    ),
-    radial-gradient(
-      600px 480px at 96% 60%,
-      color-mix(in srgb, var(--ay-info) 14%, transparent),
-      transparent 70%
-    ),
-    var(--ay-bg);
-  background-attachment: fixed;
+  background: var(--ay-bg);
   color: var(--ay-fg);
   font: var(--ay-text-base) / var(--ay-leading) var(--ay-font-sans);
   -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
+  text-wrap: pretty;
+}
+::selection {
+  background: color-mix(in srgb, var(--ay-accent) 30%, transparent);
+}
+textarea,
+input {
+  caret-color: var(--ay-accent);
+}
+h1,
+h2,
+h3,
+h4 {
+  text-wrap: balance;
 }
 button {
   font: inherit;
@@ -45,12 +48,9 @@ button {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
-.ay-glass {
-  background: var(--ay-glass);
-  backdrop-filter: var(--ay-blur);
-  -webkit-backdrop-filter: var(--ay-blur);
-  border: 1px solid var(--ay-glass-line);
-  box-shadow: var(--ay-shadow-glass);
+.ay-login-card {
+  background: var(--ay-surface);
+  border: 1px solid var(--ay-line);
 }
 /* login */
 .ay-login {
@@ -68,19 +68,19 @@ button {
 }
 .ay-login h1 {
   margin: 0;
-  font-size: 24px;
-  font-weight: 600;
+  font-size: var(--ay-text-xl);
+  font-weight: 700;
 }
 .ay-login label {
   display: grid;
   gap: 5px;
-  font-size: 12.5px;
+  font-size: var(--ay-text-xs);
   font-weight: 600;
   color: var(--ay-fg-muted);
 }
 .ay-error {
   color: var(--ay-danger);
-  font-size: 13px;
+  font-size: var(--ay-text-sm);
   margin: 0;
 }
 .ay-error.ay-page-error {
@@ -94,17 +94,18 @@ button {
 /* mensagens */
 .ay-msg {
   display: flex;
-  gap: 14px;
+  gap: 12px;
   padding: 2px 24px;
+  transition: background var(--ay-dur) var(--ay-ease);
 }
 .ay-msg.first {
-  padding-top: 10px;
+  padding-top: 14px;
 }
 .ay-msg:hover {
-  background: color-mix(in srgb, var(--ay-surface) 40%, transparent);
+  background: var(--ay-surface-2);
 }
 .ay-gutter {
-  width: 48px;
+  width: 40px;
   flex: none;
 }
 .ay-body {
@@ -118,56 +119,51 @@ button {
   flex-wrap: wrap;
 }
 .ay-who b {
-  font-weight: 650;
+  font-weight: 700;
 }
 .ay-who time {
   color: var(--ay-fg-subtle);
-  font-size: 12px;
+  font-size: var(--ay-text-xs);
 }
 .ay-person {
-  width: 48px;
-  height: 48px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   background: hsl(var(--h, 20) var(--ay-avatar-s) var(--ay-avatar-l));
   display: grid;
   place-items: center;
   color: var(--ay-avatar-fg);
   font-weight: 700;
-  font-size: 19px;
+  font-size: var(--ay-text-md);
   flex: none;
 }
 .ay-person.sm {
   width: 24px;
   height: 24px;
-  font-size: 11px;
+  font-size: var(--ay-text-xs);
 }
 .ay-bubble {
-  display: inline-block;
-  background: var(--ay-glass);
-  border: 1px solid var(--ay-glass-line);
-  border-radius: var(--ay-radius-bubble);
-  padding: 9px 14px;
-  margin-top: 3px;
-  max-width: 640px;
-  box-shadow: var(--ay-shadow-glass);
+  display: block;
+  margin: 2px 0 0;
+  max-width: var(--ay-measure);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .ay-text {
-  margin: 3px 0 0;
-  max-width: 660px;
+  margin: 2px 0 0;
+  max-width: var(--ay-measure);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .ay-mention {
   background: var(--ay-accent-soft);
   color: var(--ay-accent-text);
-  padding: 0 5px;
-  border-radius: 5px;
-  font-weight: 600;
+  padding: 0 4px;
+  border-radius: var(--ay-radius-xs);
+  font-weight: 650;
 }
 .ay-msg-status {
-  font-size: 12px;
+  font-size: var(--ay-text-xs);
   color: var(--ay-fg-subtle);
   margin-top: 2px;
 }
@@ -187,16 +183,14 @@ button {
   padding: 0 24px 18px;
 }
 .ay-comp {
-  border: 1px solid var(--ay-glass-line);
-  border-radius: 22px;
-  background: var(--ay-glass);
-  backdrop-filter: var(--ay-blur);
-  -webkit-backdrop-filter: var(--ay-blur);
-  box-shadow: var(--ay-shadow-float);
+  border: 1px solid var(--ay-line-strong);
+  border-radius: var(--ay-radius-lg);
+  background: var(--ay-surface);
   display: flex;
   align-items: flex-end;
   gap: 6px;
-  padding: 8px 10px 8px 16px;
+  padding: 8px 10px 8px 14px;
+  transition: border-color var(--ay-dur) var(--ay-ease);
 }
 .ay-comp:focus-within {
   border-color: var(--ay-accent);
@@ -213,7 +207,9 @@ button {
   color: var(--ay-fg);
   font: inherit;
   padding: 6px 0;
+  min-height: 24px;
   max-height: 160px;
+  field-sizing: content;
 }
 .ay-comp textarea:focus {
   outline: none;
@@ -229,7 +225,7 @@ button {
   border-radius: var(--ay-radius-md);
   max-width: 320px;
   background: var(--ay-surface);
-  border: 1px solid var(--ay-glass-line);
+  border: 1px solid var(--ay-line-strong);
   box-shadow: var(--ay-shadow-float);
   z-index: 5;
 }
@@ -238,7 +234,7 @@ button {
   gap: 10px;
   align-items: center;
   padding: 6px 8px;
-  border-radius: 10px;
+  border-radius: var(--ay-radius-md);
   cursor: pointer;
 }
 .ay-suggest > div[aria-selected="true"] {
@@ -250,11 +246,8 @@ button {
 /* celular: gaveta, superfícies opacas */
 @media (max-width: 767px) {
   .ay-comp,
-  .ay-bubble,
-  .ay-glass {
+  .ay-login-card {
     background: var(--ay-surface);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
   }
   .ay-msg {
     padding-left: 14px;
@@ -269,16 +262,6 @@ button {
     right: 12px;
   }
 }
-@media (prefers-reduced-transparency: reduce) {
-  .ay-card,
-  .ay-comp,
-  .ay-bubble,
-  .ay-glass {
-    background: var(--ay-surface);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   * {
     animation-duration: 0.001ms;
@@ -291,12 +274,12 @@ button {
 .ay-steps {
   margin-top: 4px;
   max-width: 640px;
-  font-size: 13.5px;
+  font-size: var(--ay-text-sm);
   color: var(--ay-fg-muted);
 }
 .ay-steps > summary {
   cursor: pointer;
-  font-size: 12.5px;
+  font-size: var(--ay-text-xs);
   color: var(--ay-fg-subtle);
 }
 .ay-steps ul {
@@ -316,7 +299,7 @@ button {
 }
 .ay-step-text {
   font-family: var(--ay-font-mono, ui-monospace, monospace);
-  font-size: 12.5px;
+  font-size: var(--ay-text-xs);
   overflow-wrap: anywhere;
   min-width: 0;
 }
@@ -344,18 +327,17 @@ button {
 .ay-card {
   margin-top: 8px;
   max-width: 640px;
-  background: var(--ay-glass);
-  border: 1px solid var(--ay-glass-line);
-  border-radius: var(--ay-radius-bubble);
-  padding: 12px 14px;
-  box-shadow: var(--ay-shadow-glass);
+  background: var(--ay-surface);
+  border: 1px solid var(--ay-line-strong);
+  border-radius: var(--ay-radius-lg);
+  padding: 14px 16px;
 }
 .ay-card.pending {
   border-color: var(--ay-warn);
 }
 .ay-card h4 {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--ay-text-base);
   display: flex;
   gap: 6px;
   align-items: center;
@@ -366,10 +348,10 @@ button {
 .ay-card-detail {
   margin: 8px 0 0;
   padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--ay-surface);
+  border-radius: var(--ay-radius-sm);
+  background: var(--ay-surface-2);
   font-family: var(--ay-font-mono, ui-monospace, monospace);
-  font-size: 12.5px;
+  font-size: var(--ay-text-xs);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -381,7 +363,7 @@ button {
 }
 .ay-card-result {
   margin: 8px 0 0;
-  font-size: 13px;
+  font-size: var(--ay-text-sm);
   color: var(--ay-fg-muted);
 }
 .ay-card-input {
@@ -389,7 +371,7 @@ button {
   min-width: 160px;
   min-height: 36px;
   padding: 0 10px;
-  border-radius: 8px;
+  border-radius: var(--ay-radius-sm);
   border: 1px solid var(--ay-line-strong);
   background: var(--ay-surface);
   color: inherit;
@@ -429,14 +411,10 @@ button {
   margin: 0 6px 4px 0;
   padding: 1px 8px;
   border-radius: var(--ay-radius-pill);
-  font-size: 11.5px;
+  font-size: var(--ay-text-xs);
   font-weight: 600;
   color: var(--ay-accent);
   background: var(--ay-accent-soft);
-}
-.ay-error {
-  color: var(--ay-danger);
-  font-size: var(--ay-text-sm);
 }
 .ay-label {
   display: grid;
@@ -475,8 +453,8 @@ button {
   flex: none;
   width: 44px;
   height: 26px;
-  border-radius: 13px;
-  border: 1px solid var(--ay-glass-line);
+  border-radius: var(--ay-radius-md);
+  border: 1px solid var(--ay-line);
   background: var(--ay-surface-3);
 }
 .ay-switch::after {
@@ -488,7 +466,7 @@ button {
   height: 20px;
   border-radius: 50%;
   background: var(--ay-fg);
-  transition: transform 0.15s;
+  transition: transform var(--ay-dur) var(--ay-ease-out);
 }
 .ay-switch[aria-checked="true"] {
   background: var(--ay-accent);
@@ -548,7 +526,7 @@ button {
   font-size: 0.9em;
   background: var(--ay-surface-2);
   border: 1px solid var(--ay-line);
-  border-radius: 5px;
+  border-radius: var(--ay-radius-sm);
   padding: 1px 5px;
 }
 .ay-md pre {
@@ -556,7 +534,7 @@ button {
   padding: 10px 12px;
   background: var(--ay-surface-2);
   border: 1px solid var(--ay-line);
-  border-radius: 8px;
+  border-radius: var(--ay-radius-sm);
   overflow-x: auto;
 }
 .ay-md pre code {
@@ -638,7 +616,7 @@ button {
   padding-left: 8px;
 }
 .ay-verdict {
-  font-size: 11.5px;
+  font-size: var(--ay-text-xs);
   font-weight: 700;
 }
 .ay-verdict[data-verdict="failed"] {
@@ -656,4 +634,191 @@ button {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+/* GUI-25: linha do tempo ao vivo do agente. Cada passo é uma linha de altura fixa (rótulo e resultado
+   na mesma linha), então passos novos e resultados não empurram o que já está na tela. */
+.ay-tl {
+  --ay-tl-row: 28px;
+  --ay-tl-row-media: 88px;
+  margin-top: 4px;
+  max-width: 640px;
+  font-size: var(--ay-text-sm);
+  color: var(--ay-fg-muted);
+}
+.ay-tl-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ay-tl-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--ay-tl-row);
+  padding: 0 4px;
+  min-width: 0;
+}
+.ay-tl-item.media {
+  height: var(--ay-tl-row-media);
+}
+.ay-tl-item.media .ay-evidence-img {
+  height: 64px;
+  width: auto;
+  max-width: 120px;
+  object-fit: cover;
+}
+.ay-tl-item.bad {
+  color: var(--ay-danger);
+}
+.ay-tl-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ay-tl-label code {
+  font-family: var(--ay-font-mono);
+  font-size: var(--ay-text-xs);
+}
+.ay-tl-input {
+  color: var(--ay-fg-subtle);
+}
+.ay-tl-result {
+  flex: 0 1 auto;
+  max-width: 40%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--ay-font-mono);
+  font-size: var(--ay-text-xs);
+  color: var(--ay-fg-subtle);
+}
+.ay-tl-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--ay-ok);
+}
+.ay-tl-item.bad .ay-tl-status {
+  color: var(--ay-danger);
+}
+.ay-tl-text {
+  display: flex;
+  gap: 8px;
+  padding: 4px;
+  color: var(--ay-fg);
+}
+.ay-tl-text p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ay-tl-text svg {
+  flex: none;
+  margin-top: 3px;
+}
+.ay-tl-more,
+.ay-tl-toggle {
+  display: flex;
+  align-items: center;
+  height: var(--ay-tl-row);
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--ay-fg-subtle);
+  font-size: var(--ay-text-xs);
+  cursor: pointer;
+}
+.ay-tl-more:hover,
+.ay-tl-toggle:hover {
+  color: var(--ay-fg);
+}
+.ay-tl-skeleton {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--ay-tl-row);
+  padding: 0 4px;
+}
+.ay-tl-skeleton span {
+  height: 10px;
+  border-radius: var(--ay-radius-sm);
+  background: var(--ay-surface-2);
+  animation: ay-tl-pulse 1.4s var(--ay-ease-in-out) infinite;
+}
+.ay-tl-skeleton span:first-child {
+  width: 14px;
+}
+.ay-tl-skeleton span:last-child {
+  width: 45%;
+}
+.ay-tl-now {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--ay-tl-row);
+  margin: 0;
+  padding: 0 4px;
+  font-size: var(--ay-text-xs);
+  color: var(--ay-fg-subtle);
+}
+.ay-tl-item.entering {
+  animation: ay-tl-in var(--ay-dur) var(--ay-ease-out);
+}
+.ay-tl-text.entering {
+  animation: ay-tl-in var(--ay-dur) var(--ay-ease-out);
+}
+@keyframes ay-tl-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@keyframes ay-tl-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+/* texto sendo escrito: cursor discreto no fim do texto em streaming (na linha do último parágrafo) */
+.ay-text-md[data-streaming] > .ay-md,
+.ay-text-md[data-streaming] > .ay-md > p:last-child {
+  display: inline;
+}
+.ay-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--ay-accent);
+  animation: ay-caret 1s steps(1) infinite;
+}
+@keyframes ay-caret {
+  50% {
+    opacity: 0;
+  }
+}
+/* log da falha: a linha do tempo ocupa a largura do bloco */
+.ay-run-log .ay-tl {
+  margin-top: 0;
+  max-width: none;
+}
+.ay-run-log > p {
+  margin: 0;
+}
+/* GUI-25: movimento reduzido */
+@media (prefers-reduced-motion: reduce) {
+  .ay-tl-item.entering,
+  .ay-tl-text.entering,
+  .ay-tl-skeleton span,
+  .ay-tl-status .ay-step-spin,
+  .ay-tl-now .ay-dots i,
+  .ay-caret {
+    animation: none;
+  }
 }

@@ -117,7 +117,9 @@ describe('A15 · prazo e lembrete no formulário da tarefa', () => {
     type(screen.getByLabelText(T('taskDueDate')), '');
     fireEvent.click(screen.getByRole('button', { name: T('taskSave') }));
     await waitFor(() => expect(onSubmitEdit).toHaveBeenCalled());
-    expect((onSubmitEdit.mock.calls[0]?.[0] as TaskPatch).dueAt).toBeNull();
+    expect(
+      (onSubmitEdit.mock.calls[0]?.[0] as TaskPatch | undefined)?.dueAt,
+    ).toBeNull();
   });
 });
 

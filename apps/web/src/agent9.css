@@ -243,7 +243,114 @@
   margin: 4px 0 8px 52px;
 }
 .ay-hint-sm {
-  font-size: 12px;
-  color: var(--ay-muted, #6b7280);
+  font-size: var(--ay-text-xs);
+  color: var(--ay-fg-muted);
   white-space: nowrap;
+}
+
+/* ===== Objetivos (passo 11) ===== */
+.ay-goals-sub {
+  margin: 0;
+  font-size: var(--ay-text-sm);
+  color: var(--ay-fg-muted);
+}
+.ay-goal {
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+}
+/* A linha de paradas vem de @agents-yard/ui (signage.css); aqui só o lugar dela na linha do objetivo */
+.ay-goal .ay-line {
+  /* linha fixa na 2ª fileira: o botão Remover continua na 1ª, ao lado do progresso */
+  grid-row: 2;
+  grid-column: 1 / -1;
+  margin: 2px 6px 0;
+}
+.ay-goal .ay-rule-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Celular (painel em tela cheia): campo de progresso legível sem zoom e alvos de toque */
+@media (max-width: 767px) {
+  .ay-goal {
+    column-gap: 8px;
+  }
+  .ay-goal-progress {
+    width: 4.75rem;
+    min-height: 40px;
+    font-size: 16px;
+  }
+  .ay-goal > input[type="checkbox"] {
+    width: 22px;
+    height: 22px;
+  }
+}
+.ay-goal.done {
+  opacity: 0.6;
+}
+.ay-goal.done .ay-rule-text {
+  text-decoration: line-through;
+}
+
+.ay-goal-progress {
+  width: 4.5rem;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ===== Conversa entre agentes (passo 12 · 25) ===== */
+.ay-conv {
+  display: grid;
+  gap: var(--ay-space-2);
+  align-self: center;
+  width: min(100%, 560px);
+  margin: var(--ay-space-2) auto;
+  border-left: 3px solid var(--ay-border);
+}
+.ay-conv.active {
+  border-left-color: var(--ay-info);
+}
+.ay-conv.banner {
+  width: 100%;
+  margin: 0;
+  border-radius: 0;
+}
+.ay-conv-hd,
+.ay-conv-ft {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ay-space-2);
+}
+.ay-conv-topic {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ay-conv-obj {
+  margin: 0;
+  font-size: var(--ay-text-sm);
+  color: var(--ay-fg-muted);
+}
+.ay-conv-people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ay-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ay-conv-person {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ay-space-1);
+  font-size: var(--ay-text-xs);
+  color: var(--ay-fg-muted);
+}
+.ay-conv-meta {
+  font-size: var(--ay-text-xs);
+  color: var(--ay-fg-muted);
+}
+.ay-conv-banners {
+  display: grid;
+  gap: 1px;
+  flex: none;
 }

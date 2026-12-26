@@ -125,6 +125,15 @@ describe('indicadores de execução', () => {
     );
     expect(runErrorText('stale', 'en-US')).toBe('The run stopped responding.');
   });
+
+  it('A1 (passo 12 · 20): falha budget_exceeded tem texto próprio', () => {
+    expect(runErrorText('budget_exceeded', 'pt-BR')).toBe(
+      'O orçamento do agente estourou e ele foi pausado.',
+    );
+    expect(runErrorText('budget_exceeded', 'en-US')).toBe(
+      "The agent's budget ran out and it was paused.",
+    );
+  });
 });
 
 describe('redutor: canal e monotonia (achados da revisão)', () => {

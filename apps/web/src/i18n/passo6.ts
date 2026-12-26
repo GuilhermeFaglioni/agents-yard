@@ -5,6 +5,7 @@ const ptBR = {
   settingsAccount: 'Conta',
   settingsWorkspace: 'Workspace',
   settingsTheme: 'Tema',
+  themeSystem: 'Sistema',
   themeLight: 'Claro',
   themeDark: 'Escuro',
   settingsName: 'Nome',
@@ -14,7 +15,7 @@ const ptBR = {
   settingsMembersFailed: 'Não foi possível carregar os membros.',
   dmSection: 'Mensagens diretas',
   dmNew: 'Nova mensagem',
-  dmStart: '＋ Conversar com alguém',
+  dmStart: 'Conversar com alguém',
   dmNewLead:
     'Busque uma pessoa da organização para abrir uma conversa direta. Se já existir, você volta para ela.',
   dmNewSearch: 'Buscar pessoa',
@@ -67,6 +68,7 @@ const enUS: typeof ptBR = {
   settingsAccount: 'Account',
   settingsWorkspace: 'Workspace',
   settingsTheme: 'Theme',
+  themeSystem: 'System',
   themeLight: 'Light',
   themeDark: 'Dark',
   settingsName: 'Name',
@@ -76,7 +78,7 @@ const enUS: typeof ptBR = {
   settingsMembersFailed: 'Could not load members.',
   dmSection: 'Direct messages',
   dmNew: 'New message',
-  dmStart: '＋ Talk to someone',
+  dmStart: 'Talk to someone',
   dmNewLead:
     'Search for someone in the organization to open a direct conversation. If one already exists, you go back to it.',
   dmNewSearch: 'Search people',

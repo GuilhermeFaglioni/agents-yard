@@ -120,7 +120,12 @@ describe('fix-web 6.05: DM agente↔agente', () => {
   it('link "Enviou DM para @revisor" abre a conversa somente leitura no painel, sem navegar', async () => {
     const nav = mock((_: string) => {});
     mount(withStep(), { onOpenChannel: nav });
-    fireEvent.click(await screen.findByText(/Enviou/));
+    // GUI-25 (A8): run terminada fecha a linha do tempo em "N passos"; abre antes de seguir o link
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: T('stepsCount', { count: 1 }),
+      }),
+    );
     fireEvent.click(await screen.findByRole('button', { name: 'revisor' }));
     expect(await screen.findByText('Yardie ↔ Revisor')).toBeTruthy();
     expect(nav).not.toHaveBeenCalled();

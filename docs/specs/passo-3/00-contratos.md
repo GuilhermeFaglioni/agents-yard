@@ -28,6 +28,7 @@ Fonte única das fatias. Mudou algo aqui → atualizar este arquivo no mesmo com
 ## §2 Roteamento (motor, na mesma transação da mensagem)
 
 Para a **mensagem de pessoa** M no canal C:
+
 1. Menções `@handle` de agentes **membros de C** → uma execução para cada (`reason:'mention'`).
 2. Nenhuma menção a agente **e** `C.agents_always_reply` → uma execução do **chefe**
    (`reason:'chief'`): `C.chief_agent_id` se for membro de C; senão o `workspace_bot` da org (que pode
@@ -35,6 +36,9 @@ Para a **mensagem de pessoa** M no canal C:
 3. Senão, ninguém.
 
 Corpos de **mensagens de agente** nunca roteiam por menção. Para delegar, o agente chama a ferramenta
+
+> **Atualização (2026-12-21, passo 12 · 20–25, conversas entre agentes):** Fora de conversa, @menção no texto final de agente continua inerte. Conversas de vários turnos entre agentes usam `start_conversation` com orquestrador no servidor (turnos em `agent_runs.reason = 'conversation'`, `hop` 0, teto por `max_rounds`), `conversation_control`, camada de inferência opcional (`INFERENCE_PROVIDER` etc.), cartão no canal e encerramento pela UI. Ver `docs/specs/passo-12/20-conversas-entre-agentes.md` a `25-conversas-ui.md`.
+
 `delegate`; D1/D2 em `07-delegacao.md` definem validação, execução filha e retorno ao delegante.
 
 `root_message_id` das mensagens de agente = raiz da mensagem-gatilho (ou a própria, se for raiz).
@@ -64,17 +68,42 @@ habilitada independentemente da lista nativa. Paridade Go↔TS testada. Runner v
 ## §6 API (servidor; todas sob sessão; escrita só para `owner` salvo indicação)
 
 DTOs:
+
 ```ts
-AgentDTO  = { id, handle, name, description, instructions, model: string|null,
-              effort: Effort|null, role: 'agent'|'workspace_bot', avatar, machineId, createdAt }
-ChannelDTO = { id, name, topic, chiefAgentId: string|null, agentsAlwaysReply: boolean, createdAt }
-MemberRef  = { kind:'member', id, name } | { kind:'agent', id, handle, name, role }
-RunDTO    += { reason: 'mention'|'chief'|'handoff', parentRunId: string|null, task: string|null }
-RunDTO.status += 'waiting_agents'
-MessageDTO += { rootMessageId: string|null }   // author.kind 'system' já previsto
-StepDTO.kind += 'delegate'                       // agent (handle), task; resumo "Delegou a @x: <task>"
+AgentDTO = {
+  id,
+  handle,
+  name,
+  description,
+  instructions,
+  model: string | null,
+  effort: Effort | null,
+  role: 'agent' | 'workspace_bot',
+  avatar,
+  machineId,
+  createdAt,
+};
+ChannelDTO = {
+  id,
+  name,
+  topic,
+  chiefAgentId: string | null,
+  agentsAlwaysReply: boolean,
+  createdAt,
+};
+MemberRef =
+  { kind: 'member', id, name } | { kind: 'agent', id, handle, name, role };
+RunDTO += {
+  reason: 'mention' | 'chief' | 'handoff',
+  parentRunId: string | null,
+  task: string | null,
+};
+RunDTO.status += 'waiting_agents';
+MessageDTO += { rootMessageId: string | null }; // author.kind 'system' já previsto
+StepDTO.kind += 'delegate'; // agent (handle), task; resumo "Delegou a @x: <task>"
 ```
 Rotas:
+
 - `GET  /api/orgs/:orgId/agents` (qualquer membro) → `AgentDTO[]`
 - `POST /api/orgs/:orgId/agents` → cria (`handle` único; `machineId` default = única máquina da org);
   adiciona ao canal se `channelIds` vier.

@@ -51,11 +51,11 @@ const view = (
   );
 
 describe('navegação lateral agrupada', () => {
-  it('tablist vertical com 5 abas em 3 grupos e sem controle segmentado', () => {
+  it('tablist vertical com 7 abas em 3 grupos (Notificações no Pessoal, passo-12/16; Servidor MCP em Conexões, GUI-46) e sem controle segmentado', () => {
     const { container } = view();
     const list = screen.getByRole('tablist');
     expect(list.getAttribute('aria-orientation')).toBe('vertical');
-    expect(within(list).getAllByRole('tab')).toHaveLength(5);
+    expect(within(list).getAllByRole('tab')).toHaveLength(7);
     for (const g of [
       'settingsGroupPersonal',
       'settingsGroupWorkspace',
@@ -75,7 +75,7 @@ describe('navegação lateral agrupada', () => {
     fireEvent.keyDown(ap, { key: 'ArrowDown' });
     expect(onTab).toHaveBeenLastCalledWith('account');
     fireEvent.keyDown(ap, { key: 'ArrowUp' });
-    expect(onTab).toHaveBeenLastCalledWith('connectors');
+    expect(onTab).toHaveBeenLastCalledWith('mcp');
   });
   it('cabeçalho de seção: h1 com o nome e a descrição', () => {
     view({ tab: 'account' });
@@ -100,7 +100,7 @@ describe('Aparência, Conta e Geral', () => {
     view({ onTheme });
     const group = screen.getByRole('radiogroup', { name: T('settingsTheme') });
     const radios = within(group).getAllByRole('radio');
-    expect(radios).toHaveLength(2);
+    expect(radios).toHaveLength(3); // GUI-35: Sistema, Claro e Escuro;
     expect(
       within(group)
         .getByRole('radio', { name: T('themeDark') })
@@ -148,7 +148,7 @@ describe.each([
     expect(rows.length).toBeGreaterThan(0);
     for (const r of rows) expect(r.getAttribute('tabindex')).toBe('0');
     expect(document.querySelector('.ay-set-thead')).toBeTruthy();
-    expect(screen.getByText(`＋ ${T(newKey)}`)).toBeTruthy();
+    expect(screen.getByText(T(newKey))).toBeTruthy();
   });
   it('Enter abre o painel; Salvar/Descartar só ativos com alteração; fechar pede confirmação', async () => {
     view({ tab });
@@ -184,7 +184,7 @@ describe.each([
   it('não-dono: sem botão primário e painel somente leitura', async () => {
     view({ tab, isOwner: false });
     const [row] = await screen.findAllByTestId(rowId);
-    expect(screen.queryByText(`＋ ${T(newKey)}`)).toBeNull();
+    expect(screen.queryByText(T(newKey))).toBeNull();
     fireEvent.click(row as HTMLElement);
     const panel = await screen.findByTestId('edit-panel');
     expect(within(panel).getByText(T('settingsReadOnly'))).toBeTruthy();
@@ -216,9 +216,7 @@ describe('estados da seção', () => {
     );
     expect(within(box).getByRole('button')).toBeTruthy();
     // skills: só o cartão; conectores: cartão + cabeçalho do bloco (wireframe 09)
-    expect(screen.getAllByText(`＋ ${T(key)}`).length).toBe(
-      tab === 'skills' ? 1 : 2,
-    );
+    expect(screen.getAllByText(T(key)).length).toBe(tab === 'skills' ? 1 : 2);
   });
   it('erro: role=alert com Tentar de novo e sem ação primária', async () => {
     const api = createFakeChat().api;
@@ -230,7 +228,7 @@ describe('estados da seção', () => {
     view({ tab: 'mcps' }, api);
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain(T('connCustomLoadFailed'));
-    expect(screen.queryByText(`＋ ${T('connCustomNew')}`)).toBeNull();
+    expect(screen.queryByText(T('connCustomNew'))).toBeNull();
     fireEvent.click(within(alert).getByRole('button', { name: T('retry') }));
     expect(await screen.findByTestId('connections-empty')).toBeTruthy();
   });
@@ -239,7 +237,7 @@ describe('estados da seção', () => {
     api.mcpServers = () => new Promise(() => {});
     view({ tab: 'connectors' }, api);
     expect(document.querySelector('[aria-busy="true"]')).toBeTruthy();
-    expect(screen.queryByText(`＋ ${T('connCustomNew')}`)).toBeNull();
+    expect(screen.queryByText(T('connCustomNew'))).toBeNull();
   });
 });
 

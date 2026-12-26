@@ -108,12 +108,13 @@ describe('revisão do catálogo (web)', () => {
     expect(rule).toContain('color: var(--ay-avatar-fg)');
   });
 
-  it('busca com prefixo ⌕ do wireframe', async () => {
+  it('busca com ícone de lupa do wireframe (A3 da GUI-42: lucide, não ⌕)', async () => {
     view(fresh());
     const input = await screen.findByLabelText(T('connSearch'));
-    expect(input.parentElement?.classList.contains('ay-search')).toBe(true);
-    const css = readFileSync(`${import.meta.dir}/../settings.css`, 'utf8');
-    expect(css).toContain('.ay-search::before');
+    const box = input.parentElement;
+    expect(box?.classList.contains('ay-search')).toBe(true);
+    expect(box?.querySelector('svg.lucide')).not.toBeNull();
+    expect(box?.textContent).not.toContain('⌕');
   });
 
   it('Verificar de novo no painel atualiza a faixa com o resultado', async () => {
@@ -134,12 +135,13 @@ describe('revisão do catálogo (web)', () => {
       ).toBeTruthy(),
     );
     fireEvent.click(within(panel).getByText(T('cliVerify')));
+    // booleano: imprimir o elemento no erro de cada tentativa do waitFor é lento no bun
     await waitFor(() =>
       expect(
         within(panel).queryByText(
           T('connBannerNotFound', { command: 'supabase' }),
-        ),
-      ).toBeNull(),
+        ) === null,
+      ).toBe(true),
     );
     expect(
       within(panel).getByText(T('connBannerCliOk'), { exact: false }),
@@ -238,7 +240,7 @@ describe('revisão do catálogo (web)', () => {
 
   it('NewCustomModal: alternar MCP↔CLI e fechar devolve o foco ao ＋ Personalizado', async () => {
     view(fresh());
-    const btn = (await screen.findByText(`＋ ${T('connCustomNew')}`)).closest(
+    const btn = (await screen.findByText(T('connCustomNew'))).closest(
       'button',
     ) as HTMLButtonElement;
     btn.focus();

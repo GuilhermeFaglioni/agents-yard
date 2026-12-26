@@ -173,7 +173,7 @@ describe('A3: painel da tarefa', () => {
 
   it('faixas: impedida, verificando e "com impedimento"', async () => {
     const { unmount } = panel(fake(), 't4');
-    expect(await screen.findByText(`⚠ ${T('taskBannerBlocked')}`)).toBeTruthy();
+    expect(await screen.findByText(T('taskBannerBlocked'))).toBeTruthy();
     unmount();
     const verifying = agentFixture({
       id: 'a2',
@@ -181,9 +181,7 @@ describe('A3: painel da tarefa', () => {
       activity: { state: 'working', taskId: 't3' },
     });
     const { unmount: u2 } = panel(fake(), 't3', { agents: [verifying] });
-    expect(
-      await screen.findByText(`⏳ ${T('taskBannerVerifying')}`),
-    ).toBeTruthy();
+    expect(await screen.findByText(T('taskBannerVerifying'))).toBeTruthy();
     u2();
     const api = {
       ...fake(),
@@ -193,9 +191,7 @@ describe('A3: painel da tarefa', () => {
       }),
     } as ChatApi;
     panel(api, 't1');
-    expect(
-      await screen.findByText(`⚠ ${T('taskBannerChildBlocked')}`),
-    ).toBeTruthy();
+    expect(await screen.findByText(T('taskBannerChildBlocked'))).toBeTruthy();
   });
 
   it('origem tem "Ver conversa"; tarefa sem canal diz que foi criada em Tarefas', async () => {

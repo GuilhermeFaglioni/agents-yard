@@ -1,0 +1,24 @@
+[Unit]
+Description=Agents Yard: runner dos agentes
+After=docker.service network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=yard
+WorkingDirectory=/var/lib/agents-yard
+EnvironmentFile=/etc/agents-yard/runner.env
+Environment=HOME=/home/yard RUNNER_HOME=/var/lib/agents-yard
+Environment=RUNNER_URL=ws://127.0.0.1:3000/api/runner DISABLE_AUTOUPDATER=1
+Environment=PATH=/home/yard/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/agents-yard/atual/bin/agents-yard-runner
+Restart=always
+RestartSec=5
+# Um agente descontrolado para aqui, sem derrubar servidor, túnel e SSH.
+MemoryMax=60%
+TasksMax=2048
+OOMPolicy=continue
+CPUWeight=50
+
+[Install]
+WantedBy=multi-user.target

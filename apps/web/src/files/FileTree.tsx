@@ -1,3 +1,13 @@
+import {
+  ChevronRight,
+  Download,
+  FileText,
+  Folder,
+  Link,
+  LockKeyhole,
+  Pencil,
+  Trash2,
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
 import type { FileEntry, FileRoot } from '../chat/types';
@@ -28,13 +38,17 @@ export const formatDate = (iso: string, lang: string) => {
 };
 
 const icon = (e: FileEntry, ro: boolean) =>
-  e.kind === 'directory'
-    ? ro
-      ? '🔒'
-      : '📁'
-    : e.kind === 'symlink'
-      ? '🔗'
-      : '📄';
+  e.kind === 'directory' ? (
+    ro ? (
+      <LockKeyhole size={14} aria-hidden="true" />
+    ) : (
+      <Folder size={14} aria-hidden="true" />
+    )
+  ) : e.kind === 'symlink' ? (
+    <Link size={14} aria-hidden="true" />
+  ) : (
+    <FileText size={14} aria-hidden="true" />
+  );
 
 export type TreeCtx = {
   api: ChatApi;
@@ -96,7 +110,7 @@ function Row({
       >
         <span className="ay-fs-name">
           <span className="chev" aria-hidden="true">
-            {isDir ? '▶' : ''}
+            {isDir ? <ChevronRight size={12} aria-hidden="true" /> : null}
           </span>
           <span aria-hidden="true">{icon(entry, ro)}</span>
           <span className="nm">{entry.name}</span>
@@ -123,7 +137,7 @@ function Row({
                 ctx.onDownload(path);
               }}
             >
-              ⭳
+              <Download size={14} aria-hidden="true" />
             </button>
           )}
           {!link && !ro && (
@@ -138,7 +152,7 @@ function Row({
                   ctx.onRename(path);
                 }}
               >
-                ✎
+                <Pencil size={14} aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -150,7 +164,7 @@ function Row({
                   ctx.onDelete(path, isDir);
                 }}
               >
-                🗑
+                <Trash2 size={14} aria-hidden="true" />
               </button>
             </>
           )}

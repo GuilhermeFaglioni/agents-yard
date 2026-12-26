@@ -3,6 +3,7 @@
 **Dono:** back-end (GPT-6 Luna). **Depende de:** 01, 02 (tipos v3), 03. **Branch:** `passo-2-04-execucao`.
 
 ## Requisitos (motor, `execute-run.ts` e `post-message.ts`)
+
 - **R1** Todo enfileiramento de `agent_run.execute` (postMessage, retentativa, retomada) faz `turn_seq+1` na
   mesma transação e usa `jobKey = run:<id>:<turn_seq>` (substitui o esquema `run:<id>:<attempt>`).
   `attempts` só sobe em tentativa após erro; retomada não consome tentativas.
@@ -19,6 +20,7 @@
 - **R6** Transições para `failed`/`canceled` chamam `gateway.closeRun` na mesma transação.
 
 ## Requisitos (servidor)
+
 - **R7** Hub v3: aceita só `protocolVersion = 3`. Relé `mcp.call`: `turnId` precisa ser turno em andamento
   naquele socket e `toolToken` conferir (senão `ok:false forbidden`); chama o gateway com o `TurnCtx` do
   turno; erros viram `ok:false` (`invalid`/`internal`), nunca derrubam o socket.
@@ -29,6 +31,7 @@
   comandos, e usar `ask_user` quando faltar algo que só a pessoa sabe; atualiza o agente se já existir.
 
 ## Critérios de aceite
+
 - **A1** Cérebro falso com `tool_call`/`tool_result`/`done`: passos na ordem e `run.step` publicados.
 - **A2** Turno cujo cérebro chama `gateway.permission` (ask) e termina sem texto → `waiting_approval`, sem
   `empty_reply`, sem mensagem.
@@ -48,7 +51,9 @@
 - **A11** Runtime: `expirePending` a cada minuto sem sobreposição. Seed: instruções novas do `@yardie`.
 
 ## Verificação do orquestrador (manual)
+
 - **M1** Claude real: arquivo criado na pasta com passos visíveis; comando sensível vira cartão; aprovar retoma.
 
 ## Verificação
+
 `bun run typecheck`, `bun run lint`, `bun run test`, `bun run build`.

@@ -10,4 +10,5 @@ Scaffold inicial do Agents Yard. Requer Bun, Go e Docker (para o Postgres).
 6. Para testar o runner, em outro terminal: `cd runner && RUNNER_TOKEN=local-runner-token go run .`.
 
 O acesso ao banco é necessário para autenticação. Cadastro fechado por convite ainda é TODO.
+Para rodar em casa por um túnel e atualizar de longe, veja [`docs/implantacao.md`](docs/implantacao.md).
 O protocolo e o runner estão em `packages/protocol` e `runner/`.

@@ -63,7 +63,7 @@ const agents = (
   );
 
 describe('Configurações em abas (deep link ?tab=)', () => {
-  it('abas Aparência · Conta · Geral · Skills · Conectores', () => {
+  it('abas Aparência · Conta · Notificações · Geral · Skills · Conectores · Servidor MCP', () => {
     settings(createFakeChat().api);
     const list = screen.getByRole('tablist', { name: T('settings') });
     expect(
@@ -73,9 +73,11 @@ describe('Configurações em abas (deep link ?tab=)', () => {
     ).toEqual([
       T('settingsAppearance'),
       T('settingsAccount'),
+      T('settingsNotifications'),
       T('settingsGeneral'),
       T('settingsSkills'),
       T('settingsConnectors'),
+      T('mcpTab'),
     ]);
   });
 
@@ -126,7 +128,7 @@ describe('Configurações em abas (deep link ?tab=)', () => {
     settings(createFakeChat().api, { tab: 'skills', isOwner: false });
     const rows = await screen.findAllByTestId('skill-row');
     expect(rows.length).toBe(4);
-    expect(screen.queryByText(`＋ ${T('skillNew')}`)).toBeNull();
+    expect(screen.queryByText(T('skillNew'))).toBeNull();
     expect(screen.getByText(T('settingsSkillsOwnerOnly'))).toBeTruthy();
   });
 });
@@ -137,8 +139,8 @@ describe('Skills vazio em Configurações', () => {
     expect(await screen.findByText(T('skillsEmptyTitle'))).toBeTruthy();
     expect(screen.getByText(T('skillsEmptyBody'))).toBeTruthy();
     // uma única ação primária: o botão do cabeçalho some
-    expect(screen.queryByText(`＋ ${T('skillNew')}`)).toBeNull();
-    fireEvent.click(screen.getByText(`＋ ${T('skillsCreateFirst')}`));
+    expect(screen.queryByText(T('skillNew'))).toBeNull();
+    fireEvent.click(screen.getByText(T('skillsCreateFirst')));
     expect(await screen.findByRole('dialog')).toBeTruthy();
   });
 
@@ -146,7 +148,7 @@ describe('Skills vazio em Configurações', () => {
     settings(noSkills(), { tab: 'skills', isOwner: false });
     expect(await screen.findByText(T('skillsEmptyTitle'))).toBeTruthy();
     expect(screen.getByText(T('skillsEmptyAskOwner'))).toBeTruthy();
-    expect(screen.queryByText(`＋ ${T('skillsCreateFirst')}`)).toBeNull();
+    expect(screen.queryByText(T('skillsCreateFirst'))).toBeNull();
   });
 });
 
@@ -161,7 +163,7 @@ describe('Aba Skills do agente', () => {
     const api = createFakeChat().api;
     const createSkill = mock(api.createSkill);
     await open({}, { ...api, createSkill } as ChatApi);
-    fireEvent.click(await screen.findByText(`＋ ${T('skillNew')}`));
+    fireEvent.click(await screen.findByText(T('skillNew')));
     const dlg = await screen.findByRole('dialog');
     fireEvent.click(
       within(dlg).getByRole('radio', { name: T('skillModeEditor') }),
@@ -185,7 +187,7 @@ describe('Aba Skills do agente', () => {
     const api = createFakeChat().api;
     const importSkillZip = mock(api.importSkillZip);
     await open({}, { ...api, importSkillZip } as ChatApi);
-    fireEvent.click(await screen.findByText(`＋ ${T('skillNew')}`));
+    fireEvent.click(await screen.findByText(T('skillNew')));
     const dlg = await screen.findByRole('dialog');
     const zip = new File(['zip'], 'subida.zip', { type: 'application/zip' });
     fireEvent.change(within(dlg).getByLabelText(T('skillPickZip')), {
@@ -213,14 +215,14 @@ describe('Aba Skills do agente', () => {
     expect(
       await screen.findByRole('link', { name: T('skillsViewAll') }),
     ).toBeTruthy();
-    expect(screen.queryByText(`＋ ${T('skillNew')}`)).toBeNull();
+    expect(screen.queryByText(T('skillNew'))).toBeNull();
   });
 
   it('vazio (dono): explicação + “＋ Criar primeira skill” já com o agente', async () => {
     await open({}, noSkills());
     expect(await screen.findByText(T('skillsEmptyTitle'))).toBeTruthy();
-    expect(screen.queryByText(`＋ ${T('skillNew')}`)).toBeNull();
-    fireEvent.click(screen.getByText(`＋ ${T('skillsCreateFirst')}`));
+    expect(screen.queryByText(T('skillNew'))).toBeNull();
+    fireEvent.click(screen.getByText(T('skillsCreateFirst')));
     const dlg = await screen.findByRole('dialog');
     expect(
       within(dlg).getByRole('radio', { name: T('skillModeUpload') }),
@@ -230,7 +232,7 @@ describe('Aba Skills do agente', () => {
   it('vazio (não-dono): “peça ao dono”, sem botão', async () => {
     await open({ isOwner: false }, noSkills());
     expect(await screen.findByText(T('skillsEmptyAskOwner'))).toBeTruthy();
-    expect(screen.queryByText(`＋ ${T('skillsCreateFirst')}`)).toBeNull();
+    expect(screen.queryByText(T('skillsCreateFirst'))).toBeNull();
   });
 });
 
@@ -245,7 +247,7 @@ describe('Aba Skills do time', () => {
     const api = createFakeChat().api;
     const createSkill = mock(api.createSkill);
     await open({}, { ...api, createSkill } as ChatApi);
-    fireEvent.click(await screen.findByText(`＋ ${T('skillNew')}`));
+    fireEvent.click(await screen.findByText(T('skillNew')));
     const dlg = await screen.findByRole('dialog');
     expect(
       (
@@ -285,10 +287,10 @@ describe('Aba Skills do time', () => {
   it('vazio: dono cria a primeira; não-dono é mandado ao dono', async () => {
     await open({}, noSkills());
     expect(await screen.findByText(T('skillsEmptyTitle'))).toBeTruthy();
-    expect(screen.getByText(`＋ ${T('skillsCreateFirst')}`)).toBeTruthy();
+    expect(screen.getByText(T('skillsCreateFirst'))).toBeTruthy();
     cleanup();
     await open({ isOwner: false }, noSkills());
     expect(await screen.findByText(T('skillsEmptyAskOwner'))).toBeTruthy();
-    expect(screen.queryByText(`＋ ${T('skillsCreateFirst')}`)).toBeNull();
+    expect(screen.queryByText(T('skillsCreateFirst'))).toBeNull();
   });
 });

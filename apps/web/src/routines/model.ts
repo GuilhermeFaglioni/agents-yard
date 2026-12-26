@@ -56,6 +56,7 @@ export const APP_EVENT_KINDS = [
   'task.overdue',
   'message.created',
   'agent.added_to_team',
+  'whatsapp.message.received',
 ] as const;
 export type AppEventKind = (typeof APP_EVENT_KINDS)[number];
 export type FilterField =
@@ -71,6 +72,8 @@ export type FilterField =
  */
 export function filterFieldsFor(kind: AppEventKind): FilterField[] {
   if (kind === 'message.created') return ['channelId', 'keyword'];
+  // WhatsApp (GUI-50): o evento só traz texto; o servidor casa por palavra-chave.
+  if (kind === 'whatsapp.message.received') return ['keyword'];
   if (kind === 'agent.added_to_team') return ['teamId', 'agentId'];
   return ['teamId', 'agentId', 'assigneeId'];
 }
@@ -197,7 +200,7 @@ export function validateRoutineForm(v: RoutineFormValues): RoutineFormErrors {
   }
   if (
     v.kind === 'app_event' &&
-    v.appEvent === 'message.created' &&
+    filterFieldsFor(v.appEvent).includes('keyword') &&
     v.keyword.trim().length > MAX_KEYWORD
   )
     e.keyword = 'long';

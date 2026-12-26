@@ -1,4 +1,13 @@
-import { ShieldAlert } from 'lucide-react';
+import { RiskSignal } from '@agents-yard/ui';
+import {
+  ChevronDown,
+  ChevronUp,
+  OctagonAlert,
+  Pin,
+  ShieldAlert,
+  ShieldCheck,
+  TriangleAlert,
+} from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ApprovalDTO } from '../chat/types';
@@ -14,6 +23,9 @@ import {
   isBrowserApproval,
   isDesktopApproval,
 } from './ScreenApproval';
+
+const capitalize = (value: string) =>
+  value.charAt(0).toUpperCase() + value.slice(1);
 
 export function ApprovalCard({
   approval,
@@ -115,6 +127,44 @@ export function ApprovalCard({
       ) : (
         <pre className="ay-card-detail">{approval.detail}</pre>
       )}
+      {(approval.directory || approval.reason || approval.risk) && (
+        <dl className="ay-card-context">
+          {approval.directory && (
+            <>
+              <dt>{t('approvalDirectory')}</dt>
+              <dd>
+                <code>{approval.directory}</code>
+              </dd>
+            </>
+          )}
+          {approval.reason && (
+            <>
+              <dt>{t('approvalReason')}</dt>
+              <dd>{approval.reason}</dd>
+            </>
+          )}
+          {approval.risk && (
+            <>
+              <dt>{t('approvalRisk')}</dt>
+              <dd>
+                <RiskSignal
+                  risk={approval.risk}
+                  label={t(`approvalRisk${capitalize(approval.risk)}`)}
+                  icon={
+                    approval.risk === 'low' ? (
+                      <ShieldCheck size={14} aria-hidden="true" />
+                    ) : approval.risk === 'medium' ? (
+                      <TriangleAlert size={14} aria-hidden="true" />
+                    ) : (
+                      <OctagonAlert size={14} aria-hidden="true" />
+                    )
+                  }
+                />
+              </dd>
+            </>
+          )}
+        </dl>
+      )}
       {pending && error && (
         <div className="ay-msg-status failed" role="alert">
           {error === 'forbidden'
@@ -210,7 +260,12 @@ export function ApprovalCard({
               aria-expanded={more}
               onClick={() => setMore(!more)}
             >
-              {t(more ? 'approvalLess' : 'approvalMore')} {more ? '▴' : '▾'}
+              {t(more ? 'approvalLess' : 'approvalMore')}{' '}
+              {more ? (
+                <ChevronUp size={14} aria-hidden="true" />
+              ) : (
+                <ChevronDown size={14} aria-hidden="true" />
+              )}
             </Button>
           </div>
           {more && mcp && (
@@ -258,7 +313,7 @@ export function ApprovalCard({
       )}
       {approval.status === 'denied' && wantedRule && (
         <p className="ay-card-result">
-          <span aria-hidden="true">📌</span> {t('ruleRemembered')}{' '}
+          <Pin size={14} aria-hidden="true" /> {t('ruleRemembered')}{' '}
           {onOpenRules && (
             <button
               type="button"

@@ -1,4 +1,6 @@
 import i18n from 'i18next';
+import { inboxText } from './inbox';
+import { mcpServer } from './mcpServer';
 import { passo5 } from './passo5';
 import { passo6 } from './passo6';
 import { passo7 } from './passo7';
@@ -10,7 +12,19 @@ import { passo9 } from './passo9';
 import { passo9routines } from './passo9routines';
 import { passo9timezone } from './passo9timezone';
 import { passo10 } from './passo10';
+import { passo11 } from './passo11';
+import { passo12connectors } from './passo12connectors';
+import { passo12conversas } from './passo12conversas';
+import { passo12costs } from './passo12costs';
+import { passo12myday } from './passo12myday';
+import { passo12onboarding } from './passo12onboarding';
+import { passo12palette } from './passo12palette';
+import { passo12presenca } from './passo12presenca';
+import { passo12pwa } from './passo12pwa';
+import { passo12timeline } from './passo12timeline';
 import { passo716 } from './passo716';
+import { whatsapp } from './whatsapp';
+import { workflowsText } from './workflows';
 
 void i18n.init({
   lng: 'pt-BR',
@@ -31,8 +45,22 @@ void i18n.init({
         ...passo8catalog['pt-BR'],
         ...passo9['pt-BR'],
         ...passo10['pt-BR'],
+        ...passo11['pt-BR'],
+        ...passo12costs['pt-BR'],
+        ...whatsapp['pt-BR'],
+        ...inboxText['pt-BR'],
+        ...workflowsText['pt-BR'],
+        ...passo12connectors['pt-BR'],
+        ...passo12myday['pt-BR'],
+        ...passo12palette['pt-BR'],
+        ...passo12timeline['pt-BR'],
+        ...mcpServer['pt-BR'],
+        ...passo12presenca['pt-BR'],
+        ...passo12conversas['pt-BR'],
         ...passo9routines['pt-BR'],
         ...passo9timezone['pt-BR'],
+        ...passo12pwa['pt-BR'],
+        ...passo12onboarding['pt-BR'],
         yoloTitle: 'Modo YOLO',
         yoloBody:
           'O agente executa tudo sem pedir aprovação, inclusive comandos fora do sandbox. Só o dono pode ligar.',
@@ -63,9 +91,9 @@ void i18n.init({
         channelEmptyBody:
           'Escreva uma mensagem ou crie uma tarefa para o time.',
         channelErrorTitle: 'Não foi possível carregar o canal',
-        channelErrorBody: 'Verifique sua conexão com o servidor.',
+        channelErrorBody: 'Confira sua internet e tente de novo.',
         offlineBar:
-          '@{{handle}} está offline. A mensagem ficará na fila até a máquina reconectar.',
+          '@{{handle}} está offline. A mensagem ficará na fila até o computador reconectar.',
         offlineSee: 'Ver agente',
         approvalHeading: 'Aguardando sua aprovação',
         approvalMore: 'Ver detalhes',
@@ -104,6 +132,14 @@ void i18n.init({
         send: 'Enviar',
         sending: 'Enviando…',
         retry: 'Tentar de novo',
+        runRetry: 'Tentar de novo',
+        runLog: 'Ver o que aconteceu',
+        runLogHide: 'Ocultar o que aconteceu',
+        runRetryFailed:
+          'Não deu para tentar de novo agora. Tente em instantes.',
+        runLogFailed: 'Não deu para carregar o que aconteceu.',
+        runLogEmpty: 'Sem detalhes registrados.',
+        runLogTranscript: 'Transcrição da execução',
         sendFailed: 'Não foi possível enviar.',
         mentions: 'Agentes do canal',
         queued: 'na fila',
@@ -129,6 +165,12 @@ void i18n.init({
         deny: 'Negar',
         approvalForbidden: 'Você não pode decidir esta aprovação',
         approvalApproved: 'Aprovado',
+        approvalDirectory: 'Diretório',
+        approvalReason: 'Motivo',
+        approvalRisk: 'Risco',
+        approvalRiskLow: 'Baixo',
+        approvalRiskMedium: 'Médio',
+        approvalRiskHigh: 'Alto',
         approvalDenied: 'Negado',
         approvalExpired: 'Esta aprovação expirou.',
         questionExpired: 'Esta pergunta expirou.',
@@ -307,8 +349,22 @@ void i18n.init({
         ...passo8catalog['en-US'],
         ...passo9['en-US'],
         ...passo10['en-US'],
+        ...passo11['en-US'],
+        ...passo12costs['en-US'],
+        ...whatsapp['en-US'],
+        ...inboxText['en-US'],
+        ...workflowsText['en-US'],
+        ...passo12connectors['en-US'],
+        ...passo12myday['en-US'],
+        ...passo12palette['en-US'],
+        ...passo12timeline['en-US'],
+        ...mcpServer['en-US'],
+        ...passo12presenca['en-US'],
+        ...passo12conversas['en-US'],
         ...passo9routines['en-US'],
         ...passo9timezone['en-US'],
+        ...passo12pwa['en-US'],
+        ...passo12onboarding['en-US'],
         yoloTitle: 'YOLO mode',
         yoloBody:
           'The agent runs everything without asking for approval, including commands outside the sandbox. Only the owner can turn it on.',
@@ -338,9 +394,9 @@ void i18n.init({
         channelEmptyTitle: 'This is the start of #{{name}}',
         channelEmptyBody: 'Write a message or create a task for the team.',
         channelErrorTitle: 'Could not load the channel',
-        channelErrorBody: 'Check your connection to the server.',
+        channelErrorBody: 'Check your internet connection and try again.',
         offlineBar:
-          '@{{handle}} is offline. The message will queue until the machine reconnects.',
+          '@{{handle}} is offline. The message will queue until the computer reconnects.',
         offlineSee: 'See agent',
         approvalHeading: 'Waiting for your approval',
         approvalMore: 'Show details',
@@ -377,6 +433,13 @@ void i18n.init({
         send: 'Send',
         sending: 'Sending…',
         retry: 'Try again',
+        runRetry: 'Try again',
+        runLog: 'See what happened',
+        runLogHide: 'Hide what happened',
+        runRetryFailed: "Couldn't try again right now. Try in a moment.",
+        runLogFailed: "Couldn't load what happened.",
+        runLogEmpty: 'No details recorded.',
+        runLogTranscript: 'Run transcript',
         sendFailed: 'Could not send.',
         mentions: 'Channel agents',
         queued: 'queued',
@@ -402,6 +465,12 @@ void i18n.init({
         deny: 'Deny',
         approvalForbidden: "You can't decide this approval",
         approvalApproved: 'Approved',
+        approvalDirectory: 'Directory',
+        approvalReason: 'Reason',
+        approvalRisk: 'Risk',
+        approvalRiskLow: 'Low',
+        approvalRiskMedium: 'Medium',
+        approvalRiskHigh: 'High',
         approvalDenied: 'Denied',
         approvalExpired: 'This approval expired.',
         questionExpired: 'This question expired.',

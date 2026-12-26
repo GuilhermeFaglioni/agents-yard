@@ -1,11 +1,25 @@
 // biome-ignore-all lint/a11y/useSemanticElements: tabelas em grade CSS: linhas e células `div` com papéis ARIA de tabela (o cabeçalho de colunas fica exposto)
 // biome-ignore-all lint/a11y/useFocusableInteractive: as linhas só agrupam células; o foco fica nos botões de cada linha
+
 import {
   type UseQueryResult,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
+import {
+  AlarmClock,
+  ChevronLeft,
+  LockKeyhole,
+  Pause,
+  Play,
+  Plus,
+  Repeat,
+  RotateCw,
+  TriangleAlert,
+  Webhook,
+  Zap,
+} from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
@@ -143,10 +157,10 @@ function ErrorBlock({ text, onRetry }: { text: string; onRetry: () => void }) {
   const { t } = useTranslation();
   return (
     <div className="ay-rt-err" role="alert">
-      <span aria-hidden="true">⚠</span>
+      <TriangleAlert size={14} aria-hidden="true" />
       <span className="grow">{text}</span>
       <Button size="sm" onClick={onRetry}>
-        ↻ {t('retry')}
+        <RotateCw size={14} aria-hidden="true" /> {t('retry')}
       </Button>
     </div>
   );
@@ -157,7 +171,7 @@ function OwnerNote({ show }: { show: boolean }) {
   if (show) return null;
   return (
     <div className="ay-banner warn" role="note">
-      <span aria-hidden="true">🔒</span> {t('routinesOwnerOnly')}
+      <LockKeyhole size={14} aria-hidden="true" /> {t('routinesOwnerOnly')}
     </div>
   );
 }
@@ -240,11 +254,13 @@ function RoutineRow({
           className={`ay-rt-ico ${routine.scheduleKind}`}
           aria-hidden="true"
         >
-          {routine.scheduleKind === 'cron'
-            ? '⏰'
-            : routine.scheduleKind === 'webhook'
-              ? '⇢'
-              : '⚡'}
+          {routine.scheduleKind === 'cron' ? (
+            <AlarmClock size={16} aria-hidden="true" />
+          ) : routine.scheduleKind === 'webhook' ? (
+            <Webhook size={16} aria-hidden="true" />
+          ) : (
+            <Zap size={16} aria-hidden="true" />
+          )}
         </span>
         <button
           type="button"
@@ -291,7 +307,11 @@ function RoutineRow({
                 void (off ? actions.resume(routine) : actions.pause(routine));
               }}
             >
-              {off ? '▶' : '⏸'}
+              {off ? (
+                <Play size={14} aria-hidden="true" />
+              ) : (
+                <Pause size={14} aria-hidden="true" />
+              )}
             </button>
             <button
               type="button"
@@ -304,7 +324,7 @@ function RoutineRow({
                 void actions.run(routine);
               }}
             >
-              ⚡
+              <Zap size={14} aria-hidden="true" />
             </button>
           </span>
         )}
@@ -364,14 +384,14 @@ export function RoutinesView({
       <header className="ay-chead">
         <h2>
           <span className="hash" aria-hidden="true">
-            ↻
+            <Repeat size={16} aria-hidden="true" />
           </span>{' '}
           {t('routinesTitle')}
         </h2>
         <span className="grow" />
         {isOwner && routines.isSuccess && !empty && (
           <Button variant="primary" onClick={() => setCreating(true)}>
-            <span aria-hidden="true">＋</span> {t('routineNew')}
+            <Plus size={14} aria-hidden="true" /> {t('routineNew')}
           </Button>
         )}
       </header>
@@ -389,14 +409,15 @@ export function RoutinesView({
           ) : empty ? (
             <div className="ay-state">
               <div className="big" aria-hidden="true">
-                ↻
+                <Repeat size={30} aria-hidden="true" />
               </div>
               <h3>{t('routinesEmptyTitle')}</h3>
               <p>{t('routinesEmptyBody')}</p>
               {isOwner ? (
                 <div className="act">
                   <Button variant="primary" onClick={() => setCreating(true)}>
-                    <span aria-hidden="true">＋</span> {t('routineCreateFirst')}
+                    <Plus size={14} aria-hidden="true" />{' '}
+                    {t('routineCreateFirst')}
                   </Button>
                 </div>
               ) : (
@@ -836,7 +857,7 @@ export function RoutineDetailView({
       <>
         <header className="ay-chead">
           <Button variant="ghost" onClick={onBack}>
-            ‹ {t('routinesTitle')}
+            <ChevronLeft size={14} aria-hidden="true" /> {t('routinesTitle')}
           </Button>
         </header>
         <div className="ay-scroll">
@@ -855,7 +876,7 @@ export function RoutineDetailView({
       <>
         <header className="ay-chead">
           <Button variant="ghost" onClick={onBack}>
-            ‹ {t('routinesTitle')}
+            <ChevronLeft size={14} aria-hidden="true" /> {t('routinesTitle')}
           </Button>
         </header>
         <div className="ay-scroll">
@@ -894,7 +915,7 @@ export function RoutineDetailView({
     <>
       <header className="ay-chead">
         <Button variant="ghost" onClick={onBack}>
-          ‹ {t('routinesTitle')}
+          <ChevronLeft size={14} aria-hidden="true" /> {t('routinesTitle')}
         </Button>
         <span className="grow" />
         <PanelToggle />
@@ -919,15 +940,21 @@ export function RoutineDetailView({
                     void (r.enabled ? actions.pause(r) : actions.resume(r))
                   }
                 >
-                  {r.enabled
-                    ? `⏸ ${t('routinePause')}`
-                    : `▶ ${t('routineResume')}`}
+                  {r.enabled ? (
+                    <>
+                      <Pause size={14} aria-hidden="true" /> {t('routinePause')}
+                    </>
+                  ) : (
+                    <>
+                      <Play size={14} aria-hidden="true" /> {t('routineResume')}
+                    </>
+                  )}
                 </Button>
                 <Button
                   disabled={!r.enabled}
                   onClick={() => void actions.run(r)}
                 >
-                  ⚡ {t('routineRunNow')}
+                  <Zap size={14} aria-hidden="true" /> {t('routineRunNow')}
                 </Button>
                 <Button variant="primary" onClick={startEdit}>
                   {t('routineEdit')}
@@ -938,11 +965,11 @@ export function RoutineDetailView({
           <OwnerNote show={isOwner} />
           {!r.enabled ? (
             <div className="ay-banner warn" role="status">
-              <span aria-hidden="true">⏸</span> {t('routinePausedBanner')}
+              <Pause size={14} aria-hidden="true" /> {t('routinePausedBanner')}
             </div>
           ) : capped ? (
             <div className="ay-banner warn" role="status">
-              <span aria-hidden="true">⚠</span>{' '}
+              <TriangleAlert size={14} aria-hidden="true" />{' '}
               {t('routineCapBanner', { n: today, max: r.dailyLimit })}
             </div>
           ) : null}

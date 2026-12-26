@@ -1,4 +1,11 @@
 import {
+  ChevronLeft,
+  ChevronRight,
+  LockKeyhole,
+  TriangleAlert,
+  X,
+} from 'lucide-react';
+import {
   createContext,
   type ReactNode,
   useContext,
@@ -116,7 +123,7 @@ export function SettingsRow({
 export function OwnerStrip({ text }: { text: string }) {
   return (
     <div className="ay-strip warn ay-set-ownstrip" role="note">
-      <span aria-hidden="true">🔒</span>
+      <LockKeyhole size={14} aria-hidden="true" />
       <span>{text}</span>
     </div>
   );
@@ -135,8 +142,7 @@ export function ErrorBar({
   return (
     <div className="ay-set-errbar" role="alert">
       <span id={id}>
-        <span aria-hidden="true">⚠ </span>
-        {text}
+        <TriangleAlert size={14} aria-hidden="true" /> {text}
       </span>
       <Button size="sm" onClick={onRetry}>
         {t('retry')}
@@ -237,7 +243,7 @@ export function ListRow({
     >
       {children}
       <span className="go" aria-hidden="true">
-        ›
+        <ChevronRight size={14} aria-hidden="true" />
       </span>
       {ask && (
         <Dialog
@@ -263,7 +269,7 @@ export function NameCell({
   title,
   sub,
 }: {
-  icon: string;
+  icon: ReactNode;
   title: ReactNode;
   sub: string;
 }) {
@@ -397,7 +403,7 @@ export function EditPanel({
           aria-label={t('settingsBack')}
           onClick={requestClose}
         >
-          ‹
+          <ChevronLeft size={16} aria-hidden="true" />
         </button>
         <b>{title}</b>
         <button
@@ -406,7 +412,7 @@ export function EditPanel({
           aria-label={t('settingsPanelClose')}
           onClick={requestClose}
         >
-          ✕
+          <X size={16} aria-hidden="true" />
         </button>
       </div>
       <div className="eb">

@@ -59,8 +59,12 @@ describe('A42 · tokens e CSS', () => {
   });
 
   it('A42: no mobile o painel Tela entra no fluxo, abaixo da conversa (não cobre a tela)', () => {
-    const mobile = /@media \(max-width: 767px\)\s*\{([\s\S]*)$/.exec(css)?.[1] ?? '';
-    const rule = /\.ay-sidepanel:has\(\.ay-screen-wrap\)\s*\{([^}]*)\}/.exec(mobile)?.[1] ?? '';
+    const mobile =
+      /@media \(max-width: 767px\)\s*\{([\s\S]*)$/.exec(css)?.[1] ?? '';
+    const rule =
+      /\.ay-sidepanel:has\(\.ay-screen-wrap\)\s*\{([^}]*)\}/.exec(
+        mobile,
+      )?.[1] ?? '';
     expect(rule).toMatch(/position:\s*static/);
     expect(rule).not.toMatch(/position:\s*fixed/);
   });

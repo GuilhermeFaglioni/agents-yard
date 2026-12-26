@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -24,7 +25,7 @@ type browserManagerOptions struct {
 	IdleTimeout   time.Duration
 	WaitUnit      time.Duration // unidade de `timeoutSec` em browser_wait_human (testes reduzem)
 	Emit          func(frame any)
-	AllowLoopback bool // só testes com Chromium real
+	AllowLoopback bool // testes com Chromium real ou RUNNER_DEV_BROWSER_LOOPBACK=1
 	Lookup        lookupFunc
 	Dial          dialFunc
 	InsecureTLS   bool
@@ -1539,4 +1540,15 @@ func (m *browserManager) launched(st *browserState) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return st.sess != nil
+}
+
+// browserLoopbackFromEnv libera 127.0.0.1 no proxy anti-SSRF só em desenvolvimento
+// (RUNNER_DEV_BROWSER_LOOPBACK=1), para verificar o navegador com uma página local.
+// Redes privadas, link-local e localhost por nome seguem bloqueados.
+func browserLoopbackFromEnv() bool {
+	if os.Getenv("RUNNER_DEV_BROWSER_LOOPBACK") != "1" {
+		return false
+	}
+	log.Print("RUNNER_DEV_BROWSER_LOOPBACK=1: navegador aceita 127.0.0.1 (só para desenvolvimento)")
+	return true
 }

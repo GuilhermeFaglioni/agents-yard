@@ -6,7 +6,7 @@ import {
   useRouter,
   useRouterState,
 } from '@tanstack/react-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { avatarConfig } from '../chat/avatar';
 import { applyDmLive, channelEntries, dmEntries } from '../chat/dm';
@@ -15,15 +15,19 @@ import { DesktopBarHost } from '../components/DesktopBar';
 import { NewDmModal } from '../components/NewDmModal';
 import { PersonAvatar } from '../components/PersonAvatar';
 import { EvidenceProvider } from '../components/StepsList';
+import { COSTS_REFRESH_MS, costsKey } from '../costs/model';
 import { useMigrationConflictNotice } from '../files/migrationConflict';
 import { FileLinkContext, fileHref } from '../files/WorkspaceLinks';
 import { applyTheme, readTheme, THEME_EVENT } from '../lib/theme';
+import { OfflineBanner } from '../pwa/OfflineBanner';
 import { AppShell } from '../shell/AppShell';
 import {
   CommandPalette,
   goPalette,
   type PaletteItem,
+  paletteItemsFromSearch,
 } from '../shell/CommandPalette';
+import { paletteCommands } from '../shell/paletteCommands';
 import { presenceFromAgents, trackRuns } from '../shell/presence';
 import { Sidebar } from '../shell/Sidebar';
 import { TaskFeedContext } from '../tasks/feedContext';
@@ -116,6 +120,14 @@ function Layout() {
     queryFn: () => api.channels(orgId),
     enabled: !!org,
   });
+  // Passo 12 · 14: contador de alertas de orçamento na lateral (mesmo cache da página de custos).
+  const costs = useQuery({
+    queryKey: costsKey(orgId, 'month'),
+    queryFn: () => (api.costs as NonNullable<typeof api.costs>)(orgId, 'month'),
+    enabled: !!org && !!api.costs,
+    refetchInterval: COSTS_REFRESH_MS,
+    staleTime: 30_000,
+  });
   const agents = useQuery({
     queryKey: agentsKey(orgId),
     queryFn: () => api.agents(orgId),
@@ -129,6 +141,11 @@ function Layout() {
   const tasks = useQuery({
     queryKey: tasksKey(orgId, {}),
     queryFn: () => api.tasks(orgId, {}),
+    enabled: !!org && palette,
+  });
+  const approvals = useQuery({
+    queryKey: ['pendingApprovals', orgId],
+    queryFn: () => api.pendingApprovals(orgId),
     enabled: !!org && palette,
   });
   const pendingN = usePendingCount(api, orgId);
@@ -209,6 +226,16 @@ function Layout() {
     enabled: !!org && newDm,
   });
   const items: PaletteItem[] = [
+    ...paletteCommands({
+      t,
+      isOwner: org?.role === 'owner',
+      approvals: approvals.data ?? [],
+      actions: {
+        newChannel: () => setCreating(true),
+        newDm: () => setNewDm(true),
+        toggleTheme,
+      },
+    }),
     ...channelEntries(channels.data ?? []).map((c) => ({
       id: c.id,
       kind: 'channel' as const,
@@ -235,6 +262,18 @@ function Layout() {
       href: `/tasks?task=${tk.id}`,
     })),
   ];
+  const channelList = channels.data;
+  const searchPalette = useCallback(
+    async (q: string) =>
+      paletteItemsFromSearch(await api.search(orgId, q), {
+        channelLabel: (id) => {
+          const c = channelList?.find((x) => x.id === id);
+          if (!c) return '';
+          return c.kind === 'dm' ? (c.dmWith?.name ?? '') : `#${c.name}`;
+        },
+      }),
+    [api, orgId, channelList],
+  );
   const createChannel = async (name: string) => {
     const channel = await api.createChannel(orgId, { name });
     applyTeamEvent(qc, orgId, { type: 'channel.created', channel });
@@ -258,13 +297,16 @@ function Layout() {
         userId={session.user.id}
         onOpenPalette={() => setPalette(true)}
         banner={
-          <DesktopBarHost
-            api={api}
-            realtime={router.options.context.realtime}
-            orgId={orgId}
-            isOwner={org?.role === 'owner'}
-            agents={agents.data ?? []}
-          />
+          <>
+            <OfflineBanner />
+            <DesktopBarHost
+              api={api}
+              realtime={router.options.context.realtime}
+              orgId={orgId}
+              isOwner={org?.role === 'owner'}
+              agents={agents.data ?? []}
+            />
+          </>
         }
         sidebar={({ rail, toggleRail, isMobile, closeDrawer }) => (
           <Sidebar
@@ -277,6 +319,7 @@ function Layout() {
             teams={teams.data ?? []}
             presence={presence}
             pendingTasks={pendingN}
+            costAlerts={costs.data?.alerts ?? 0}
             pathname={pathname}
             search={search}
             isOwner={org?.role === 'owner'}
@@ -332,6 +375,7 @@ function Layout() {
       {palette && (
         <CommandPalette
           items={items}
+          onSearch={searchPalette}
           onClose={() => setPalette(false)}
           onGo={(it) => {
             setPalette(false);

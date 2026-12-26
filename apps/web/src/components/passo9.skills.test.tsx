@@ -39,7 +39,7 @@ const sw = (name: string) =>
   screen.getByRole('switch', { name }) as HTMLButtonElement;
 const openModal = async () => {
   await screen.findByText('deploy');
-  fireEvent.click(screen.getByRole('button', { name: `＋ ${T('skillNew')}` }));
+  fireEvent.click(screen.getByRole('button', { name: T('skillNew') }));
   return screen.getByRole('dialog');
 };
 
@@ -134,9 +134,7 @@ describe('A17 · aba Skills do agente: vínculo', () => {
     expect(sw('deploy').getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(sw('deploy'));
     expect(setSkillAgents).not.toHaveBeenCalled();
-    expect(
-      screen.queryByRole('button', { name: `＋ ${T('skillNew')}` }),
-    ).toBeNull();
+    expect(screen.queryByRole('button', { name: T('skillNew') })).toBeNull();
   });
 });
 

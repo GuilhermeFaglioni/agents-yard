@@ -38,6 +38,32 @@ const question = (over: Partial<QuestionDTO> = {}): QuestionDTO => ({
 const noop = () => {};
 
 describe('passo 2: cartões', () => {
+  it('A6: cartão de aprovação mostra Diretório, Motivo e Risco quando existem', () => {
+    const html = render(
+      <ApprovalCard
+        approval={approval({
+          directory: '/work/agent',
+          reason: 'Comando fora do sandbox.',
+          risk: 'high',
+        })}
+        onDecide={noop}
+      />,
+    );
+    expect(html).toContain('Diretório');
+    expect(html).toContain('/work/agent');
+    expect(html).toContain('Motivo');
+    expect(html).toContain('Comando fora do sandbox.');
+    expect(html).toContain('Risco');
+    expect(html).toContain('Alto');
+  });
+
+  it('A6: sem os campos novos, o cartão não mostra as linhas Diretório, Motivo e Risco', () => {
+    const html = render(<ApprovalCard approval={approval()} onDecide={noop} />);
+    expect(html).not.toContain('Diretório');
+    expect(html).not.toContain('Motivo');
+    expect(html).not.toContain('Risco');
+  });
+
   it('A6: aprovação pendente tem título, detalhe e os dois botões', () => {
     const html = render(<ApprovalCard approval={approval()} onDecide={noop} />);
     expect(html).toContain('Publicar o ramo');

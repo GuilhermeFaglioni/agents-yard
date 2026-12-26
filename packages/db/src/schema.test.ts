@@ -8,14 +8,44 @@ it('defines the auth user and tenant organization tables', () => {
   expect(getTableName(organizations)).toBe('organizations');
 });
 
+it('A4: approvals tem colunas directory, reason e risk nullable (0044)', async () => {
+  const db = await createTestDb();
+  try {
+    const columns = await db.execute(
+      sql`select column_name, is_nullable from information_schema.columns where table_schema='public' and table_name='approvals' and column_name in ('directory','reason','risk')`,
+    );
+    const rows = (
+      columns as { rows: { column_name: string; is_nullable: string }[] }
+    ).rows;
+    expect(rows.map((r) => r.column_name).sort()).toEqual([
+      'directory',
+      'reason',
+      'risk',
+    ]);
+    expect(rows.every((r) => r.is_nullable === 'YES')).toBe(true);
+    const check = await db.execute(
+      sql`select conname from pg_constraint where conname = 'approvals_risk_check'`,
+    );
+    expect((check as { rows: unknown[] }).rows).toHaveLength(1);
+  } finally {
+    await db.$client.close();
+  }
+});
+
 it('A10: 0027 stores organization-scoped agent rules with bounded text and source', async () => {
   const db = await createTestDb();
   try {
-    const tables = await db.execute(sql`select table_name from information_schema.tables where table_schema='public' and table_name='agent_rules'`);
+    const tables = await db.execute(
+      sql`select table_name from information_schema.tables where table_schema='public' and table_name='agent_rules'`,
+    );
     expect((tables as { rows: unknown[] }).rows).toHaveLength(1);
-    const constraints = await db.execute(sql`select conname from pg_constraint where conname in ('agent_rules_text_length_check','agent_rules_source_check','skill_files_content_size_check')`);
+    const constraints = await db.execute(
+      sql`select conname from pg_constraint where conname in ('agent_rules_text_length_check','agent_rules_source_check','skill_files_content_size_check')`,
+    );
     expect((constraints as { rows: unknown[] }).rows).toHaveLength(3);
-    const indexes = await db.execute(sql`select indexname from pg_indexes where schemaname='public' and indexname in ('agent_rules_org_agent_created_idx','agent_rules_tool_grant_unique')`);
+    const indexes = await db.execute(
+      sql`select indexname from pg_indexes where schemaname='public' and indexname in ('agent_rules_org_agent_created_idx','agent_rules_tool_grant_unique')`,
+    );
     expect((indexes as { rows: unknown[] }).rows).toHaveLength(2);
   } finally {
     await db.$client.close();
@@ -30,12 +60,26 @@ it('passo 9 03: legacy skill attachments do not block migration and rules surviv
       from pg_constraint
       where conname in ('skill_files_content_size_check', 'agent_rules_author_member_id_fkey')
     `);
-    const rows = (constraints as { rows: Array<{ conname: string; convalidated: boolean; confdeltype: string; definition: string }> }).rows;
+    const rows = (
+      constraints as {
+        rows: Array<{
+          conname: string;
+          convalidated: boolean;
+          confdeltype: string;
+          definition: string;
+        }>;
+      }
+    ).rows;
     expect(rows).toHaveLength(2);
-    const sizeCheck = rows.find((row) => row.conname === 'skill_files_content_size_check');
+    const sizeCheck = rows.find(
+      (row) => row.conname === 'skill_files_content_size_check',
+    );
     expect(sizeCheck?.convalidated).toBe(false);
     expect(sizeCheck?.definition).toContain('10485760');
-    expect(rows.find((row) => row.conname === 'agent_rules_author_member_id_fkey')?.confdeltype).toBe('n');
+    expect(
+      rows.find((row) => row.conname === 'agent_rules_author_member_id_fkey')
+        ?.confdeltype,
+    ).toBe('n');
   } finally {
     await db.$client.close();
   }
@@ -195,11 +239,19 @@ it('01-A1: 0021 stores MCP/CLI credentials only in secret ciphertext columns', a
 it('A1: 0026 adds routine, due date, follow-up, and overdue storage contracts', async () => {
   const db = await createTestDb();
   try {
-    const columns = await db.execute(sql`select table_name, column_name from information_schema.columns where table_schema = 'public' and (table_name, column_name) in (('organizations','timezone'), ('tasks','due_at'), ('tasks','reminded_at'), ('tasks','overdue_at'), ('tasks','follow_up'), ('tasks','follow_up_interval'), ('tasks','origin_kind'), ('tasks','origin_id'), ('tasks','event_depth'), ('agents','default_follow_up'), ('agents','default_follow_up_interval'))`);
+    const columns = await db.execute(
+      sql`select table_name, column_name from information_schema.columns where table_schema = 'public' and (table_name, column_name) in (('organizations','timezone'), ('tasks','due_at'), ('tasks','reminded_at'), ('tasks','overdue_at'), ('tasks','follow_up'), ('tasks','follow_up_interval'), ('tasks','origin_kind'), ('tasks','origin_id'), ('tasks','event_depth'), ('agents','default_follow_up'), ('agents','default_follow_up_interval'))`,
+    );
     expect((columns as { rows: unknown[] }).rows).toHaveLength(11);
-    const tables = await db.execute(sql`select table_name from information_schema.tables where table_schema = 'public' and table_name in ('routines', 'routine_runs')`);
+    const tables = await db.execute(
+      sql`select table_name from information_schema.tables where table_schema = 'public' and table_name in ('routines', 'routine_runs')`,
+    );
     expect((tables as { rows: unknown[] }).rows).toHaveLength(2);
-    const indexes = await db.execute(sql`select indexname from pg_indexes where schemaname = 'public' and indexname in ('tasks_due_at_index', 'tasks_overdue_at_index', 'routines_org_enabled_next_run_index', 'routine_runs_status_scheduled_index')`);
+    const indexes = await db.execute(
+      sql`select indexname from pg_indexes where schemaname = 'public' and indexname in ('tasks_due_at_index', 'tasks_overdue_at_index', 'routines_org_enabled_next_run_index', 'routine_runs_status_scheduled_index')`,
+    );
     expect((indexes as { rows: unknown[] }).rows).toHaveLength(4);
-  } finally { await db.$client.close(); }
+  } finally {
+    await db.$client.close();
+  }
 });

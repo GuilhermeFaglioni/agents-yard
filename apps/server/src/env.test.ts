@@ -4,7 +4,7 @@ const originalDatabaseUrl = Bun.env.DATABASE_URL;
 const originalSecret = Bun.env.BETTER_AUTH_SECRET;
 Bun.env.DATABASE_URL = 'postgres://user:pass@localhost:5432/yard';
 Bun.env.BETTER_AUTH_SECRET = 'test-secret-that-is-at-least-32-characters-long';
-const { parseEnv } = await import('./env');
+const { parseEnv, trustedOriginsFor } = await import('./env');
 if (originalDatabaseUrl === undefined) delete Bun.env.DATABASE_URL;
 else Bun.env.DATABASE_URL = originalDatabaseUrl;
 if (originalSecret === undefined) delete Bun.env.BETTER_AUTH_SECRET;
@@ -18,4 +18,39 @@ it('R10: runner token and seed password are optional while worker concurrency de
   expect(parsed.WORKER_CONCURRENCY).toBe(4);
   expect(parsed.RUNNER_TOKEN).toBeUndefined();
   expect(parsed.SEED_PASSWORD).toBeUndefined();
+});
+
+it('A3: WEB_ORIGIN entra nas origens confiáveis, sem repetir, com BETTER_AUTH_URL e localhost:5173', () => {
+  expect(
+    trustedOriginsFor({
+      BETTER_AUTH_URL: 'http://localhost:41000',
+      WEB_ORIGIN: 'http://localhost:41001',
+    }),
+  ).toEqual([
+    'http://localhost:41000',
+    'http://localhost:5173',
+    'http://localhost:41001',
+  ]);
+  expect(
+    trustedOriginsFor({
+      BETTER_AUTH_URL: 'http://localhost:3000',
+      WEB_ORIGIN: 'http://localhost:5173/',
+    }),
+  ).toEqual(['http://localhost:3000', 'http://localhost:5173']);
+  expect(
+    trustedOriginsFor({ BETTER_AUTH_URL: 'http://localhost:3000' }),
+  ).toEqual(['http://localhost:3000', 'http://localhost:5173']);
+});
+
+it('WhatsApp R3: vazio vindo do compose vale como ausente e não derruba o boot', () => {
+  const parsed = parseEnv({
+    DATABASE_URL: 'postgres://u:p@localhost:5432/db',
+    BETTER_AUTH_SECRET: 'x'.repeat(32),
+    WHATSMIAU_URL: '',
+    WHATSMIAU_API_KEY: '',
+    WHATSAPP_WEBHOOK_BASE_URL: 'http://server:3000',
+  });
+  expect(parsed.WHATSMIAU_URL).toBeUndefined();
+  expect(parsed.WHATSMIAU_API_KEY).toBeUndefined();
+  expect(parsed.WHATSAPP_WEBHOOK_BASE_URL).toBe('http://server:3000');
 });

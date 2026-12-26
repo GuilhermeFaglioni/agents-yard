@@ -3,21 +3,40 @@ import { useEffect, useRef } from 'react';
 import type { Realtime } from '../chat/realtime';
 import {
   isConnectionEvent,
+  isConversationEvent,
   isFileEvent,
+  isGoalEvent,
   isRoutineEvent,
   isRuleEvent,
   isSkillEvent,
   isTaskEvent,
   isTaskOverdueEvent,
   isTeamEvent,
+  isWhatsappEvent,
   type ServerEvent,
 } from '../chat/types';
 import { applyConnectionEvent } from '../connections/cache';
+import { conversationsKey } from '../conversations/model';
+import { applyGoalEvent } from '../goals/cache';
 import { applyRoutineEvent } from '../routines/cache';
 import { applyRuleEvent } from '../rules/cache';
 import { applySkillEvent } from '../skills/cache';
 import { applyTaskEvent } from '../tasks/taskCache';
+import { applyWhatsappEvent } from '../whatsapp/model';
 import { applyTeamEvent } from './teamCache';
+
+/** Passo 12 · 13 (GUI-28): eventos que mudam o "Meu dia" (tarefa, run, aprovação, pergunta, agente). */
+const MY_DAY_EVENTS: ReadonlySet<string> = new Set([
+  'task.updated',
+  'run.updated',
+  'approval.updated',
+  'question.updated',
+  'agent.updated',
+  'agent.deleted',
+  'agent.activity',
+]);
+export const isMyDayEvent = (event: ServerEvent) =>
+  MY_DAY_EVENTS.has(event.type);
 
 /** R5: eventos de canal e de agente atualizam o cache do TanStack Query; ao reconectar, revalida. */
 export function useTeamRealtime(
@@ -35,10 +54,19 @@ export function useTeamRealtime(
     return realtime.connect(orgId, {
       onEvent: (event) => {
         tap.current?.(event);
+        // "Meu dia" revalida pelos eventos existentes, sem polling (TanStack deduplica rajadas)
+        if (isMyDayEvent(event))
+          void qc.invalidateQueries({ queryKey: ['myDay', orgId] });
         if (isFileEvent(event))
           void qc.invalidateQueries({ queryKey: ['files', orgId] });
+        else if (isConversationEvent(event))
+          void qc.invalidateQueries({
+            queryKey: conversationsKey(orgId, event.conversation.channelId),
+          });
         else if (isSkillEvent(event)) applySkillEvent(qc, orgId, event);
         else if (isRuleEvent(event)) applyRuleEvent(qc, orgId, event);
+        else if (isGoalEvent(event)) applyGoalEvent(qc, orgId, event);
+        else if (isWhatsappEvent(event)) applyWhatsappEvent(qc, orgId, event);
         else if (isRoutineEvent(event)) applyRoutineEvent(qc, orgId, event);
         else if (isTaskOverdueEvent(event)) {
           // o servidor marcou a tarefa como atrasada: lista e painel revalidam
@@ -63,6 +91,7 @@ export function useTeamRealtime(
           'agents',
           'teams',
           'members',
+          'conversations',
           'tasks',
           'task',
           'files',
@@ -71,6 +100,7 @@ export function useTeamRealtime(
           'teamSkills',
           'agentMemory',
           'agentRules',
+          'agentGoals',
           'routines',
           'routine',
           'routineRuns',
@@ -78,6 +108,8 @@ export function useTeamRealtime(
           'teamMemory',
           'mcpServers',
           'cliTools',
+          'myDay',
+          'costs',
         ])
           void qc.invalidateQueries({ queryKey: [key, orgId] });
       },

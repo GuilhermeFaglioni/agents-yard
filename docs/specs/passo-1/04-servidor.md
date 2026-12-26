@@ -3,14 +3,17 @@
 **Dono:** back-end (GPT-6 Luna). **Depende de:** 01, 02, 03. **Branch:** `passo-1-04-servidor`.
 
 ## Objetivo
+
 Ligar tudo em `apps/server`: o hub que fala com o runner, um `Brain` que usa o hub, as rotas HTTP e o
 WebSocket do navegador (contratos §7 e §8), o worker do Graphile executando `agent_run.execute`, e o CLI
 de seed.
 
 ## Fora de escopo
+
 Interface web (fatia 05). Várias máquinas, pareamento por código, fila de máquina.
 
 ## Requisitos
+
 - **R1** Composição testável: `createServer(deps)` devolve `{ fetch, websocket }` (o mesmo formato do
   `Bun.serve`), com o app Hono (`createApp`) e os **handlers de WebSocket** (`/api/runner` e `/api/ws`)
   como funções puras de evento (`open/message/close`) que os testes chamam com sockets falsos.
@@ -49,10 +52,12 @@ Interface web (fatia 05). Várias máquinas, pareamento por código, fila de má
 - **R11** Proxy do Vite (`apps/web/vite.config.ts`) com `ws: true` para `/api`.
 
 ## Seams
+
 - `createServer` com `createTestDb()`, motor real, fila em memória, hub e handlers WS com sockets falsos.
   Sem rede real nos testes automáticos.
 
 ## Critérios de aceite (automatizados)
+
 - **A1** `GET /api/health` → 200 sem sessão; demais rotas sem sessão → 401.
 - **A2** Não-membro da org → 403; canal de outra org → 404; membro da org fora do canal → 403.
 - **A3** `POST …/messages {body:"oi @yardie"}` → 201 com a mensagem e 1 `RunDTO` `queued`; mesmo
@@ -72,9 +77,11 @@ Interface web (fatia 05). Várias máquinas, pareamento por código, fila de má
 - **A12** Seed: rodar duas vezes não duplica usuário nem workspace (contra PGlite).
 
 ## Verificação do orquestrador (manual, pós-fatia)
+
 - **M1** Com Postgres no Docker e o runner real logado no Claude Code: `bun run db:migrate`,
   `bun run db:seed`, `bun run dev`, runner conectado, `@yardie oi` responde de verdade. Se o Docker não
   estiver disponível para o subagente, relatar e deixar para o orquestrador.
 
 ## Verificação
+
 Testes do servidor, `bun run typecheck`, `bun run lint`.

@@ -1,3 +1,4 @@
+import { CircleCheck, ListTree, TriangleAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TaskDTO } from '../chat/types';
 import {
@@ -89,7 +90,7 @@ export function BoardCard({
       </span>
       {task.status === 'blocked' && task.blocker && (
         <span className="ay-tk-reason" title={task.blocker.reason}>
-          ⚠ {task.blocker.reason}
+          <TriangleAlert size={14} aria-hidden="true" /> {task.blocker.reason}
         </span>
       )}
       {total > 0 && (
@@ -114,7 +115,12 @@ export function BoardCard({
         {showAssignee && <AssigneeAvatar assignee={task.assignee} size={22} />}
         <span className="ay-tk-count">
           {t('taskCriteriaCount', { done, total })}
-          {subs ? ` · ☰ ${subs}` : ''}
+          {subs ? (
+            <>
+              {' · '}
+              <ListTree size={12} aria-hidden="true" /> {subs}
+            </>
+          ) : null}
         </span>
       </span>
     </button>
@@ -142,6 +148,7 @@ export function TaskBoard({
   isVerifying,
   isWaiting,
   loading = false,
+  emptyHint = false,
 }: {
   tasks: TaskDTO[];
   view: BoardView;
@@ -150,8 +157,23 @@ export function TaskBoard({
   isVerifying: (task: TaskDTO) => boolean;
   isWaiting?: (task: TaskDTO) => boolean;
   loading?: boolean;
+  /** GUI-27: sem filtro ativo; com a lista vazia, explica o que é uma tarefa em vez das colunas vazias. */
+  emptyHint?: boolean;
 }) {
   const { t } = useTranslation();
+  if (emptyHint && !loading && tasks.length === 0)
+    return (
+      <div className="ay-scroll">
+        <div className="ay-state">
+          <div className="big" aria-hidden="true">
+            <CircleCheck size={30} aria-hidden="true" />
+          </div>
+          <h3>{t('tasksEmptyTitle')}</h3>
+          <p>{t('tasksEmptyBody')}</p>
+          <p className="ay-state-how">{t('tasksEmptyHow')}</p>
+        </div>
+      </div>
+    );
   const titles = new Map(tasks.map((x) => [x.id, x.title]));
   const card = (task: TaskDTO) => (
     <BoardCard

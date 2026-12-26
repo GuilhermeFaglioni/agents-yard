@@ -89,8 +89,14 @@ export function applyTeamEvent(
       );
       return;
     }
+    case 'agent.budget_paused':
+      // Passo 12 · 20: pausa por orçamento muda o selo e o gasto em Custos
+      void qc.invalidateQueries({ queryKey: ['costs', orgId] });
+      return;
     case 'agent.updated': {
       const agent = event.agent;
+      // modo, limites e pausa do orçamento aparecem em Custos
+      void qc.invalidateQueries({ queryKey: ['costs', orgId] });
       // PATCH de memória e mudança de times mudam o que o agente lê e as skills em vigor
       void qc.invalidateQueries({ queryKey: ['agentMemory', orgId, agent.id] });
       void qc.invalidateQueries({ queryKey: ['agentSkills', orgId, agent.id] });
@@ -100,7 +106,17 @@ export function applyTeamEvent(
       qc.setQueryData<AgentDTO[]>(agentsKey(orgId), (list) => {
         if (!list) return list;
         return list.some((a) => a.id === agent.id)
-          ? list.map((a) => (a.id === agent.id ? agent : a))
+          ? // O evento é igual para todos; a permissão por pessoa vem só da listagem.
+            list.map((a) =>
+              a.id === agent.id
+                ? {
+                    ...agent,
+                    ...(a.canManage === undefined
+                      ? {}
+                      : { canManage: a.canManage }),
+                  }
+                : a,
+            )
           : [...list, agent];
       });
       qc.setQueriesData<ChannelMembers>(

@@ -1,5 +1,16 @@
 import { AgentAvatar } from '@agents-yard/ui';
 import { useQuery } from '@tanstack/react-query';
+import {
+  Check as CheckIcon,
+  Info,
+  KeyRound,
+  LockKeyhole,
+  Plug,
+  Plus,
+  Search,
+  SquareTerminal,
+  TriangleAlert,
+} from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, type ChatApi } from '../chat/api';
@@ -15,6 +26,7 @@ import type {
   McpServerDTO,
   PresetSecretField,
 } from '../chat/types';
+import { CONNECTOR_CATEGORIES, type ConnectorCategory } from '../chat/types';
 import {
   cliToolsKey,
   connectorCatalogKey,
@@ -24,8 +36,10 @@ import { Button } from '../ui/Button';
 import { Dialog } from '../ui/Dialog';
 import { Modal } from '../ui/Modal';
 import { SegmentedControl } from '../ui/SegmentedControl';
+import { Switch } from '../ui/Switch';
 import { Tag, type TagTone } from '../ui/Tag';
 import { useToast } from '../ui/Toast';
+import { useWheelScrollX } from '../ui/useWheelScrollX';
 import {
   AgentCount,
   BinaryStatus,
@@ -111,7 +125,10 @@ type PresetRow = McpServerDTO | CliToolDTO;
 const isQuick = (p: ConnectorPresetDTO) =>
   p.kind === 'mcp' &&
   !p.secretFields.length &&
-  (p.auth === 'oauth' || p.auth === 'none');
+  (p.auth === 'oauth' || p.auth === 'none') &&
+  !p.oauthApp &&
+  !p.restricted &&
+  !p.localLogin;
 
 type PresetState =
   | { kind: 'none' }
@@ -189,7 +206,13 @@ function CodeBox({ text }: { text: string }) {
           toast.push({ tone: 'ok', text: t('connCopiedToast') });
         }}
       >
-        {copied ? t('connCopied') : t('connCopy')}
+        {copied ? (
+          <>
+            {t('connCopied')} <CheckIcon size={14} aria-hidden="true" />
+          </>
+        ) : (
+          t('connCopy')
+        )}
       </Button>
     </div>
   );
@@ -229,7 +252,9 @@ function FixedField({ label, value }: { label: string; value: string }) {
       <span className="k">{label}</span>
       <div className="v">
         <code>{value}</code>
-        <i aria-hidden="true">🔒</i>
+        <i aria-hidden="true">
+          <LockKeyhole size={14} aria-hidden="true" />
+        </i>
       </div>
     </div>
   );
@@ -361,7 +386,7 @@ function AgentsStep({
       <small className="ay-hint-inline">{t('connAgentsPickHelp')}</small>
       {trusted && value.length === 0 && (
         <div className="ay-strip warn" role="note">
-          <span aria-hidden="true">⚠</span>{' '}
+          <TriangleAlert size={14} aria-hidden="true" />{' '}
           <span>{t('connAgentsTrustedHint')}</span>
         </div>
       )}
@@ -593,7 +618,7 @@ function AddCliModal({
               />
               {preset.gitCredential && (
                 <div className="ay-strip info" role="note">
-                  <span aria-hidden="true">🔑</span>{' '}
+                  <KeyRound size={14} aria-hidden="true" />{' '}
                   <span>
                     <b>{t('connGitStrip')}</b> {t('connGitStripBody')}
                   </span>
@@ -614,7 +639,21 @@ function AddCliModal({
   );
 }
 
-/** Adicionar MCP do catálogo: campos fixos 🔒, escolha OAuth/token (GitHub) ou chave opcional (Context7). */
+/** Adicionar MCP do catálogo: campos fixos (cadeado), escolha OAuth/token (GitHub) ou chave opcional (Context7). */
+/** Aviso do preset que precisa de algo antes de funcionar (app OAuth, login local, acesso restrito). */
+function SetupNote({ preset }: { preset: ConnectorPresetDTO }) {
+  const { t } = useTranslation();
+  const loc = useLoc();
+  if (!preset.setupNote || preset.setup === 'ready') return null;
+  return (
+    <div className="ay-strip info ay-setup-note" role="note">
+      <Info size={14} aria-hidden="true" />
+      <span className="sr-only">{t('connSetupTitle')}: </span>
+      <span>{loc(preset.setupNote)}</span>
+    </div>
+  );
+}
+
 function AddMcpModal({
   preset,
   agents,
@@ -634,11 +673,16 @@ function AddMcpModal({
   const [trusted, setTrusted] = useState(false);
   const [agentIds, setAgentIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [client, setClient] = useState({ id: '', secret: '' });
   const name = loc(preset.name);
   const showFields = choice ? auth === 'token' : preset.secretFields.length > 0;
+  /** App OAuth próprio só vale na autorização OAuth (não no token pessoal). */
+  const needsClient = !!preset.oauthApp && !(choice && auth === 'token');
+  const missingClient = needsClient && !client.id.trim();
   const missingRequired =
-    showFields &&
-    preset.secretFields.some((f) => !f.optional && !values[f.name]?.trim());
+    missingClient ||
+    (showFields &&
+      preset.secretFields.some((f) => !f.optional && !values[f.name]?.trim()));
   const oauth = choice && auth === 'oauth';
   const label = oauth
     ? t('connAddOauth', { name })
@@ -651,6 +695,16 @@ function AddMcpModal({
     const ok = await onSubmit(preset, {
       ...(choice ? { authMode: auth } : {}),
       ...(Object.keys(secrets).length ? { secrets } : {}),
+      ...(needsClient
+        ? {
+            oauthClient: {
+              clientId: client.id.trim(),
+              ...(client.secret.trim()
+                ? { clientSecret: client.secret.trim() }
+                : {}),
+            },
+          }
+        : {}),
       trusted,
       ...(agentIds.length ? { agentIds } : {}),
     });
@@ -703,7 +757,9 @@ function AddMcpModal({
         stepRef={stepRef}
         scrollRef={scrollRef}
         blockedText={
-          step === 0 && missingRequired ? t('connWizCredBlocked') : null
+          step === 0 && missingRequired
+            ? t(missingClient ? 'connOauthClientBlocked' : 'connWizCredBlocked')
+            : null
         }
         busy={busy}
         last={last}
@@ -719,6 +775,7 @@ function AddMcpModal({
       >
         {step === 0 && (
           <div className="ay-stack-form">
+            <SetupNote preset={preset} />
             <div className="ay-sect">
               <div className="k">
                 {t('connWillAdd')}{' '}
@@ -726,6 +783,13 @@ function AddMcpModal({
               </div>
               {fixedFields(preset, t)}
             </div>
+            {preset.localLogin && (
+              <div className="ay-sect">
+                <div className="k">{t('connLocalLoginTitle')}</div>
+                <p className="ay-hint-inline">{t('connLocalLoginHelp')}</p>
+                <CodeBox text={preset.localLogin} />
+              </div>
+            )}
             {choice && (
               <section className="ay-step">
                 <div className="sn">
@@ -773,6 +837,35 @@ function AddMcpModal({
                   onChange={(v) => setValues({ ...values, [f.name]: v })}
                 />
               ))}
+            {needsClient && (
+              <div className="ay-sect ay-oauth-app">
+                <div className="k">{t('connOauthAppTitle')}</div>
+                <label className="ay-label">
+                  <span>{t('connOauthClientId')}</span>
+                  <input
+                    className="ay-field mono"
+                    autoComplete="off"
+                    value={client.id}
+                    onChange={(e) =>
+                      setClient({ ...client, id: e.target.value })
+                    }
+                  />
+                </label>
+                <label className="ay-label">
+                  <span>{t('connOauthClientSecret')}</span>
+                  <input
+                    className="ay-field"
+                    type="password"
+                    autoComplete="new-password"
+                    value={client.secret}
+                    onChange={(e) =>
+                      setClient({ ...client, secret: e.target.value })
+                    }
+                  />
+                </label>
+                <p className="ay-hint-inline">{t('connOauthClientHelp')}</p>
+              </div>
+            )}
           </div>
         )}
         {step === 1 && (
@@ -878,7 +971,7 @@ function Banner({
   if (state.kind === 'notfound')
     return (
       <div className="ay-strip warn" role="note">
-        ⚠{' '}
+        <TriangleAlert size={14} aria-hidden="true" />{' '}
         {t('connBannerNotFound', {
           command: preset.kind === 'cli' ? preset.command : '',
         })}
@@ -886,8 +979,18 @@ function Banner({
     );
   if (state.kind === 'pending')
     return (
-      <div className="ay-strip info" role="status">
-        {t('connBannerPending')}
+      <div className="ay-strip info ay-strip-row" role="status">
+        <span>{t('connBannerPending')}</span>
+        {canEdit && (
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={connecting}
+            onClick={onConnect}
+          >
+            {t('mcpConnect')}
+          </Button>
+        )}
       </div>
     );
   return (
@@ -909,6 +1012,95 @@ function Banner({
         >
           {state.kind === 'expired' ? t('mcpReconnect') : t('mcpConnect')}
         </Button>
+      )}
+    </div>
+  );
+}
+
+/** Dono: um interruptor por agente para ligar/desligar o conector (GUI-39). */
+function AgentLinks({
+  api,
+  orgId,
+  kind,
+  row,
+  agents,
+}: {
+  api: ChatApi;
+  orgId: string;
+  kind: 'mcp' | 'cli';
+  row: PresetRow;
+  agents: AgentDTO[] | undefined;
+}) {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const refresh = useRefresh(orgId);
+  const [pending, setPending] = useState<Record<string, boolean>>({});
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a lista nova dos agentes substitui o estado otimista
+  useEffect(() => setPending({}), [agents]);
+  const idsOf = (a: AgentDTO) =>
+    kind === 'mcp' ? a.mcpServerIds : a.cliToolIds;
+  const isOn = (a: AgentDTO) => pending[a.id] ?? idsOf(a).includes(row.id);
+  const list = agents ?? [];
+  const on = list.filter(isOn);
+  const toggle = async (a: AgentDTO, next: boolean) => {
+    setPending((p) => ({ ...p, [a.id]: next }));
+    const rest = idsOf(a).filter((id) => id !== row.id);
+    const ids = next ? [...rest, row.id] : rest;
+    try {
+      if (kind === 'mcp') await api.setAgentMcpServers(orgId, a.id, ids);
+      else await api.setAgentCliTools(orgId, a.id, ids);
+      toast.push({
+        tone: 'ok',
+        text: t(next ? 'connAgentLinked' : 'connAgentUnlinked', {
+          agent: a.name,
+          name: row.name,
+        }),
+      });
+      refresh();
+    } catch {
+      setPending((p) => {
+        const { [a.id]: _, ...keep } = p;
+        return keep;
+      });
+      toast.push({ tone: 'bad', text: t('connAgentLinkFailed') });
+    }
+  };
+  return (
+    <div className="ay-sect" data-agent-links>
+      <div className="k">
+        {t('connUsedBy')} <span className="hint">· {on.length}</span>
+      </div>
+      {list.length ? (
+        <>
+          <p className="ay-hint-inline">
+            {on.length ? t('connAgentsToggleHint') : t('connUsedByNone')}
+          </p>
+          <div className="ay-agpick ay-agtoggle">
+            {list.map((a) => (
+              <div
+                className="agrow"
+                key={a.id}
+                {...(isOn(a) ? { 'data-testid': 'preset-agent' } : {})}
+              >
+                <AgentAvatar
+                  config={avatarConfig(a.avatar)}
+                  seed={a.id}
+                  state="idle"
+                  size={24}
+                  label={a.name}
+                />
+                <span className="nm">{a.name}</span>
+                <Switch
+                  checked={isOn(a)}
+                  label={t('connAgentToggle', { agent: a.name })}
+                  onChange={(next) => void toggle(a, next)}
+                />
+              </div>
+            ))}
+          </div>
+        </>
+      ) : (
+        <p className="ay-hint-inline">{t('connNoAgentsYet')}</p>
       )}
     </div>
   );
@@ -945,7 +1137,7 @@ function AgentsUsing({ agents }: { agents: AgentDTO[] }) {
 
 type Swap = { on: boolean; value: string };
 
-/** Painel do preset instalado: fixos 🔒, nome, segredos "•••• definido"/Trocar, confiável, agentes e Remover. */
+/** Painel do preset instalado: fixos (cadeado), nome, segredos "•••• definido"/Trocar, confiável, agentes e Remover. */
 function PresetPanel({
   api,
   orgId,
@@ -1224,11 +1416,12 @@ function PresetPanel({
             })
           ) : mcpRow?.auth === 'oauth' ? (
             <div className="ay-strip" role="note">
-              🔐 {t('connUsesOauth')}
+              <LockKeyhole size={14} aria-hidden="true" /> {t('connUsesOauth')}
             </div>
           ) : cliRow && preset.kind === 'cli' && preset.loginHint ? (
             <div className="ay-strip" role="note">
-              🔑 {t('connUsesLogin', { hint: preset.loginHint })}
+              <KeyRound size={14} aria-hidden="true" />{' '}
+              {t('connUsesLogin', { hint: preset.loginHint })}
             </div>
           ) : (
             <p className="ay-hint-inline">{t('connNoSecret')}</p>
@@ -1245,7 +1438,7 @@ function PresetPanel({
         />
         {preset.kind === 'cli' && preset.gitCredential && (
           <div className="ay-strip info" role="note">
-            🔑 {t('connGitBand')}
+            <KeyRound size={14} aria-hidden="true" /> {t('connGitBand')}
           </div>
         )}
         <TrustedUnlinkedStrip
@@ -1256,7 +1449,17 @@ function PresetPanel({
           readOnly={readOnly}
           agents={agents}
         />
-        <AgentsUsing agents={users} />
+        {readOnly ? (
+          <AgentsUsing agents={users} />
+        ) : (
+          <AgentLinks
+            api={api}
+            orgId={orgId}
+            kind={preset.kind}
+            row={row}
+            agents={agents}
+          />
+        )}
       </div>
       {confirm && (
         <Dialog
@@ -1399,6 +1602,19 @@ function PresetCard({
         <KindTag kind={preset.kind} />
       </div>
       <p>{loc(preset.description)}</p>
+      {(preset.source === 'community' ||
+        (!installed && preset.setup !== 'ready')) && (
+        <div className="meta">
+          {preset.source === 'community' && (
+            <Tag tone="info" title={t('connSourceCommunityHelp')}>
+              {t('connSourceCommunity')}
+            </Tag>
+          )}
+          {!installed && preset.setup !== 'ready' && (
+            <Tag tone="warn">{t('connNeedsSetup')}</Tag>
+          )}
+        </div>
+      )}
       <div className="ft">
         {state.kind === 'none' ? (
           <Tag tone="accent">{t('connStateNotAdded')}</Tag>
@@ -1512,6 +1728,9 @@ export function ConnectorsSection({
   const [filter, setFilter] = useState<ConnectorKind>(kind ?? 'all');
   useEffect(() => setFilter(kind ?? 'all'), [kind]);
   const [q, setQ] = useState('');
+  const [cat, setCat] = useState<ConnectorCategory | 'all'>('all');
+  const catRef = useRef<HTMLDivElement | null>(null);
+  useWheelScrollX(catRef);
   const [picked, setPicked] = useState<Picked>(null);
   const [adding, setAdding] = useState<ConnectorPresetDTO | null>(null);
   const [custom, setCustom] = useState(false);
@@ -1551,12 +1770,25 @@ export function ConnectorsSection({
     onKind?.(k);
   };
   const query = q.trim().toLowerCase();
-  const matches = (p: ConnectorPresetDTO) =>
+  const matchesText = (p: ConnectorPresetDTO) =>
     (filter === 'all' || p.kind === filter) &&
     (!query ||
-      `${loc(p.name)} ${loc(p.description)} ${p.kind === 'cli' ? p.command : ''}`
+      `${loc(p.name)} ${loc(p.description)} ${p.kind === 'cli' ? p.command : ''} ${t(`connCat_${p.category}`)}`
         .toLowerCase()
         .includes(query));
+  const matches = (p: ConnectorPresetDTO) =>
+    matchesText(p) && (cat === 'all' || p.category === cat);
+  /** Categorias com algum preset no tipo escolhido; a contagem respeita a busca. */
+  const ofKind = (catalog.data ?? []).filter(
+    (p) => filter === 'all' || p.kind === filter,
+  );
+  const textHits = (catalog.data ?? []).filter(matchesText);
+  const catItems = CONNECTOR_CATEGORIES.filter(
+    (c) => c === cat || ofKind.some((p) => p.category === c),
+  ).map((c) => ({
+    id: c,
+    count: textHits.filter((p) => p.category === c).length,
+  }));
   const rowOf = (p: ConnectorPresetDTO): PresetRow | undefined =>
     p.installed
       ? p.kind === 'mcp'
@@ -1565,9 +1797,10 @@ export function ConnectorsSection({
       : undefined;
   const effective = (p: ConnectorPresetDTO) => withRow(p, rowOf(p));
   const shown = (catalog.data ?? []).filter(matches).map(effective);
-  const groups = (['mcp', 'cli'] as const)
-    .map((k) => ({ k, list: shown.filter((p) => p.kind === k) }))
-    .filter((g) => g.list.length);
+  const groups = CONNECTOR_CATEGORIES.map((k) => ({
+    k,
+    list: shown.filter((p) => p.category === k),
+  })).filter((g) => g.list.length);
 
   const pickedPreset =
     picked?.type === 'preset'
@@ -1610,7 +1843,7 @@ export function ConnectorsSection({
   const customLoading = !customError && (!servers.data || !tools.data);
   const customAction = isOwner && !customError && !customLoading && (
     <Button variant="secondary" size="sm" className="own" onClick={openCustom}>
-      {`＋ ${t('connCustomNew')}`}
+      <Plus size={14} aria-hidden="true" /> {t('connCustomNew')}
     </Button>
   );
   const pickedCustom =
@@ -1647,6 +1880,7 @@ export function ConnectorsSection({
         <>
           <div className="ay-cat-tools">
             <div className="ay-search">
+              <Search size={16} aria-hidden="true" className="ay-search-ico" />
               <input
                 className="ay-field"
                 type="search"
@@ -1668,19 +1902,44 @@ export function ConnectorsSection({
               ]}
             />
           </div>
+          {/* biome-ignore lint/a11y/useSemanticElements: filtros de categoria como botões alternáveis */}
+          <div
+            ref={catRef}
+            className="ay-cat-filter"
+            role="group"
+            aria-label={t('connCategoryLabel')}
+          >
+            <button
+              type="button"
+              aria-pressed={cat === 'all'}
+              onClick={() => setCat('all')}
+            >
+              {t('connCategoryAll')}
+              <span className="n">{textHits.length}</span>
+            </button>
+            {catItems.map((c) => (
+              <button
+                type="button"
+                key={c.id}
+                aria-pressed={cat === c.id}
+                onClick={() => setCat(c.id)}
+              >
+                {t(`connCat_${c.id}`)}
+                <span className="n">{c.count}</span>
+              </button>
+            ))}
+          </div>
           {groups.length ? (
             groups.map((g) => (
               <div key={g.k}>
                 <GroupTitle count={g.list.length}>
-                  {t(g.k === 'mcp' ? 'connGroupMcp' : 'connGroupCli')}
+                  {t(`connCat_${g.k}`)}
                 </GroupTitle>
                 {/* biome-ignore lint/a11y/useSemanticElements: grade de cartões com lista ARIA */}
                 <div
                   className="ay-cat-gal"
                   role="list"
-                  aria-label={t(
-                    g.k === 'mcp' ? 'connGroupMcp' : 'connGroupCli',
-                  )}
+                  aria-label={t(`connCat_${g.k}`)}
                 >
                   {g.list.map((p, i) => (
                     <PresetCard
@@ -1706,7 +1965,7 @@ export function ConnectorsSection({
           ) : (
             <div className="ay-skills-empty" role="status">
               <div className="ay-skills-empty-ill" aria-hidden="true">
-                ⌕
+                <Search size={30} aria-hidden="true" />
               </div>
               <h4>{t('connNoResultsTitle')}</h4>
               <p>{t('connNoResultsBody', { q })}</p>
@@ -1715,7 +1974,7 @@ export function ConnectorsSection({
                   onClick={openCustom}
                   aria-label={`${t('connCustomModal')} — ${t('connNoResultsTitle')}`}
                 >
-                  {`＋ ${t('connCustomNew')}`}
+                  <Plus size={14} aria-hidden="true" /> {t('connCustomNew')}
                 </Button>
               ) : (
                 <p className="ay-panel-hint">{t('connNoResultsOwner')}</p>
@@ -1743,16 +2002,15 @@ export function ConnectorsSection({
         <ListSkeleton rows={2} />
       ) : customs.length === 0 ? (
         <ConnectionsEmpty
-          icon="＋"
+          icon={<Plus size={30} aria-hidden="true" />}
           title={t('connCustomEmptyTitle')}
           body={t('connCustomEmptyBody')}
           isOwner={isOwner}
           askOwner={t('connCustomEmptyOwner')}
           ownerAction={
-            <Button
-              onClick={openCustom}
-              aria-label={t('connCustomModal')}
-            >{`＋ ${t('connCustomNew')}`}</Button>
+            <Button onClick={openCustom} aria-label={t('connCustomModal')}>
+              <Plus size={14} aria-hidden="true" /> {t('connCustomNew')}
+            </Button>
           }
         />
       ) : (
@@ -1775,7 +2033,7 @@ export function ConnectorsSection({
             >
               {c.kind === 'mcp' ? (
                 <NameCell
-                  icon="🔌"
+                  icon={<Plug size={16} aria-hidden="true" />}
                   title={c.row.name}
                   sub={`${c.row.transport} · ${
                     c.row.transport === 'http'
@@ -1785,7 +2043,7 @@ export function ConnectorsSection({
                 />
               ) : (
                 <NameCell
-                  icon="›_"
+                  icon={<SquareTerminal size={16} aria-hidden="true" />}
                   title={
                     <>
                       {c.row.name} <code>{c.row.command}</code>

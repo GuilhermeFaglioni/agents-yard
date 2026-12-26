@@ -218,3 +218,30 @@ it('seed cria a org com o fuso de SEED_TIMEZONE (padrÃ£o America/Sao_Paulo; invÃ
     else process.env.SEED_TIMEZONE = previous;
   }
 });
+
+it('A2: SEED_EMAIL e SEED_NAME definem o login do dono', async () => {
+  const db = await createTestDb();
+  const previous = [process.env.SEED_EMAIL, process.env.SEED_NAME];
+  process.env.SEED_EMAIL = 'dona@exemplo.com';
+  process.env.SEED_NAME = 'Dona';
+  try {
+    await seedDevWorkspace({
+      db,
+      secret: 'test-secret-that-is-at-least-32-characters-long',
+      baseURL: 'http://localhost:3000',
+      runnerToken: 'test-runner-token',
+      password: 'a-long-test-password',
+      log: () => {},
+    });
+    const users = await db.select().from(schema.user);
+    expect(users.map(({ email, name }) => ({ email, name }))).toEqual([
+      { email: 'dona@exemplo.com', name: 'Dona' },
+    ]);
+  } finally {
+    for (const [i, key] of ['SEED_EMAIL', 'SEED_NAME'].entries()) {
+      if (previous[i] === undefined) delete process.env[key];
+      else process.env[key] = previous[i];
+    }
+    await db.$client.close();
+  }
+});

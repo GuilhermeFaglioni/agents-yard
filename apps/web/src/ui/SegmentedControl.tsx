@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
+import { useWheelScrollX } from './useWheelScrollX';
 
 export type SegmentItem = { id: string; label: string };
 
@@ -22,12 +23,16 @@ export function SegmentedControl({
 }) {
   const [box, setBox] = useState({ x: 0, w: 0 });
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  // Sem touchpad, a roda do mouse rola as abas na horizontal.
+  useWheelScrollX(listRef, scrollable);
   const index = Math.max(
     0,
     items.findIndex((i) => i.id === value),
   );
   // O thumb segue a aba ativa medida (não a divisão igual): as abas têm larguras
   // diferentes por causa do texto, e a medida mantém thumb e aba alinhados.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: items.length refaz a medida e observa os botões novos quando a lista muda.
   useLayoutEffect(() => {
     const measure = () => {
       const el = refs.current[index];
@@ -53,7 +58,7 @@ export function SegmentedControl({
     }
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(measure);
-    refs.current.forEach((b) => b && ro.observe(b));
+    for (const b of refs.current) if (b) ro.observe(b);
     return () => ro.disconnect();
   }, [scrollable, index, items.length]);
   const move = (e: KeyboardEvent, to: number) => {
@@ -65,6 +70,7 @@ export function SegmentedControl({
   };
   return (
     <div
+      ref={listRef}
       className={scrollable ? 'ay-seg sc' : 'ay-seg'}
       role="tablist"
       aria-label={ariaLabel}

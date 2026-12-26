@@ -39,26 +39,37 @@ const rowOf = async (name: string) =>
 const openRow = async (name: string) => fireEvent.click(await rowOf(name));
 /** ＋ Personalizado: o modal abre em MCP; "CLI" troca o formulário (remonta o modal). */
 const openNew = async (kind: 'mcp' | 'cli') => {
-  fireEvent.click(await screen.findByText(`＋ ${T('connCustomNew')}`));
+  fireEvent.click(await screen.findByText(T('connCustomNew')));
   const dlg = await screen.findByRole('dialog');
   if (kind === 'mcp') return dlg;
   fireEvent.click(within(dlg).getByRole('tab', { name: 'CLI' }));
   return screen.findByRole('dialog');
 };
+// A aba nasce em about:blank no clique (contra bloqueio de pop-up) e depois navega para a autorização.
 const stubOpen = () => {
-  const open = mock(() => null);
+  const tab = {
+    opener: {} as unknown,
+    location: { href: '' },
+    close: mock(() => {}),
+  };
+  const open = Object.assign(
+    mock(() => tab),
+    { tab },
+  );
   window.open = open as unknown as typeof window.open;
   return open;
 };
 
 describe('Configurações: abas', () => {
-  it('Conectores (MCP + CLI) é a última aba, depois de Skills', () => {
+  it('Conectores (MCP + CLI) vem depois de Skills; Servidor MCP (GUI-46) fecha o grupo Conexões', () => {
     expect(SETTINGS_TABS).toEqual([
       'appearance',
       'account',
+      'notifications',
       'workspace',
       'skills',
       'connectors',
+      'mcp',
     ]);
   });
 });
@@ -78,14 +89,14 @@ describe('Configurações → MCPs', () => {
     expect(within(local).getByText(T('mcpTrustedYes'))).toBeTruthy();
     // o selo de status só existe em OAuth
     expect(within(local).queryByText(T('mcpStatusConnected'))).toBeNull();
-    expect(screen.getByText(`＋ ${T('connCustomNew')}`)).toBeTruthy();
+    expect(screen.getByText(T('connCustomNew'))).toBeTruthy();
   });
 
   it('não-dono vê a lista e a faixa, sem criar; o painel abre só para leitura', async () => {
     view(createFakeChat().api, 'mcps', false);
     expect(await screen.findAllByTestId('connection-row')).toHaveLength(4);
     expect(screen.getByText(T('connOwnerOnly'))).toBeTruthy();
-    expect(screen.queryByText(`＋ ${T('connCustomNew')}`)).toBeNull();
+    expect(screen.queryByText(T('connCustomNew'))).toBeNull();
     expect(screen.queryByText(T('mcpReconnect'))).toBeNull();
     await openRow('GitHub');
     const panel = await screen.findByTestId('edit-panel');
@@ -151,10 +162,12 @@ describe('Configurações → MCPs', () => {
     fireEvent.click(within(dlg).getByText(T('mcpCreateConnect')));
     await waitFor(() => expect(connect).toHaveBeenCalled());
     expect(createMcp.mock.calls[0]?.[1]).toMatchObject({ auth: 'oauth' });
-    await waitFor(() => expect(open).toHaveBeenCalled());
-    expect(String((open.mock.calls[0] as unknown[])[0])).toContain(
-      'https://auth.exemplo.dev/authorize',
+    await waitFor(() =>
+      expect(open.tab.location.href).toContain(
+        'https://auth.exemplo.dev/authorize',
+      ),
     );
+    expect(open.tab.opener).toBeNull();
   });
 
   it('"Avançado" guarda client id e secret só no modal OAuth', async () => {
@@ -230,7 +243,7 @@ describe('Configurações → MCPs', () => {
     fireEvent.change(within(dlg).getByLabelText(T('mcpArgs')), {
       target: { value: '-y @mcp/fs ./ws' },
     });
-    fireEvent.click(within(dlg).getByText(`＋ ${T('secretAdd')}`));
+    fireEvent.click(within(dlg).getByText(T('secretAdd')));
     fireEvent.change(within(dlg).getByLabelText(T('secretName')), {
       target: { value: 'LOG_LEVEL' },
     });
@@ -321,7 +334,7 @@ describe('Configurações → MCPs', () => {
     await waitFor(() => expect(open).toHaveBeenCalled());
   });
 
-  it('falha ao iniciar OAuth mostra aviso e não abre janela', async () => {
+  it('falha ao iniciar OAuth mostra aviso e fecha a aba aberta no clique', async () => {
     const api = createFakeChat().api;
     const connect = mock(async () => {
       throw new ApiError(400, 'oauth_unavailable');
@@ -332,7 +345,8 @@ describe('Configurações → MCPs', () => {
     const panel = await screen.findByTestId('connection-editor');
     fireEvent.click(within(panel).getByText(T('mcpReconnect')));
     expect(await screen.findByText(T('mcpConnectFailed'))).toBeTruthy();
-    expect(open).not.toHaveBeenCalled();
+    expect(open.tab.close).toHaveBeenCalled();
+    expect(open.tab.location.href).toBe('');
   });
 
   it('exclui com confirmação (diálogo pequeno)', async () => {
@@ -461,7 +475,7 @@ describe('Configurações → CLIs', () => {
     fireEvent.change(within(dlg).getByLabelText(T('cliCommand')), {
       target: { value: 'gh' },
     });
-    fireEvent.click(within(dlg).getByText(`＋ ${T('secretAdd')}`));
+    fireEvent.click(within(dlg).getByText(T('secretAdd')));
     fireEvent.change(within(dlg).getByLabelText(T('secretName')), {
       target: { value: 'GH_TOKEN' },
     });
@@ -511,7 +525,7 @@ describe('Configurações → CLIs', () => {
     view(createFakeChat().api, 'clis', false);
     expect(await screen.findAllByTestId('connection-row')).toHaveLength(3);
     expect(screen.getByText(T('connOwnerOnly'))).toBeTruthy();
-    expect(screen.queryByText(`＋ ${T('connCustomNew')}`)).toBeNull();
+    expect(screen.queryByText(T('connCustomNew'))).toBeNull();
   });
 
   it('exclui com confirmação', async () => {

@@ -1,8 +1,11 @@
 import { AgentAvatar } from '@agents-yard/ui';
+import { CircleCheck, Cpu, GitBranch, MessageCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { avatarConfig } from '../chat/avatar';
+import { liveDot, liveStateOf } from '../chat/liveState';
 import type { AgentDTO, TeamDTO } from '../chat/types';
 import { TeamAvatar } from './Assignee';
+import { LiveLabel } from './LivePresence';
 
 const DOT = {
   working: 'work',
@@ -21,6 +24,22 @@ export function AgentLive({
 }) {
   const { t } = useTranslation();
   const s = agent.activity.state;
+  const live = liveStateOf(agent.activity);
+  // GUI-24: com o detalhe do servidor, o rótulo diz o que o agente faz agora (ícone + texto)
+  if (!live.legacy && s !== 'idle' && s !== 'offline')
+    return (
+      <div
+        className={`ay-live ${s}${live.state === 'blocked' ? ' blocked' : ''}`}
+        data-state={s}
+        data-live={live.state}
+      >
+        <span className="ay-av-wrap ay-live-dot">
+          <i className={`ay-st ${liveDot(live)}`} aria-hidden="true" />
+        </span>
+        <LiveLabel live={live} />
+        {taskTitle && <span className="ay-live-task">“{taskTitle}”</span>}
+      </div>
+    );
   return (
     <div className={`ay-live ${s}`} data-state={s}>
       <span className="ay-av-wrap ay-live-dot">
@@ -66,12 +85,7 @@ export function AgentCard({
   onMessage?: ((agentId: string) => void) | undefined;
 }) {
   const { t } = useTranslation();
-  const avState =
-    agent.activity.state === 'working'
-      ? 'running'
-      : agent.activity.state === 'waiting'
-        ? 'waiting'
-        : 'idle';
+  const avState = liveStateOf(agent.activity).avatar;
   const leads = new Set(
     teams.filter((x) => x.leader.id === agent.id).map((x) => x.id),
   );
@@ -103,7 +117,10 @@ export function AgentCard({
         {agent.description && <span className="desc">{agent.description}</span>}
         <AgentLive agent={agent} taskTitle={taskTitle} />
         <span className="foot">
-          <span className="chip">◇ {agent.model ?? t('modelDefault')}</span>
+          <span className="chip">
+            <Cpu size={12} aria-hidden="true" />{' '}
+            {agent.model ?? t('modelDefault')}
+          </span>
           {agent.teams.map((tm) => (
             <span className="chip" key={tm.id}>
               {leads.has(tm.id)
@@ -112,6 +129,7 @@ export function AgentCard({
             </span>
           ))}
           <span className="chip end">
+            <CircleCheck size={12} aria-hidden="true" />{' '}
             {t('agentOpenTasks', { count: agent.openTasks })}
           </span>
         </span>
@@ -125,7 +143,7 @@ export function AgentCard({
           onClick={() => onMessage(agent.id)}
         >
           <span className="ay-ac-dm-ico" aria-hidden="true">
-            💬
+            <MessageCircle size={16} aria-hidden="true" />
           </span>
         </button>
       )}
@@ -183,10 +201,12 @@ export function TeamCard({
         </span>
         {team.kind === 'dev' && team.baseBranch && (
           <span className="chip mono">
+            <GitBranch size={12} aria-hidden="true" />{' '}
             {t('teamKindDevChip', { branch: team.baseBranch })}
           </span>
         )}
         <span className="chip end">
+          <CircleCheck size={12} aria-hidden="true" />{' '}
           {t('teamActiveTasks', { count: team.activeTasks })}
         </span>
       </span>

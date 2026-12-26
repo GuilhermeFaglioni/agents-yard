@@ -3,6 +3,7 @@
 **Dono:** back-end (GPT-6 Luna). **Depende de:** 01. **Branch:** `passo-4-02-motor`.
 
 ## Requisitos
+
 - **R1** Ferramentas do §3 no gateway (`listTools` conforme o `reason` da execução), com validações,
   limites de profundidade/abertas e passo `task`.
 - **R2** Fim de execução `task`/`verify` aplica §2 (lembrete único, `blocked` por `no_completion`/
@@ -15,6 +16,7 @@
   leva `task_id` (fica no bloco abaixo do cartão).
 
 ## Critérios de aceite
+
 - **A1** Fluxo feliz: task → complete_task (evidência completa) → verify → approve → `done`.
 - **A2** Evidência faltando critério → isError, tarefa segue `in_progress`.
 - **A3** Reprovar → nova execução do responsável na mesma sessão com o motivo no prompt; 3ª reprovação → blocked.
@@ -26,4 +28,5 @@
 - **A9** Concorrência: approve e cancel simultâneos → um vence, estado consistente.
 
 ## Verificação
+
 `bun run typecheck && bun run lint && bun run test`.

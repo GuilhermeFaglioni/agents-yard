@@ -4,6 +4,7 @@ import {
   boolean,
   check,
   customType,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -14,6 +15,7 @@ import {
   timestamp,
   unique,
   uniqueIndex,
+  vector,
 } from 'drizzle-orm/pg-core';
 
 const createdAt = () =>
@@ -70,13 +72,24 @@ export const verification = pgTable('verification', {
   createdAt: timestamp('created_at').notNull().defaultNow(),
   updatedAt: timestamp('updated_at').notNull().defaultNow(),
 });
-export const organizations = pgTable('organizations', {
-  id: text('id').primaryKey(),
-  name: text('name').notNull(),
-  slug: text('slug').notNull().unique(),
-  timezone: text('timezone').notNull().default('UTC'),
-  createdAt: timestamp('created_at').notNull().defaultNow(),
-});
+export const organizations = pgTable(
+  'organizations',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    slug: text('slug').notNull().unique(),
+    timezone: text('timezone').notNull().default('UTC'),
+    /** Passo 12 · 20: orçamento mensal da org (USD, mês no fuso da org); `null` = sem limite. */
+    monthlyBudgetUsd: numeric('monthly_budget_usd'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      'organizations_monthly_budget_check',
+      sql`${table.monthlyBudgetUsd} is null or (${table.monthlyBudgetUsd} > 0 and ${table.monthlyBudgetUsd} <= 1000000)`,
+    ),
+  ],
+);
 
 export const members = pgTable(
   'members',
@@ -93,6 +106,7 @@ export const members = pgTable(
   },
   (table) => [
     unique('members_org_user_unique').on(table.orgId, table.userId),
+    unique('members_id_org_unique').on(table.id, table.orgId),
     check('members_role_check', sql`${table.role} in ('owner', 'member')`),
   ],
 );
@@ -233,20 +247,54 @@ export const agents = pgTable(
     yolo: boolean('yolo').notNull().default(false),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     machineId: text('machine_id').references(() => machines.id),
+    ownerMemberId: text('owner_member_id'),
     avatar: jsonb('avatar'),
     browserEnabled: boolean('browser_enabled').notNull().default(false),
     desktopEnabled: boolean('desktop_enabled').notNull().default(false),
     browserProfileResetAt: timestamp('browser_profile_reset_at', {
       withTimezone: true,
     }),
+    monthlyBudgetUsd: numeric('monthly_budget_usd'),
+    budgetAlertPercent: integer('budget_alert_percent').notNull().default(80),
+    /** Passo 12 · 20: o que o motor faz ao estourar (`warn` | `pause` | `switch_model`). */
+    budgetMode: text('budget_mode').notNull().default('warn'),
+    budgetFallbackModel: text('budget_fallback_model'),
+    runBudgetUsd: numeric('run_budget_usd'),
+    budgetPausedAt: timestamp('budget_paused_at', { withTimezone: true }),
+    budgetPausedScope: text('budget_paused_scope'),
     createdAt: createdAt(),
   },
   (table) => [
     unique('agents_org_handle_unique').on(table.orgId, table.handle),
+    foreignKey({
+      name: 'agents_owner_member_org_fk',
+      columns: [table.ownerMemberId, table.orgId],
+      foreignColumns: [members.id, members.orgId],
+    }),
     uniqueIndex('agents_org_workspace_bot_unique')
       .on(table.orgId)
       .where(sql`${table.role} = 'workspace_bot'`),
     check('agents_handle_check', sql`${table.handle} ~ '^[a-z0-9_]{2,32}$'`),
+    check(
+      'agents_monthly_budget_check',
+      sql`${table.monthlyBudgetUsd} is null or (${table.monthlyBudgetUsd} > 0 and ${table.monthlyBudgetUsd} <= 1000000)`,
+    ),
+    check(
+      'agents_budget_alert_percent_check',
+      sql`${table.budgetAlertPercent} between 1 and 100`,
+    ),
+    check(
+      'agents_budget_mode_check',
+      sql`${table.budgetMode} in ('warn', 'pause', 'switch_model')`,
+    ),
+    check(
+      'agents_run_budget_check',
+      sql`${table.runBudgetUsd} is null or (${table.runBudgetUsd} > 0 and ${table.runBudgetUsd} <= 1000000)`,
+    ),
+    check(
+      'agents_budget_paused_scope_check',
+      sql`${table.budgetPausedScope} is null or ${table.budgetPausedScope} in ('agent', 'run', 'org')`,
+    ),
     check(
       'agents_name_check',
       sql`char_length(${table.name}) between 1 and 80`,
@@ -604,6 +652,44 @@ export const agentRecords = pgTable(
       .where(sql`${table.deletedAt} is null`),
   ],
 );
+export const agentGoals = pgTable(
+  'agent_goals',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    text: text('text').notNull(),
+    status: text('status').notNull().default('active'),
+    progress: integer('progress').notNull().default(0),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index('agent_goals_org_agent_created_idx').on(
+      table.orgId,
+      table.agentId,
+      table.createdAt,
+    ),
+    check(
+      'agent_goals_text_length_check',
+      sql`length(trim(${table.text})) between 1 and 500`,
+    ),
+    check(
+      'agent_goals_status_check',
+      sql`${table.status} in ('active', 'done')`,
+    ),
+    check(
+      'agent_goals_progress_check',
+      sql`${table.progress} between 0 and 100`,
+    ),
+  ],
+);
 export const agentRules = pgTable(
   'agent_rules',
   {
@@ -760,7 +846,7 @@ export const agentRuns = pgTable(
     ),
     check(
       'agent_runs_reason_check',
-      sql`${table.reason} in ('mention', 'chief', 'handoff', 'task', 'verify', 'dm', 'message') or left(${table.reason}, 6) = 'child_'`,
+      sql`${table.reason} in ('mention', 'chief', 'handoff', 'task', 'verify', 'dm', 'message', 'conversation') or left(${table.reason}, 6) = 'child_'`,
     ),
   ],
 );
@@ -821,6 +907,9 @@ export const tasks = pgTable(
     originKind: text('origin_kind').notNull().default('manual'),
     originId: text('origin_id'),
     routineRunId: text('routine_run_id'),
+    workflowStepId: text('workflow_step_id'),
+    // GUI-53: tarefa em ensaio (escritas simuladas, ver rehearsalWrites).
+    rehearsal: boolean('rehearsal').notNull().default(false),
     eventDepth: integer('event_depth').notNull().default(0),
     eventContext: text('event_context'),
   },
@@ -889,9 +978,12 @@ export const tasks = pgTable(
     uniqueIndex('tasks_routine_run_unique')
       .on(table.routineRunId)
       .where(sql`${table.routineRunId} is not null`),
+    uniqueIndex('tasks_workflow_step_unique')
+      .on(table.workflowStepId)
+      .where(sql`${table.workflowStepId} is not null`),
     check(
       'tasks_origin_kind_check',
-      sql`${table.originKind} in ('manual', 'routine', 'webhook', 'app_event', 'agent')`,
+      sql`${table.originKind} in ('manual', 'routine', 'webhook', 'app_event', 'agent', 'workflow')`,
     ),
     check('tasks_event_depth_check', sql`${table.eventDepth} between 0 and 3`),
     check(
@@ -905,55 +997,95 @@ export const tasks = pgTable(
   ],
 );
 
-export const routines = pgTable('routines', {
-  id: text('id').primaryKey(),
-  orgId: text('org_id').notNull().references(() => organizations.id),
-  name: text('name').notNull(),
-  ownerKind: text('owner_kind').notNull(),
-  ownerAgentId: text('owner_agent_id').references(() => agents.id),
-  ownerTeamId: text('owner_team_id').references(() => teams.id),
-  createdByMemberId: text('created_by_member_id').notNull().references(() => members.id),
-  enabled: boolean('enabled').notNull().default(true),
-  timezone: text('timezone').notNull(),
-  scheduleKind: text('schedule_kind').notNull(),
-  cronExpression: text('cron_expression'),
-  destinationChannelId: text('destination_channel_id').references(() => channels.id),
-  taskTitle: text('task_title').notNull(),
-  taskDescription: text('task_description').notNull().default(''),
-  taskCriteria: jsonb('task_criteria').$type<string[]>().notNull(),
-  secretCiphertext: text('secret_ciphertext'),
-  eventFilter: jsonb('event_filter').$type<{
-    events?: string[];
-    teamId?: string;
-    agentId?: string;
-    assigneeId?: string;
-    channelId?: string;
-    keyword?: string;
-  }>().notNull().default({}),
-  assigneeKind: text('assignee_kind').notNull(),
-  assigneeAgentId: text('assignee_agent_id').references(() => agents.id),
-  assigneeTeamId: text('assignee_team_id').references(() => teams.id),
-  followUp: text('follow_up').notNull().default('live'),
-  followUpInterval: integer('follow_up_interval').notNull().default(15),
-  channelDisplay: text('channel_display').notNull().default('hidden'),
-  dailyLimit: integer('daily_limit').notNull().default(24),
-  lastScheduledAt: timestamp('last_scheduled_at', { withTimezone: true }),
-  nextRunAt: timestamp('next_run_at', { withTimezone: true }),
-  deletedAt: timestamp('deleted_at', { withTimezone: true }),
-  createdAt: createdAt(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-}, (table) => [
-  check('routines_owner_check', sql`(${table.ownerKind} = 'agent' and ${table.ownerAgentId} is not null and ${table.ownerTeamId} is null) or (${table.ownerKind} = 'team' and ${table.ownerAgentId} is null and ${table.ownerTeamId} is not null)`),
-  check('routines_schedule_check', sql`(${table.scheduleKind} = 'cron' and ${table.cronExpression} is not null) or (${table.scheduleKind} in ('webhook', 'app_event') and ${table.cronExpression} is null)`),
-  check('routines_daily_limit_check', sql`${table.dailyLimit} between 1 and 1000`),
-  check('routines_assignee_check', sql`(${table.assigneeKind} = 'agent' and ${table.assigneeAgentId} is not null and ${table.assigneeTeamId} is null) or (${table.assigneeKind} = 'team' and ${table.assigneeAgentId} is null and ${table.assigneeTeamId} is not null)`),
-  check('routines_follow_up_check', sql`${table.followUp} in ('live', 'checkups', 'result_only')`),
-  check('routines_follow_up_interval_check', sql`${table.followUpInterval} in (5, 15, 30, 60)`),
-  check('routines_channel_display_check', sql`${table.channelDisplay} in ('running', 'done', 'message', 'hidden')`),
-  index('routines_org_enabled_next_run_index').on(table.orgId, table.enabled, table.nextRunAt),
-  index('routines_org_owner_agent_index').on(table.orgId, table.ownerAgentId),
-  index('routines_org_owner_team_index').on(table.orgId, table.ownerTeamId),
-]);
+export const routines = pgTable(
+  'routines',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    name: text('name').notNull(),
+    ownerKind: text('owner_kind').notNull(),
+    ownerAgentId: text('owner_agent_id').references(() => agents.id),
+    ownerTeamId: text('owner_team_id').references(() => teams.id),
+    createdByMemberId: text('created_by_member_id')
+      .notNull()
+      .references(() => members.id),
+    enabled: boolean('enabled').notNull().default(true),
+    timezone: text('timezone').notNull(),
+    scheduleKind: text('schedule_kind').notNull(),
+    cronExpression: text('cron_expression'),
+    destinationChannelId: text('destination_channel_id').references(
+      () => channels.id,
+    ),
+    taskTitle: text('task_title').notNull(),
+    taskDescription: text('task_description').notNull().default(''),
+    taskCriteria: jsonb('task_criteria').$type<string[]>().notNull(),
+    secretCiphertext: text('secret_ciphertext'),
+    eventFilter: jsonb('event_filter')
+      .$type<{
+        events?: string[];
+        teamId?: string;
+        agentId?: string;
+        assigneeId?: string;
+        channelId?: string;
+        keyword?: string;
+      }>()
+      .notNull()
+      .default({}),
+    assigneeKind: text('assignee_kind').notNull(),
+    assigneeAgentId: text('assignee_agent_id').references(() => agents.id),
+    assigneeTeamId: text('assignee_team_id').references(() => teams.id),
+    followUp: text('follow_up').notNull().default('live'),
+    followUpInterval: integer('follow_up_interval').notNull().default(15),
+    channelDisplay: text('channel_display').notNull().default('hidden'),
+    dailyLimit: integer('daily_limit').notNull().default(24),
+    lastScheduledAt: timestamp('last_scheduled_at', { withTimezone: true }),
+    nextRunAt: timestamp('next_run_at', { withTimezone: true }),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      'routines_owner_check',
+      sql`(${table.ownerKind} = 'agent' and ${table.ownerAgentId} is not null and ${table.ownerTeamId} is null) or (${table.ownerKind} = 'team' and ${table.ownerAgentId} is null and ${table.ownerTeamId} is not null)`,
+    ),
+    check(
+      'routines_schedule_check',
+      sql`(${table.scheduleKind} = 'cron' and ${table.cronExpression} is not null) or (${table.scheduleKind} in ('webhook', 'app_event') and ${table.cronExpression} is null)`,
+    ),
+    check(
+      'routines_daily_limit_check',
+      sql`${table.dailyLimit} between 1 and 1000`,
+    ),
+    check(
+      'routines_assignee_check',
+      sql`(${table.assigneeKind} = 'agent' and ${table.assigneeAgentId} is not null and ${table.assigneeTeamId} is null) or (${table.assigneeKind} = 'team' and ${table.assigneeAgentId} is null and ${table.assigneeTeamId} is not null)`,
+    ),
+    check(
+      'routines_follow_up_check',
+      sql`${table.followUp} in ('live', 'checkups', 'result_only')`,
+    ),
+    check(
+      'routines_follow_up_interval_check',
+      sql`${table.followUpInterval} in (5, 15, 30, 60)`,
+    ),
+    check(
+      'routines_channel_display_check',
+      sql`${table.channelDisplay} in ('running', 'done', 'message', 'hidden')`,
+    ),
+    index('routines_org_enabled_next_run_index').on(
+      table.orgId,
+      table.enabled,
+      table.nextRunAt,
+    ),
+    index('routines_org_owner_agent_index').on(table.orgId, table.ownerAgentId),
+    index('routines_org_owner_team_index').on(table.orgId, table.ownerTeamId),
+  ],
+);
 
 export const routineRuns = pgTable(
   'routine_runs',
@@ -1162,7 +1294,7 @@ export const agentRunSteps = pgTable(
     check('agent_run_steps_seq_check', sql`${table.seq} >= 1`),
     check(
       'agent_run_steps_kind_check',
-      sql`${table.kind} in ('context', 'model_call', 'message', 'error', 'tool_call', 'tool_result', 'approval', 'question', 'silent', 'delegate', 'task', 'message_sent', 'memory_updated', 'team_memory_updated', 'skill_used', 'screenshot')`,
+      sql`${table.kind} in ('context', 'model_call', 'message', 'error', 'tool_call', 'tool_result', 'approval', 'question', 'silent', 'delegate', 'task', 'message_sent', 'memory_updated', 'team_memory_updated', 'skill_used', 'screenshot', 'conversation_control')`,
     ),
   ],
 );
@@ -1198,6 +1330,9 @@ export const approvals = pgTable(
     deciderScope: text('decider_scope').notNull().default('channel'),
     validity: text('validity'),
     systemReason: text('system_reason'),
+    directory: text('directory'),
+    reason: text('reason'),
+    risk: text('risk'),
     createdAt: createdAt(),
   },
   (table) => [
@@ -1212,6 +1347,10 @@ export const approvals = pgTable(
     check(
       'approvals_status_check',
       sql`${table.status} in ('pending', 'approved', 'denied', 'expired')`,
+    ),
+    check(
+      'approvals_risk_check',
+      sql`${table.risk} is null or ${table.risk} in ('low', 'medium', 'high')`,
     ),
     index('approvals_run_id_index').on(table.runId),
     index('approvals_status_expires_at_index').on(
@@ -1293,6 +1432,33 @@ export const usageRecords = pgTable(
       'usage_records_source_check',
       sql`${table.source} in ('plan', 'api')`,
     ),
+  ],
+);
+
+/** Passo 12 · 20: reserva de orçamento da run enquanto o turno roda; some no acerto. */
+export const budgetReservations = pgTable(
+  'budget_reservations',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    runId: text('run_id')
+      .notNull()
+      .references(() => agentRuns.id, { onDelete: 'cascade' }),
+    amountUsd: numeric('amount_usd').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('budget_reservations_run_unique').on(table.runId),
+    index('budget_reservations_org_created_index').on(
+      table.orgId,
+      table.createdAt,
+    ),
+    check('budget_reservations_amount_check', sql`${table.amountUsd} >= 0`),
   ],
 );
 
@@ -1462,6 +1628,847 @@ export const runHumanHelp = pgTable(
     check(
       'run_human_help_status_check',
       sql`${table.status} in ('pending', 'resolved', 'cancelled', 'timeout')`,
+    ),
+  ],
+);
+
+/** Dimensão dos vetores da busca semântica (GUI-31, migração 0046). */
+export const SEMANTIC_DIMENSIONS = 256;
+export const SEMANTIC_SOURCE_KINDS = [
+  'message',
+  'run_summary',
+  'rule',
+  'agent_memory',
+  'team_memory',
+  /** GUI-56: mensagens de WhatsApp (texto e transcrição), nunca de conversa privada. */
+  'whatsapp_message',
+] as const;
+export type SemanticSourceKind = (typeof SEMANTIC_SOURCE_KINDS)[number];
+/** Trechos indexados por significado (docs/specs/passo-12/15-busca-semantica.md). */
+export const semanticChunks = pgTable(
+  'semantic_chunks',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    sourceKind: text('source_kind').$type<SemanticSourceKind>().notNull(),
+    sourceId: text('source_id').notNull(),
+    chunk: integer('chunk').notNull().default(0),
+    channelId: text('channel_id').references(() => channels.id, {
+      onDelete: 'cascade',
+    }),
+    agentId: text('agent_id').references(() => agents.id, {
+      onDelete: 'cascade',
+    }),
+    teamId: text('team_id').references(() => teams.id, {
+      onDelete: 'cascade',
+    }),
+    content: text('content').notNull(),
+    contentHash: text('content_hash').notNull(),
+    embedder: text('embedder').notNull(),
+    embedding: vector('embedding', {
+      dimensions: SEMANTIC_DIMENSIONS,
+    }).notNull(),
+    sourceCreatedAt: timestamp('source_created_at', {
+      withTimezone: true,
+    }).notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('semantic_chunks_source_unique').on(
+      table.embedder,
+      table.sourceKind,
+      table.sourceId,
+      table.chunk,
+    ),
+    index('semantic_chunks_embedding_hnsw').using(
+      'hnsw',
+      table.embedding.op('vector_cosine_ops'),
+    ),
+    index('semantic_chunks_org_kind_idx').on(table.orgId, table.sourceKind),
+    index('semantic_chunks_channel_idx').on(table.channelId),
+    check(
+      'semantic_chunks_kind_check',
+      sql`${table.sourceKind} in ('message', 'run_summary', 'rule', 'agent_memory', 'team_memory', 'whatsapp_message')`,
+    ),
+    check('semantic_chunks_chunk_check', sql`${table.chunk} >= 0`),
+    check(
+      'semantic_chunks_content_length_check',
+      sql`char_length(${table.content}) between 1 and 1000`,
+    ),
+  ],
+);
+/** Passo 12 · fatia 16: inscrição de Web Push por dispositivo, com as escolhas do que notificar. */
+export const pushSubscriptions = pgTable(
+  'push_subscriptions',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    memberId: text('member_id').notNull(),
+    endpoint: text('endpoint').notNull(),
+    p256dh: text('p256dh').notNull(),
+    auth: text('auth').notNull(),
+    locale: text('locale').notNull().default('pt-BR'),
+    notifyApproval: boolean('notify_approval').notNull().default(true),
+    notifyBlocked: boolean('notify_blocked').notNull().default(true),
+    notifyDone: boolean('notify_done').notNull().default(true),
+    /** GUI-55 (R5): avisos de mensagens do WhatsApp que precisam do dono. */
+    notifyWhatsapp: boolean('notify_whatsapp').notNull().default(true),
+    showPreview: boolean('show_preview').notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('push_subscriptions_endpoint_unique').on(table.endpoint),
+    foreignKey({
+      name: 'push_subscriptions_member_org_fk',
+      columns: [table.memberId, table.orgId],
+      foreignColumns: [members.id, members.orgId],
+    }).onDelete('cascade'),
+    index('push_subscriptions_member_index').on(table.memberId),
+    check(
+      'push_subscriptions_locale_check',
+      sql`${table.locale} in ('pt-BR', 'en-US')`,
+    ),
+  ],
+);
+/** Uma linha por item já notificado (aprovação, pergunta…): evita repetir o push. */
+export const pushDispatches = pgTable(
+  'push_dispatches',
+  {
+    key: text('key').primaryKey(),
+    createdAt: createdAt(),
+  },
+  (table) => [index('push_dispatches_created_at_index').on(table.createdAt)],
+);
+
+// Workflows (GUI-49): versões imutáveis, execuções e passos duráveis.
+export const workflows = pgTable(
+  'workflows',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    name: text('name').notNull(),
+    createdByMemberId: text('created_by_member_id')
+      .notNull()
+      .references(() => members.id),
+    publishedVersionId: text('published_version_id'),
+    triggerKind: text('trigger_kind').notNull().default('manual'),
+    cronExpression: text('cron_expression'),
+    timezone: text('timezone').notNull().default('UTC'),
+    nextRunAt: timestamp('next_run_at', { withTimezone: true }),
+    enabled: boolean('enabled').notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('workflows_org_index').on(table.orgId),
+    index('workflows_next_run_index')
+      .on(table.nextRunAt)
+      .where(sql`${table.nextRunAt} is not null`),
+    check(
+      'workflows_trigger_kind_check',
+      sql`${table.triggerKind} in ('manual', 'cron')`,
+    ),
+    check(
+      'workflows_name_length_check',
+      sql`char_length(${table.name}) between 1 and 120`,
+    ),
+  ],
+);
+
+export const workflowVersions = pgTable(
+  'workflow_versions',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    workflowId: text('workflow_id')
+      .notNull()
+      .references(() => workflows.id),
+    version: integer('version').notNull(),
+    definition: jsonb('definition').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex('workflow_versions_workflow_version_unique').on(
+      table.workflowId,
+      table.version,
+    ),
+  ],
+);
+
+/** Rascunho de workflow proposto pelo bot do workspace; publicar é sempre um clique de pessoa (GUI-61). */
+export const workflowDrafts = pgTable(
+  'workflow_drafts',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    workflowId: text('workflow_id').references(() => workflows.id),
+    baseVersionId: text('base_version_id').references(
+      () => workflowVersions.id,
+    ),
+    name: text('name').notNull(),
+    request: text('request').notNull(),
+    definition: jsonb('definition').notNull(),
+    status: text('status').notNull().default('pending'),
+    proposedByAgentId: text('proposed_by_agent_id').references(
+      () => agents.id,
+      { onDelete: 'set null' },
+    ),
+    channelId: text('channel_id'),
+    publishedVersionId: text('published_version_id'),
+    decidedByMemberId: text('decided_by_member_id'),
+    createdAt: createdAt(),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('workflow_drafts_org_status_idx').on(
+      table.orgId,
+      table.status,
+      table.createdAt,
+    ),
+    check(
+      'workflow_drafts_status_check',
+      sql`${table.status} in ('pending', 'published', 'discarded')`,
+    ),
+    check(
+      'workflow_drafts_name_length_check',
+      sql`char_length(${table.name}) between 1 and 120`,
+    ),
+    check(
+      'workflow_drafts_request_length_check',
+      sql`char_length(${table.request}) between 1 and 4000`,
+    ),
+  ],
+);
+
+export const workflowRuns = pgTable(
+  'workflow_runs',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    workflowId: text('workflow_id')
+      .notNull()
+      .references(() => workflows.id),
+    versionId: text('version_id')
+      .notNull()
+      .references(() => workflowVersions.id),
+    status: text('status').notNull(),
+    triggerKind: text('trigger_kind').notNull(),
+    triggerKey: text('trigger_key'),
+    input: jsonb('input').notNull().default({}),
+    stepCount: integer('step_count').notNull().default(0),
+    errorCode: text('error_code'),
+    // GUI-52: execução filha de um passo Subworkflow ou Para cada.
+    parentStepId: text('parent_step_id'),
+    depth: integer('depth').notNull().default(0),
+    itemIndex: integer('item_index'),
+    // GUI-53: execução em ensaio.
+    rehearsal: boolean('rehearsal').notNull().default(false),
+    createdAt: createdAt(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex('workflow_runs_parent_item_unique')
+      .on(table.parentStepId, table.itemIndex)
+      .where(sql`${table.parentStepId} is not null`),
+    uniqueIndex('workflow_runs_trigger_key_unique')
+      .on(table.workflowId, table.triggerKey)
+      .where(sql`${table.triggerKey} is not null`),
+    index('workflow_runs_org_workflow_created_index').on(
+      table.orgId,
+      table.workflowId,
+      table.createdAt.desc(),
+    ),
+    check(
+      'workflow_runs_status_check',
+      sql`${table.status} in ('running', 'succeeded', 'failed', 'skipped', 'canceled')`,
+    ),
+    check(
+      'workflow_runs_trigger_kind_check',
+      sql`${table.triggerKind} in ('manual', 'schedule', 'subworkflow', 'error')`,
+    ),
+  ],
+);
+
+export const workflowRunSteps = pgTable(
+  'workflow_run_steps',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    runId: text('run_id')
+      .notNull()
+      .references(() => workflowRuns.id),
+    nodeId: text('node_id').notNull(),
+    seq: integer('seq').notNull(),
+    status: text('status').notNull().default('pending'),
+    dedupeKey: text('dedupe_key').notNull(),
+    taskId: text('task_id').references(() => tasks.id),
+    waitUntil: timestamp('wait_until', { withTimezone: true }),
+    waitEvent: text('wait_event'),
+    input: jsonb('input'),
+    output: jsonb('output'),
+    errorCode: text('error_code'),
+    attempt: integer('attempt').notNull().default(1),
+    createdAt: createdAt(),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex('workflow_run_steps_dedupe_unique').on(table.dedupeKey),
+    uniqueIndex('workflow_run_steps_run_seq_unique').on(table.runId, table.seq),
+    index('workflow_run_steps_open_index')
+      .on(table.status, table.waitUntil)
+      .where(sql`${table.status} in ('pending', 'waiting')`),
+    check(
+      'workflow_run_steps_status_check',
+      sql`${table.status} in ('pending', 'waiting', 'succeeded', 'failed', 'skipped')`,
+    ),
+  ],
+);
+/** GUI-46 (spec mcp/01): token pessoal do servidor MCP, por membro, com escopos. Guarda só o hash. */
+export const mcpAccessTokens = pgTable(
+  'mcp_access_tokens',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    memberId: text('member_id').notNull(),
+    name: text('name').notNull(),
+    prefix: text('prefix').notNull(),
+    tokenHash: text('token_hash').notNull(),
+    scopes: text('scopes').array().notNull(),
+    createdAt: createdAt(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  },
+  (table) => [
+    unique('mcp_access_tokens_hash_unique').on(table.tokenHash),
+    foreignKey({
+      name: 'mcp_access_tokens_member_org_fk',
+      columns: [table.memberId, table.orgId],
+      foreignColumns: [members.id, members.orgId],
+    }).onDelete('cascade'),
+    index('mcp_access_tokens_member_index').on(table.memberId),
+  ],
+);
+
+/** WhatsApp · fatia 1 (GUI-50): uma instância do provedor (whatsmiau) por org. */
+export const whatsappInstances = pgTable(
+  'whatsapp_instances',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    provider: text('provider').notNull(),
+    instanceName: text('instance_name').notNull(),
+    /** Token do webhook, cifrado com `encryptSecret`. */
+    webhookSecret: text('webhook_secret').notNull(),
+    status: text('status').notNull().default('disconnected'),
+    phoneJid: text('phone_jid'),
+    profileName: text('profile_name'),
+    /** GUI-55 (R6): hora do resumo diário, no fuso da org. */
+    digestHour: integer('digest_hour').notNull().default(20),
+    /** GUI-62 (R4): prazo de resposta da caixa de atendimento, em minutos. */
+    responseSlaMinutes: integer('response_sla_minutes').notNull().default(30),
+    connectedAt: timestamp('connected_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('whatsapp_instances_org_unique').on(table.orgId),
+    unique('whatsapp_instances_name_unique').on(table.instanceName),
+    check(
+      'whatsapp_instances_digest_hour_check',
+      sql`${table.digestHour} between 0 and 23`,
+    ),
+    check(
+      'whatsapp_instances_response_sla_check',
+      sql`${table.responseSlaMinutes} between 1 and 10080`,
+    ),
+    check(
+      'whatsapp_instances_provider_check',
+      sql`${table.provider} in ('whatsmiau', 'fake')`,
+    ),
+    check(
+      'whatsapp_instances_status_check',
+      sql`${table.status} in ('disconnected', 'connecting', 'connected')`,
+    ),
+  ],
+);
+export const whatsappContacts = pgTable(
+  'whatsapp_contacts',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    jid: text('jid').notNull(),
+    name: text('name'),
+    pushName: text('push_name'),
+    /** Memória do contato (GUI-54), editada pelo dono e lida pelo agente. */
+    notes: text('notes'),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('whatsapp_contacts_org_jid_unique').on(table.orgId, table.jid),
+    check(
+      'whatsapp_contacts_notes_check',
+      sql`${table.notes} is null or char_length(${table.notes}) <= 2000`,
+    ),
+  ],
+);
+export const whatsappConversations = pgTable(
+  'whatsapp_conversations',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    jid: text('jid').notNull(),
+    title: text('title'),
+    isGroup: boolean('is_group').notNull().default(false),
+    unreadCount: integer('unread_count').notNull().default(0),
+    lastMessageAt: timestamp('last_message_at', { withTimezone: true }),
+    lastMessagePreview: text('last_message_preview'),
+    /** GUI-54: quem responde a conversa e até onde os agentes chegam. */
+    ownerKind: text('owner_kind').notNull().default('none'),
+    ownerAgentId: text('owner_agent_id').references(() => agents.id, {
+      onDelete: 'set null',
+    }),
+    agentAccess: text('agent_access').notNull().default('none'),
+    replyDueAt: timestamp('reply_due_at', { withTimezone: true }),
+    /** GUI-55 (R2): conversa privada nunca vai ao modelo. */
+    isPrivate: boolean('is_private').notNull().default(false),
+    repliedThrough: timestamp('replied_through', { withTimezone: true }),
+    /** GUI-62: caixa de atendimento. Nulo = a conversa nunca entrou na fila. */
+    inboxStatus: text('inbox_status'),
+    /** GUI-62: ciclo em andamento (`whatsapp_inbox_cycles`), sem FK para não criar ciclo de referências. */
+    inboxCycleId: text('inbox_cycle_id'),
+    assigneeMemberId: text('assignee_member_id').references(() => members.id, {
+      onDelete: 'set null',
+    }),
+    responseDueAt: timestamp('response_due_at', { withTimezone: true }),
+    slaAlertedAt: timestamp('sla_alerted_at', { withTimezone: true }),
+    tags: jsonb('tags').$type<string[]>().notNull().default([]),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('whatsapp_conversations_org_jid_unique').on(table.orgId, table.jid),
+    check(
+      'whatsapp_conversations_inbox_status_check',
+      sql`${table.inboxStatus} is null or ${table.inboxStatus} in ('open', 'waiting', 'resolved')`,
+    ),
+    index('whatsapp_conversations_response_due_index')
+      .on(table.responseDueAt)
+      .where(sql`${table.responseDueAt} is not null`),
+    check(
+      'whatsapp_conversations_owner_check',
+      sql`${table.ownerKind} in ('none', 'me', 'agent') and (${table.ownerKind} = 'agent') = (${table.ownerAgentId} is not null)`,
+    ),
+    check(
+      'whatsapp_conversations_access_check',
+      sql`${table.agentAccess} in ('none', 'approval', 'auto')`,
+    ),
+    index('whatsapp_conversations_reply_due_index').on(table.replyDueAt),
+    index('whatsapp_conversations_recent_index').on(
+      table.orgId,
+      table.lastMessageAt,
+    ),
+    check(
+      'whatsapp_conversations_unread_check',
+      sql`${table.unreadCount} >= 0`,
+    ),
+    check(
+      'whatsapp_conversations_preview_check',
+      sql`char_length(${table.lastMessagePreview}) <= 200`,
+    ),
+  ],
+);
+export const whatsappMessages = pgTable(
+  'whatsapp_messages',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => whatsappConversations.id, { onDelete: 'cascade' }),
+    providerMessageId: text('provider_message_id').notNull(),
+    fromMe: boolean('from_me').notNull(),
+    senderJid: text('sender_jid'),
+    senderName: text('sender_name'),
+    kind: text('kind').notNull(),
+    body: text('body').notNull().default(''),
+    status: text('status'),
+    /** GUI-55 (R4): motivos do classificador (`question`, `complaint`, `deadline`, `quote`). */
+    attention: jsonb('attention').$type<string[]>().notNull().default([]),
+    /** GUI-56: arquivo da mídia no disco do servidor (`media_key`), baixado pelo provedor. */
+    mediaStatus: text('media_status').notNull().default('none'),
+    mediaMime: text('media_mime'),
+    mediaFileName: text('media_file_name'),
+    mediaSize: integer('media_size'),
+    mediaKey: text('media_key'),
+    mediaAttempts: integer('media_attempts').notNull().default(0),
+    /** GUI-56: transcrição local da nota de voz (whisper.cpp). */
+    transcript: text('transcript'),
+    transcriptStatus: text('transcript_status'),
+    sentAt: timestamp('sent_at', { withTimezone: true }).notNull(),
+    editedAt: timestamp('edited_at', { withTimezone: true }),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('whatsapp_messages_provider_unique').on(
+      table.orgId,
+      table.conversationId,
+      table.providerMessageId,
+    ),
+    index('whatsapp_messages_conversation_sent_index').on(
+      table.conversationId,
+      table.sentAt,
+    ),
+    check(
+      'whatsapp_messages_kind_check',
+      sql`${table.kind} in ('text', 'image', 'video', 'audio', 'document', 'sticker', 'location', 'contact', 'poll', 'reaction', 'other')`,
+    ),
+    check(
+      'whatsapp_messages_status_check',
+      sql`${table.status} is null or ${table.status} in ('pending', 'sent', 'delivered', 'read', 'failed')`,
+    ),
+    check(
+      'whatsapp_messages_body_check',
+      sql`char_length(${table.body}) <= 8000`,
+    ),
+    check(
+      'whatsapp_messages_media_status_check',
+      sql`${table.mediaStatus} in ('none', 'pending', 'stored', 'failed', 'too_large')`,
+    ),
+    check(
+      'whatsapp_messages_transcript_status_check',
+      sql`${table.transcriptStatus} is null or ${table.transcriptStatus} in ('pending', 'done', 'failed', 'unavailable')`,
+    ),
+    check(
+      'whatsapp_messages_transcript_check',
+      sql`${table.transcript} is null or char_length(${table.transcript}) <= 8000`,
+    ),
+    index('whatsapp_messages_media_pending_index')
+      .on(table.mediaStatus, table.createdAt)
+      .where(
+        sql`${table.mediaStatus} = 'pending' or ${table.transcriptStatus} = 'pending'`,
+      ),
+  ],
+);
+
+/** GUI-62 (R1): um atendimento, da primeira mensagem do contato até resolver. */
+export const whatsappInboxCycles = pgTable(
+  'whatsapp_inbox_cycles',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => whatsappConversations.id, { onDelete: 'cascade' }),
+    openedAt: timestamp('opened_at', { withTimezone: true }).notNull(),
+    firstResponseAt: timestamp('first_response_at', { withTimezone: true }),
+    firstResponseBy: text('first_response_by'),
+    memberReplied: boolean('member_replied').notNull().default(false),
+    agentReplied: boolean('agent_replied').notNull().default(false),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    resolvedByMemberId: text('resolved_by_member_id').references(
+      () => members.id,
+      { onDelete: 'set null' },
+    ),
+    resolvedByAgentOnly: boolean('resolved_by_agent_only'),
+    summary: text('summary'),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    check(
+      'whatsapp_inbox_cycles_first_by_check',
+      sql`${table.firstResponseBy} is null or ${table.firstResponseBy} in ('member', 'agent')`,
+    ),
+    check(
+      'whatsapp_inbox_cycles_summary_check',
+      sql`${table.summary} is null or char_length(${table.summary}) <= 2000`,
+    ),
+    index('whatsapp_inbox_cycles_org_resolved_index').on(
+      table.orgId,
+      table.resolvedAt,
+    ),
+    index('whatsapp_inbox_cycles_org_opened_index').on(
+      table.orgId,
+      table.openedAt,
+    ),
+  ],
+);
+
+/** GUI-62 (R5): notas internas; nunca vão ao contato nem ao agente. */
+export const whatsappInboxNotes = pgTable(
+  'whatsapp_inbox_notes',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => whatsappConversations.id, { onDelete: 'cascade' }),
+    memberId: text('member_id').references(() => members.id, {
+      onDelete: 'set null',
+    }),
+    body: text('body').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    check(
+      'whatsapp_inbox_notes_body_check',
+      sql`char_length(${table.body}) between 1 and 2000`,
+    ),
+    index('whatsapp_inbox_notes_conversation_index').on(
+      table.conversationId,
+      table.createdAt,
+    ),
+  ],
+);
+
+/** GUI-54: fila de envios do WhatsApp (dono e agentes), com aprovação e agendamento. */
+export const whatsappOutbox = pgTable(
+  'whatsapp_outbox',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => whatsappConversations.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull().default('text'),
+    body: text('body').notNull().default(''),
+    status: text('status').notNull(),
+    origin: text('origin').notNull(),
+    memberId: text('member_id').references(() => members.id, {
+      onDelete: 'set null',
+    }),
+    agentId: text('agent_id').references(() => agents.id, {
+      onDelete: 'set null',
+    }),
+    runId: text('run_id').references(() => agentRuns.id, {
+      onDelete: 'set null',
+    }),
+    approvalId: text('approval_id').references(() => approvals.id, {
+      onDelete: 'set null',
+    }),
+    scheduledAt: timestamp('scheduled_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+    providerMessageId: text('provider_message_id'),
+    errorCode: text('error_code'),
+    /** GUI-56: envio de mídia guardada no disco do servidor. */
+    mediaKind: text('media_kind'),
+    mediaMime: text('media_mime'),
+    mediaFileName: text('media_file_name'),
+    mediaSize: integer('media_size'),
+    mediaKey: text('media_key'),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index('whatsapp_outbox_due_index').on(table.status, table.scheduledAt),
+    index('whatsapp_outbox_sent_index').on(table.orgId, table.sentAt),
+    check(
+      'whatsapp_outbox_kind_check',
+      sql`${table.kind} in ('text', 'read', 'media')`,
+    ),
+    check(
+      'whatsapp_outbox_media_check',
+      sql`(${table.kind} = 'media') = (${table.mediaKey} is not null) and (${table.mediaKind} is null or ${table.mediaKind} in ('image', 'video', 'audio', 'document'))`,
+    ),
+    check(
+      'whatsapp_outbox_status_check',
+      sql`${table.status} in ('pending_approval', 'scheduled', 'sending', 'sent', 'failed', 'canceled')`,
+    ),
+    check(
+      'whatsapp_outbox_origin_check',
+      sql`${table.origin} in ('member', 'agent')`,
+    ),
+    check(
+      'whatsapp_outbox_body_check',
+      sql`char_length(${table.body}) <= 4096`,
+    ),
+  ],
+);
+
+/** Conversa entre agentes (passo 12 · 20): tema, participantes na ordem de fala, vez e teto de rodadas. */
+export const conversations = pgTable(
+  'conversations',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    channelId: text('channel_id')
+      .notNull()
+      .references(() => channels.id, { onDelete: 'cascade' }),
+    startedByAgentId: text('started_by_agent_id').references(() => agents.id, {
+      onDelete: 'set null',
+    }),
+    startedByRunId: text('started_by_run_id'),
+    topic: text('topic').notNull(),
+    objective: text('objective'),
+    participantAgentIds: jsonb('participant_agent_ids')
+      .$type<string[]>()
+      .notNull(),
+    status: text('status').notNull().default('active'),
+    round: integer('round').notNull().default(0),
+    maxRounds: integer('max_rounds').notNull().default(10),
+    nextAgentId: text('next_agent_id'),
+    endedReason: text('ended_reason'),
+    /** Mensagem de abertura (âncora da conversa na linha do canal). */
+    openingMessageId: text('opening_message_id').references(
+      (): AnyPgColumn => messages.id,
+      { onDelete: 'set null' },
+    ),
+    summary: jsonb('summary')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index('conversations_channel_status_idx').on(table.channelId, table.status),
+    check(
+      'conversations_status_check',
+      sql`${table.status} in ('active', 'done', 'stopped')`,
+    ),
+    check(
+      'conversations_rounds_check',
+      sql`${table.maxRounds} between 2 and 20 and ${table.round} >= 0`,
+    ),
+  ],
+);
+/** Nó do grafo da conversa: um turno (fala) de um participante. */
+export const conversationTurns = pgTable(
+  'conversation_turns',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    runId: text('run_id')
+      .notNull()
+      .references(() => agentRuns.id, { onDelete: 'cascade' }),
+    messageId: text('message_id').references(() => messages.id, {
+      onDelete: 'set null',
+    }),
+    decision: jsonb('decision')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex('conversation_turns_seq_unique').on(
+      table.conversationId,
+      table.seq,
+    ),
+    uniqueIndex('conversation_turns_run_unique').on(table.runId),
+  ],
+);
+/** Aresta do grafo da conversa: responde a, passa a vez para, gera tarefa, cita. */
+export const conversationEdges = pgTable(
+  'conversation_edges',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    fromTurnId: text('from_turn_id')
+      .notNull()
+      .references(() => conversationTurns.id, { onDelete: 'cascade' }),
+    toTurnId: text('to_turn_id').references(() => conversationTurns.id, {
+      onDelete: 'cascade',
+    }),
+    toAgentId: text('to_agent_id'),
+    kind: text('kind').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index('conversation_edges_conversation_idx').on(table.conversationId),
+    check(
+      'conversation_edges_kind_check',
+      sql`${table.kind} in ('responds_to', 'passes_turn_to', 'spawns_task', 'cites')`,
+    ),
+  ],
+);
+
+/** Escritas que uma tarefa ou workflow em ensaio teria feito (GUI-53). */
+export const rehearsalWrites = pgTable(
+  'rehearsal_writes',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    taskId: text('task_id').references(() => tasks.id),
+    workflowRunId: text('workflow_run_id').references(() => workflowRuns.id),
+    agentRunId: text('agent_run_id'),
+    agentId: text('agent_id'),
+    source: text('source').notNull(),
+    tool: text('tool').notNull(),
+    summary: text('summary').notNull(),
+    input: jsonb('input').notNull().default({}),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index('rehearsal_writes_task_index').on(table.taskId, table.createdAt),
+    index('rehearsal_writes_workflow_run_index').on(
+      table.workflowRunId,
+      table.createdAt,
+    ),
+    check(
+      'rehearsal_writes_source_check',
+      sql`${table.source} in ('tool', 'workflow_node')`,
     ),
   ],
 );

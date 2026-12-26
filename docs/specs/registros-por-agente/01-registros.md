@@ -38,13 +38,13 @@ text not null references agent_collections on delete cascade`, `data jsonb not n
 
 Cada coleção declara `fields`: lista de 1 a 30 objetos `{ name, type, required?, values? }`.
 
-| `type` | Valor aceito | Restrições |
-|---|---|---|
-| `text` | string | até 2000 caracteres |
-| `number` | número finito | — |
-| `date` | string `YYYY-MM-DD` válida no calendário | — |
-| `boolean` | `true` ou `false` | — |
-| `enum` | uma das `values` | `values`: 1 a 50 strings de até 80 caracteres; obrigatório só para `enum` |
+| `type`    | Valor aceito                             | Restrições                                                                |
+| --------- | ---------------------------------------- | ------------------------------------------------------------------------- |
+| `text`    | string                                   | até 2000 caracteres                                                       |
+| `number`  | número finito                            | —                                                                         |
+| `date`    | string `YYYY-MM-DD` válida no calendário | —                                                                         |
+| `boolean` | `true` ou `false`                        | —                                                                         |
+| `enum`    | uma das `values`                         | `values`: 1 a 50 strings de até 80 caracteres; obrigatório só para `enum` |
 
 `name` de campo segue `^[a-z][a-z0-9_]{0,39}$`, sem repetir dentro da coleção. `required` é `false`
 por padrão. Campo não declarado em um registro é erro (`unknown_field`). Um registro serializado
@@ -72,6 +72,7 @@ o resultado. Registro apagado ou de outro agente → `not_found`.
 
 **R8 — `records_query`** `{ collection, filters?, dateField?, from?, to?, orderBy?, dir?, limit?,
 aggregate? }`.
+
 - `filters`: até 10 objetos `{ field, op, value }` com `op` em `eq|neq|gt|gte|lt|lte|contains`.
   `gt/gte/lt/lte` valem só para `number` e `date`; `contains` só para `text`. Campo inexistente → `unknown_field`.
 - `dateField`, `from`, `to` (`YYYY-MM-DD`, inclusivos): recorte por campo `date`.
@@ -84,6 +85,7 @@ aggregate? }`.
 ## Acesso humano (API do dono)
 
 **R9.** Só o dono da organização lê ou apaga registros de agente. Membro comum recebe 403.
+
 - `GET /api/orgs/:orgId/agents/:agentId/collections` → coleções com campos.
 - `GET /api/orgs/:orgId/agents/:agentId/collections/:name/records?limit=` → registros ativos, mais
   recentes primeiro, até 200.

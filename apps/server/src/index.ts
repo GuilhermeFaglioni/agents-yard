@@ -9,35 +9,76 @@ import {
   createToolGateway,
   GatewayError,
   graphileTaskList,
+  inferenceLayerFromEnv,
 } from '@agents-yard/engine';
+import { embedderFromEnv } from '@agents-yard/providers';
 import { and, eq, isNull } from 'drizzle-orm';
 import { run, runMigrations } from 'graphile-worker';
 import { createApp } from './app';
 import { createAuth } from './auth';
-import { env } from './env';
+import { env, trustedOriginsFor } from './env';
 import { createMachineHub } from './machines/hub';
 import { createRunnerBrain } from './machines/runner-brain';
+import { createPushDispatcher } from './push/dispatcher';
+import type { PushRouteDeps } from './push/routes';
+import { parseVapidConfig, sendPush } from './push/webpush';
 import { createBrowserRealtime } from './realtime/browser';
-import { createEngineEvents, createPgEventBus } from './realtime/events';
+import {
+  createEngineEvents,
+  createPgEventBus,
+  publishStepActivity,
+  withTaskAgentActivity,
+} from './realtime/events';
+import { startServerRuntime } from './runtime';
 import { createScreenRelay } from './screen/relay';
 import { createScreenSink } from './screen/sink';
-import { startServerRuntime } from './runtime';
 import { createServer } from './server';
+import { whatsappDepsFromEnv, whatsappLimitsFromEnv } from './whatsapp/config';
+import { startWhatsappWorker } from './whatsapp/worker';
 
-const trustedOrigins = [env.BETTER_AUTH_URL, 'http://localhost:5173'];
+const trustedOrigins = trustedOriginsFor({
+  BETTER_AUTH_URL: env.BETTER_AUTH_URL,
+  WEB_ORIGIN: Bun.env.WEB_ORIGIN,
+});
 const auth = createAuth({
   db,
   secret: env.BETTER_AUTH_SECRET,
   baseURL: env.BETTER_AUTH_URL,
   trustedOrigins,
 });
-const eventBus = createPgEventBus(pool as never);
+/** GUI-24 R3b: agente atribuído a uma tarefa, para publicar `agent.activity` em `task.updated`. */
+const resolveTaskAgent = async (orgId: string, taskId: string) => {
+  const [row] = await db
+    .select({ agentId: schema.tasks.assigneeAgentId })
+    .from(schema.tasks)
+    .where(and(eq(schema.tasks.orgId, orgId), eq(schema.tasks.id, taskId)));
+  return row?.agentId ?? undefined;
+};
+const eventBus = withTaskAgentActivity(
+  createPgEventBus(pool as never),
+  resolveTaskAgent,
+);
+/** GUI-24: dono (org e agente) de uma run, para publicar `agent.activity` nos passos. */
+const resolveRunOwner = async (runId: string) => {
+  const [row] = await db
+    .select({
+      orgId: schema.agentRuns.orgId,
+      agentId: schema.agentRuns.agentId,
+    })
+    .from(schema.agentRuns)
+    .where(eq(schema.agentRuns.id, runId));
+  return row;
+};
 let realtime!: ReturnType<typeof createBrowserRealtime>;
 let hub!: ReturnType<typeof createMachineHub>;
 const queue = createGraphileQueue();
+// Busca semântica (GUI-31): hash local por padrão; EMBEDDINGS_URL + EMBEDDINGS_MODEL ligam o endpoint HTTP.
+const embedder = embedderFromEnv(Bun.env);
 const gateway = createToolGateway({
   db,
   queue,
+  embedder,
+  whatsappLimits: whatsappLimitsFromEnv(env),
   endRunSessions: (orgId, runId, reason) =>
     screenService.endRunSessions(orgId, runId, reason),
   cleanupDevWorktree: async (orgId, teamId, rootTaskId) => {
@@ -47,7 +88,11 @@ const gateway = createToolGateway({
   },
   events: {
     publish: async (event) => {
-      if (event.type === 'run.step') return realtime.publishStep(event);
+      if (event.type === 'run.step') {
+        await realtime.publishStep(event);
+        await publishStepActivity(eventBus, event.step, resolveRunOwner);
+        return;
+      }
       if (event.type === 'approval.updated')
         return eventBus.publish({
           type: event.type,
@@ -73,7 +118,11 @@ const gateway = createToolGateway({
       if (event.type === 'routine.run') return eventBus.publish(event);
       if (event.type === 'channel.unread' || event.type === 'notification')
         return eventBus.publish(event);
-      if (event.type === 'channel.created' || event.type === 'message.created')
+      if (
+        event.type === 'channel.created' ||
+        event.type === 'message.created' ||
+        event.type === 'conversation.updated'
+      )
         return eventBus.publish(event);
       if (event.type === 'screen.event') {
         await eventBus.publish(event);
@@ -93,6 +142,12 @@ const gateway = createToolGateway({
       }
       if (event.type === 'mcp_oauth.updated') return eventBus.publish(event);
       if (event.type === 'agent.rule.updated') return eventBus.publish(event);
+      if (event.type === 'agent.goal.updated') return eventBus.publish(event);
+      if (
+        event.type === 'agent.updated' ||
+        event.type === 'agent.budget_paused'
+      )
+        return eventBus.publish(event);
       await eventBus.publish({
         type: 'run.updated',
         orgId: event.orgId,
@@ -279,28 +334,32 @@ hub = createMachineHub({
     }
   },
 });
+const engineEvents = createEngineEvents(
+  eventBus,
+  (event) => realtime.publishDelta(event),
+  (event) => realtime.publishStep(event),
+  async (_orgId, runId) => {
+    const [row] = await db
+      .select({ agentId: schema.agentRuns.agentId })
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.id, runId));
+    return row?.agentId;
+  },
+  resolveRunOwner,
+);
 const engine = createEngine({
   db,
   queue,
   gateway,
+  embedder,
+  inference: inferenceLayerFromEnv(process.env),
   cleanupDevWorktree: async (orgId, teamId, rootTaskId) => {
     const result = await hub.gitWorktreeRemove(orgId, { teamId, rootTaskId });
     if (!result.ok)
       throw new Error(result.error?.message ?? 'Git worktree cleanup failed');
   },
   brainFor: (agent) => createRunnerBrain(hub, agent.machineId),
-  events: createEngineEvents(
-    eventBus,
-    (event) => realtime.publishDelta(event),
-    (event) => realtime.publishStep(event),
-    async (_orgId, runId) => {
-      const [row] = await db
-        .select({ agentId: schema.agentRuns.agentId })
-        .from(schema.agentRuns)
-        .where(eq(schema.agentRuns.id, runId));
-      return row?.agentId;
-    },
-  ),
+  events: engineEvents,
 });
 realtime = createBrowserRealtime({
   db,
@@ -309,10 +368,52 @@ realtime = createBrowserRealtime({
   eventBus,
   screen: screenRelay,
 });
+const vapid = parseVapidConfig(env);
+if (!vapid.enabled && vapid.reason !== 'missing')
+  console.warn(
+    `Push notifications disabled: VAPID configuration is ${vapid.reason} (generate keys with bun run push:vapid).`,
+  );
+const pushSend: PushRouteDeps['send'] = async (target, payload, options) =>
+  vapid.enabled
+    ? sendPush(target, payload, { keys: vapid.keys, ...options })
+    : { result: 'error' };
+// A assinatura segura uma conexão (LISTEN): sem soltá-la no desligamento, `pool.end()` nunca termina.
+let pushSubscription: Promise<(() => unknown) | undefined> | undefined;
+if (vapid.enabled) {
+  const dispatcher = createPushDispatcher({ db, send: pushSend });
+  pushSubscription = eventBus
+    .subscribe((reference) => dispatcher.handle(reference))
+    .catch((error) => {
+      console.error('push dispatcher subscribe failed', error);
+      return undefined;
+    });
+}
+const whatsappConfig = whatsappDepsFromEnv(env);
+if (whatsappConfig.warning) console.warn(whatsappConfig.warning);
+// GUI-54 (R5, R8): fila de envio e respostas de agente a cada 3 s.
+const whatsappWorker = whatsappConfig.deps
+  ? startWhatsappWorker({
+      db,
+      provider: whatsappConfig.deps.provider,
+      ...(whatsappConfig.deps.limits
+        ? { limits: whatsappConfig.deps.limits }
+        : {}),
+      ...(whatsappConfig.deps.media
+        ? { media: whatsappConfig.deps.media }
+        : {}),
+      transcriber: whatsappConfig.deps.transcriber ?? null,
+      queue,
+      events: engineEvents,
+      publish: (event) => eventBus.publish(event),
+    })
+  : undefined;
+if (whatsappConfig.deps && whatsappWorker)
+  whatsappConfig.deps.kick = whatsappWorker.kick;
 const app = createApp({
   db,
   auth,
   engine: { ...engine, gateway },
+  embedder,
   eventBus,
   fileOperation: hub.fileOperation,
   cliCheck: hub.cliCheck,
@@ -329,6 +430,15 @@ const app = createApp({
         .values({ id: newId(), orgId, machineId, agentId });
     },
   },
+  push: {
+    config: vapid,
+    extraHosts: (env.PUSH_EXTRA_HOSTS ?? '')
+      .split(',')
+      .map((host) => host.trim())
+      .filter(Boolean),
+    send: pushSend,
+  },
+  ...(whatsappConfig.deps ? { whatsapp: whatsappConfig.deps } : {}),
   trustedOrigins,
 });
 if (env.NODE_ENV === 'production' && !process.env.TRUSTED_PROXY?.trim())
@@ -380,9 +490,22 @@ const runtime = await startServerRuntime({
     await gateway.expireHelps();
   },
   serve: () => Bun.serve({ port: env.PORT, ...composed }),
-  closeBrowser: () => realtime.closeAll(),
+  closeBrowser: async () => {
+    try {
+      await (await pushSubscription)?.();
+    } catch {
+      /* A conexão pode já ter caído; o desligamento segue. */
+    }
+    await realtime.closeAll();
+  },
   closeDatabase: () => pool.end(),
 });
 console.log(`Agents Yard server listening on :${runtime.server.port}`);
-process.once('SIGTERM', () => void runtime.shutdown());
-process.once('SIGINT', () => void runtime.shutdown());
+process.once('SIGTERM', () => {
+  void whatsappWorker?.stop();
+  void runtime.shutdown();
+});
+process.once('SIGINT', () => {
+  void whatsappWorker?.stop();
+  void runtime.shutdown();
+});

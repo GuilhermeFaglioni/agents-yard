@@ -6,6 +6,7 @@ checklist de `docs/design/instrucoes-agente-principal.md`. API real: contratos �
 use os DTOs/rotas reais de apps/server e packages/engine).
 
 ## Requisitos
+
 - **R1 (F3)** `/tasks` conforme 02: barra de filtros (Todas/Minhas pendências, Por status/Por responsável, seletor
   agente/time/pessoa, "↳ Subtarefas"), colunas com rolagem própria, cartão que não muda ao clicar (anel), painel da tarefa
   (faixa impedida/verificando/"com impedimento", atribuído a, verificador, subtarefas com trilha ← mãe e abrir como tarefa,
@@ -21,6 +22,7 @@ use os DTOs/rotas reais de apps/server e packages/engine).
 - **R5** Tarefas sem canal: atividade de execuções de tarefa aparece no painel da tarefa (aba Atividade) via eventos
   com `taskId`.
 ## Critérios de aceite
+
 - **A1** Quadro por status e por responsável; filtro e "↳ Subtarefas"; clicar não altera o cartão.
 - **A2** Criar tarefa para agente, time e pessoa (com subtarefas) pelo modal; erros do servidor exibidos.
 - **A3** Painel: subtarefa abre como tarefa com trilha; mover mãe para revisão; pessoa conclui a própria tarefa.
@@ -28,4 +30,5 @@ use os DTOs/rotas reais de apps/server e packages/engine).
 - **A5** Times: criar com líder e membros; trocar líder; remover membro; excluir.
 - **A6** Checklist de design marcado item a item, com capturas comparadas aos wireframes 02 e 03.
 ## Verificação
+
 `bun run typecheck && bun run lint && bun run test`; conferência visual pelo orquestrador.

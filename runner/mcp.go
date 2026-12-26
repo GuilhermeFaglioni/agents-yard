@@ -183,7 +183,10 @@ func (bridge *localMCP) close() {
 	}
 	if bridge.server != nil {
 		_ = bridge.server.Close()
-	} else if bridge.listener != nil {
+	}
+	// GUI-38: server.Close só fecha listeners que o Serve já registrou; se a goroutine do Serve ainda não
+	// rodou, a porta ficaria aberta até ela rodar. Fechar aqui também garante a porta fechada ao voltar.
+	if bridge.listener != nil {
 		_ = bridge.listener.Close()
 	}
 	if bridge.configPath != "" {

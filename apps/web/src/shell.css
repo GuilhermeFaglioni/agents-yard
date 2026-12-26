@@ -19,8 +19,21 @@ body,
 .ay-app[data-rail="true"] {
   --sbw: var(--ay-rail-w);
 }
+/* A lateral é esmalte nos dois temas: redefine os tokens de texto e superfície no escopo,
+   então todo descendente herda o tema da lateral sem regra própria. */
 .ay-sb {
+  --ay-fg: var(--ay-rail-fg);
+  --ay-fg-muted: var(--ay-rail-muted);
+  --ay-fg-subtle: var(--ay-rail-subtle);
+  --ay-surface: var(--ay-rail-field);
+  --ay-surface-2: var(--ay-rail-hover);
+  --ay-surface-3: var(--ay-rail-on);
+  --ay-line: var(--ay-rail-line);
+  --ay-line-strong: rgba(255, 255, 255, 0.24);
+  --ay-accent-soft: var(--ay-rail-on);
+  --ay-ring-bg: var(--ay-bg-side);
   background: var(--ay-bg-side);
+  color: var(--ay-fg);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -52,7 +65,6 @@ body,
   min-width: 0;
   min-height: 0;
   overflow: clip;
-  animation: ay-page-in var(--ay-dur-page) var(--ay-ease-out) both;
 }
 @keyframes ay-page-in {
   from {
@@ -68,21 +80,38 @@ body,
   gap: 12px;
   padding: 0 20px;
   border-bottom: 1px solid var(--ay-line);
-  background: color-mix(in srgb, var(--ay-bg) 80%, transparent);
-  backdrop-filter: blur(14px) saturate(1.3);
-  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  background: var(--ay-bg);
   z-index: 2;
 }
 .ay-chead h2 {
   margin: 0;
-  font-size: var(--ay-text-md);
-  font-weight: 650;
+  font-size: var(--ay-text-lg);
+  font-weight: 700;
+  letter-spacing: -0.01em;
   display: flex;
   align-items: center;
   gap: 8px;
 }
 .ay-chead h2 .hash {
   color: var(--ay-fg-subtle);
+}
+/* GUI-37: o preflight do Tailwind deixa svg em bloco; o ícone lucide fica na linha do título */
+.ay-chead h2 .hash svg {
+  display: inline-block;
+  vertical-align: -0.125em;
+}
+/* Nome do canal encolhe primeiro; a contagem de membros e as ações nunca são cortadas */
+.ay-chead > h2 {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  display: block;
+}
+.ay-chead .ay-chead-count {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .ay-chead .meta {
   color: var(--ay-fg-subtle);
@@ -109,7 +138,7 @@ body,
 .ay-panel-body::-webkit-scrollbar-thumb,
 .ay-sb-scroll::-webkit-scrollbar-thumb {
   background: var(--ay-line-strong);
-  border-radius: 8px;
+  border-radius: var(--ay-radius-sm);
 }
 .ay-col {
   max-width: 860px;
@@ -126,25 +155,38 @@ body,
   align-items: center;
   justify-content: center;
   gap: 7px;
-  min-height: 34px;
+  min-height: var(--ay-target);
   padding: 0 14px;
   border-radius: var(--ay-radius-sm);
-  border: 1px solid var(--ay-line);
-  background: var(--ay-surface-2);
+  border: 1px solid var(--ay-line-strong);
+  background: var(--ay-surface);
   color: var(--ay-fg);
   font-weight: 600;
-  font-size: 13px;
+  font-size: var(--ay-text-sm);
   position: relative;
   transition:
     background var(--ay-dur) var(--ay-ease),
     transform var(--ay-dur-fast) var(--ay-ease),
-    box-shadow var(--ay-dur-slow) var(--ay-ease),
     border-color var(--ay-dur) var(--ay-ease),
     filter var(--ay-dur) var(--ay-ease);
 }
 .ay-btn:hover:not(:disabled) {
-  background: var(--ay-surface-3);
-  border-color: var(--ay-line-strong);
+  background: var(--ay-surface-2);
+  border-color: var(--ay-fg-subtle);
+}
+.ay-btn:focus-visible,
+.ay-icon-btn:focus-visible,
+.ay-it:focus-visible,
+.ay-sec-toggle:focus-visible,
+.ay-sb-search:focus-visible {
+  outline: 2px solid var(--ay-accent);
+  outline-offset: 2px;
+}
+.ay-sb .ay-it:focus-visible,
+.ay-sb .ay-sec-toggle:focus-visible,
+.ay-sb .ay-sb-search:focus-visible,
+.ay-sb .ay-icon-btn:focus-visible {
+  outline-color: var(--ay-signal);
 }
 .ay-btn:active:not(:disabled) {
   transform: translateY(1px) scale(0.98);
@@ -154,24 +196,19 @@ body,
   cursor: not-allowed;
 }
 .ay-btn.sm {
-  min-height: 28px;
+  min-height: 30px;
   padding: 0 10px;
-  font-size: 12.5px;
+  font-size: var(--ay-text-xs);
 }
 .ay-btn.primary {
   background: var(--ay-accent);
   color: var(--ay-accent-fg);
-  border-color: transparent;
-  box-shadow:
-    0 6px 18px -8px var(--ay-accent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  border-color: var(--ay-accent);
 }
 .ay-btn.primary:hover:not(:disabled) {
   background: var(--ay-accent);
-  filter: brightness(1.06);
-  box-shadow:
-    0 8px 22px -6px var(--ay-accent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  border-color: var(--ay-accent);
+  filter: brightness(1.1);
 }
 .ay-btn.ghost {
   background: transparent;
@@ -202,12 +239,12 @@ body,
   animation: ay-spin 0.7s linear infinite;
 }
 .ay-icon-btn {
-  width: 30px;
-  height: 30px;
-  min-width: 28px;
-  min-height: 28px;
+  width: 34px;
+  height: 34px;
+  min-width: 32px;
+  min-height: 32px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--ay-radius-sm);
   background: transparent;
   display: inline-grid;
   place-items: center;
@@ -254,9 +291,9 @@ body,
     box-shadow var(--ay-dur) var(--ay-ease);
 }
 .ay-field:focus-visible {
-  outline: none;
+  outline: 2px solid var(--ay-accent);
+  outline-offset: 1px;
   border-color: var(--ay-accent);
-  box-shadow: 0 0 0 3px var(--ay-accent-soft);
 }
 .ay-field[aria-invalid="true"] {
   border-color: var(--ay-danger);
@@ -278,12 +315,12 @@ body,
 .ay-logo {
   width: 32px;
   height: 32px;
-  border-radius: 9px;
-  background: linear-gradient(135deg, var(--ay-accent), var(--ay-warn));
+  border-radius: var(--ay-radius-sm);
+  background: var(--ay-signal);
   display: grid;
   place-items: center;
-  font-weight: 700;
-  color: var(--ay-accent-fg);
+  font-weight: 800;
+  color: var(--ay-signal-fg);
   flex: none;
 }
 .ay-sb .ws {
@@ -306,13 +343,13 @@ body,
   gap: 8px;
   width: 100%;
   margin: 0 0 10px;
-  min-height: 32px;
+  min-height: var(--ay-target);
   padding: 0 10px;
-  border-radius: 9px;
+  border-radius: var(--ay-radius-sm);
   background: var(--ay-surface);
   border: 1px solid var(--ay-line);
   color: var(--ay-fg-subtle);
-  font-size: 13px;
+  font-size: var(--ay-text-sm);
   text-align: left;
   transition: border-color var(--ay-dur) var(--ay-ease);
 }
@@ -324,7 +361,7 @@ body,
   font: 11px var(--ay-font-mono);
   color: var(--ay-fg-subtle);
   border: 1px solid var(--ay-line);
-  border-radius: 5px;
+  border-radius: var(--ay-radius-sm);
   padding: 0 5px;
 }
 .ay-sec {
@@ -346,12 +383,11 @@ body,
   padding: 4px 8px;
   border: 0;
   background: none;
-  color: var(--ay-fg-subtle);
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  font-weight: 600;
-  border-radius: 6px;
+  color: var(--ay-fg-muted);
+  font-size: var(--ay-text-xs);
+  letter-spacing: 0.01em;
+  font-weight: 650;
+  border-radius: var(--ay-radius-xs);
   text-align: left;
 }
 .ay-sec-toggle:hover {
@@ -359,7 +395,7 @@ body,
 }
 .ay-sec .chev {
   transition: transform var(--ay-dur-slow) var(--ay-ease-out);
-  font-size: 11px;
+  font-size: var(--ay-text-xs);
   display: inline-grid;
   place-items: center;
   min-width: 14px;
@@ -380,7 +416,7 @@ body,
   opacity: 1;
 }
 .ay-sec .gear {
-  font-size: 14px;
+  font-size: var(--ay-text-base);
 }
 .ay-settings-page {
   flex: 1;
@@ -410,7 +446,7 @@ body,
   min-height: 36px;
   padding: 0 12px;
   border: 1px solid var(--ay-line);
-  border-radius: 10px;
+  border-radius: var(--ay-radius-md);
   background: var(--ay-surface);
   color: var(--ay-fg-muted);
 }
@@ -432,7 +468,7 @@ body,
   min-height: 36px;
   padding: 0 12px;
   border: 1px solid var(--ay-line);
-  border-radius: 10px;
+  border-radius: var(--ay-radius-md);
   background: var(--ay-surface);
 }
 .ay-sec-items {
@@ -445,9 +481,9 @@ body,
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 34px;
+  min-height: var(--ay-target);
   padding: 0 10px;
-  border-radius: 9px;
+  border-radius: var(--ay-radius-sm);
   color: var(--ay-fg-muted);
   text-decoration: none;
   white-space: nowrap;
@@ -466,22 +502,24 @@ body,
 .ay-it.on {
   background: var(--ay-accent-soft);
   color: var(--ay-fg);
-  font-weight: 600;
+  font-weight: 650;
 }
+/* "você está aqui": ponto amarelo-sinal na margem da lateral, ao lado do item atual */
 .ay-it.on::before {
   content: "";
   position: absolute;
-  left: -10px;
-  top: 8px;
-  bottom: 8px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--ay-accent);
-  animation: ay-grow var(--ay-dur-slow) var(--ay-ease-out);
+  left: -7px;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--ay-signal);
+  animation: ay-here var(--ay-dur-slow) var(--ay-ease-out);
 }
-@keyframes ay-grow {
+@keyframes ay-here {
   from {
-    transform: scaleY(0);
+    transform: scale(0);
   }
 }
 .ay-it .hash {
@@ -500,18 +538,18 @@ body,
   min-width: 20px;
   height: 20px;
   padding: 0 6px;
-  border-radius: 10px;
-  background: var(--ay-accent);
-  color: var(--ay-accent-fg);
-  font-size: 11px;
+  border-radius: var(--ay-radius-pill);
+  background: var(--ay-signal);
+  color: var(--ay-signal-fg);
+  font-size: var(--ay-text-xs);
   font-weight: 700;
   display: grid;
   place-items: center;
-  animation: ay-pop 350ms var(--ay-ease-spring);
+  animation: ay-pop var(--ay-dur-slow) var(--ay-ease-out);
 }
 .ay-badge-n.warn {
-  background: var(--ay-warn);
-  color: var(--ay-bg);
+  background: var(--ay-signal);
+  color: var(--ay-signal-fg);
 }
 @keyframes ay-pop {
   from {
@@ -531,11 +569,14 @@ body,
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  border: 2px solid var(--ay-bg-side);
+  border: 2px solid var(--ay-ring-bg, var(--ay-bg));
   background: var(--ay-fg-subtle);
 }
 .ay-st.idle {
   background: var(--ay-ok);
+}
+.ay-sb .ay-st.idle {
+  background: var(--ay-rail-ok);
 }
 .ay-st.work {
   background: var(--ay-accent);
@@ -575,8 +616,8 @@ body,
   background: var(--ay-surface-3);
   border: 1px solid var(--ay-line-strong);
   padding: 4px 10px;
-  border-radius: 8px;
-  font-size: 12px;
+  border-radius: var(--ay-radius-sm);
+  font-size: var(--ay-text-xs);
   pointer-events: none;
   z-index: 50;
   box-shadow: var(--ay-shadow-float);
@@ -652,7 +693,7 @@ body,
   min-width: 0;
   overflow: hidden;
   border-left: 1px solid var(--ay-line);
-  background: var(--ay-bg-side);
+  background: var(--ay-surface);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -660,7 +701,7 @@ body,
   opacity: 0;
   transform: translateX(24px);
   transition:
-    opacity 250ms var(--ay-ease),
+    opacity var(--ay-dur-slow) var(--ay-ease),
     transform var(--ay-dur-panel) var(--ay-ease-out),
     visibility 0s var(--ay-dur-panel);
 }
@@ -669,7 +710,7 @@ body,
   opacity: 1;
   transform: none;
   transition:
-    opacity 250ms var(--ay-ease),
+    opacity var(--ay-dur-slow) var(--ay-ease),
     transform var(--ay-dur-panel) var(--ay-ease-out);
 }
 .ay-panel-in {
@@ -714,8 +755,8 @@ body,
   min-height: 28px;
   border: 0;
   background: none;
-  border-radius: 8px;
-  font-size: 12.5px;
+  border-radius: var(--ay-radius-sm);
+  font-size: var(--ay-text-xs);
   font-weight: 600;
   color: var(--ay-fg-muted);
   z-index: 1;
@@ -731,10 +772,15 @@ body,
 .ay-seg.sc::-webkit-scrollbar {
   display: none;
 }
+.ay-seg.sc {
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 2px;
+}
 .ay-seg.sc button {
   flex: none;
   padding: 0 11px;
   white-space: nowrap;
+  scroll-snap-align: start;
 }
 .ay-seg-thumb {
   position: absolute;
@@ -743,18 +789,16 @@ body,
   left: 0;
   width: var(--tw, 0);
   background: var(--ay-surface-3);
-  border-radius: 8px;
+  border-radius: var(--ay-radius-sm);
   transform: translateX(var(--tx, 0));
   transition:
-    transform 280ms var(--ay-ease-out),
-    width 280ms var(--ay-ease-out);
+    transform var(--ay-dur-slow) var(--ay-ease-out),
+    width var(--ay-dur-slow) var(--ay-ease-out);
 }
 .ay-k {
   color: var(--ay-fg-subtle);
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-weight: 600;
+  font-size: var(--ay-text-xs);
+  font-weight: 650;
   margin: 16px 0 8px;
 }
 .ay-k:first-child {
@@ -765,7 +809,7 @@ body,
   align-items: center;
   gap: 10px;
   padding: 8px;
-  border-radius: 10px;
+  border-radius: var(--ay-radius-md);
   transition: background var(--ay-dur) var(--ay-ease);
 }
 .ay-mem:hover {
@@ -802,7 +846,7 @@ body,
   width: 36px;
   height: 20px;
   min-height: 20px;
-  border-radius: 20px;
+  border-radius: var(--ay-radius-lg);
   border: 0;
   background: var(--ay-surface-3);
   transition: background var(--ay-dur-slow) var(--ay-ease);
@@ -822,7 +866,7 @@ body,
   height: 16px;
   border-radius: 50%;
   background: var(--ay-fg);
-  transition: transform 250ms var(--ay-ease-spring);
+  transition: transform var(--ay-dur-slow) var(--ay-ease-out);
 }
 .ay-switch[aria-checked="true"] {
   background: var(--ay-accent);
@@ -835,7 +879,7 @@ body,
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: var(--ay-text-xs);
   font-weight: 600;
   padding: 1px 8px;
   border-radius: var(--ay-radius-pill);
@@ -861,19 +905,14 @@ body,
 .ay-skel {
   display: block;
   height: 14px;
-  border-radius: 7px;
-  background: linear-gradient(
-    90deg,
-    var(--ay-surface-2),
-    var(--ay-surface-3),
-    var(--ay-surface-2)
-  );
-  background-size: 200% 100%;
-  animation: ay-shimmer 1.3s infinite;
+  border-radius: var(--ay-radius-sm);
+  background: var(--ay-surface-2);
+  /* carregando = pulso de opacidade, sem gradiente */
+  animation: ay-skel-pulse 1.2s var(--ay-ease-in-out) infinite alternate;
 }
-@keyframes ay-shimmer {
+@keyframes ay-skel-pulse {
   to {
-    background-position: -200% 0;
+    background: var(--ay-surface-3);
   }
 }
 @keyframes ay-spin {
@@ -886,9 +925,7 @@ body,
 .ay-scrim {
   position: fixed;
   inset: 0;
-  background: color-mix(in srgb, var(--ay-bg) 60%, rgba(0, 0, 0, 0.5));
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: color-mix(in srgb, var(--ay-bg-side) 62%, transparent);
   display: grid;
   place-items: center;
   z-index: 40;
@@ -901,9 +938,9 @@ body,
   flex-direction: column;
   background: var(--ay-surface);
   border: 1px solid var(--ay-line-strong);
-  border-radius: 18px;
-  box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.7);
-  animation: ay-modal-in 300ms var(--ay-ease-spring);
+  border-radius: var(--ay-radius-lg);
+  box-shadow: var(--ay-shadow-modal);
+  animation: ay-modal-in var(--ay-dur-slow) var(--ay-ease-out);
 }
 .ay-modal.sm {
   width: min(400px, 92vw);
@@ -924,7 +961,7 @@ body,
 }
 .ay-modal-head h3 {
   margin: 0;
-  font-size: 17px;
+  font-size: var(--ay-text-md);
   flex: 1;
 }
 .ay-modal-body {
@@ -962,7 +999,7 @@ body,
 .ay-modal-form fieldset {
   display: grid;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: var(--ay-text-xs);
   color: var(--ay-fg-muted);
   font-weight: 550;
 }
@@ -990,11 +1027,28 @@ body,
   gap: 10px;
   align-items: center;
   padding: 10px 14px;
-  border-radius: 12px;
+  border-radius: var(--ay-radius-md);
   background: var(--ay-surface-2);
   border: 1px solid var(--ay-line-strong);
   box-shadow: var(--ay-shadow-float);
-  animation: ay-page-in 400ms var(--ay-ease-out);
+  animation: ay-toast-in var(--ay-dur-slow) var(--ay-ease-out);
+}
+/* sai TOAST_EXIT_MS antes de deixar o DOM (Toast.tsx); o tempo total visível não muda */
+.ay-toast.leaving {
+  animation: ay-toast-out var(--ay-dur-exit) var(--ay-ease-in) forwards;
+  pointer-events: none;
+}
+@keyframes ay-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes ay-toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(4px);
+  }
 }
 .ay-toast.ok {
   border-color: color-mix(in srgb, var(--ay-ok) 40%, transparent);
@@ -1033,7 +1087,7 @@ body,
   gap: 10px;
   min-height: 34px;
   padding: 0 10px;
-  border-radius: 9px;
+  border-radius: var(--ay-radius-sm);
   cursor: pointer;
   color: var(--ay-fg-muted);
 }
@@ -1054,6 +1108,86 @@ body,
   padding: 8px 10px;
 }
 
+/* Paleta de comandos (GUI-26): grupos, trecho, destaque e atalhos. Só tokens. */
+.ay-palette-hint {
+  margin: 6px 2px 8px;
+  font-size: var(--ay-text-xs);
+  color: var(--ay-fg-subtle);
+}
+.ay-palette-group {
+  display: grid;
+  gap: 2px;
+}
+.ay-palette-group + .ay-palette-group {
+  margin-top: 6px;
+}
+.ay-palette-label {
+  padding: 6px 10px 2px;
+  font-size: var(--ay-text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ay-fg-subtle);
+}
+.ay-palette-item .txt {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+.ay-palette-lbl,
+.ay-palette-snip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ay-palette-snip {
+  font-size: var(--ay-text-xs);
+  color: var(--ay-fg-subtle);
+}
+.ay-palette-item:has(.ay-palette-snip) {
+  padding-block: 4px;
+}
+.ay-palette mark {
+  background: var(--ay-warn-soft);
+  color: inherit;
+  font-weight: 600;
+  border-radius: var(--ay-radius-sm);
+}
+.ay-palette-note {
+  padding: 4px 10px;
+  font-size: var(--ay-text-xs);
+  color: var(--ay-fg-subtle);
+}
+.ay-shortcuts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 14px;
+  margin: 4px 2px 12px;
+  align-items: center;
+}
+.ay-shortcut-row {
+  display: contents;
+}
+.ay-shortcuts dt {
+  display: flex;
+  gap: 4px;
+}
+.ay-shortcuts dd {
+  margin: 0;
+  color: var(--ay-fg-muted);
+}
+.ay-kbd {
+  min-width: 22px;
+  padding: 1px 6px;
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-sm);
+  background: var(--ay-bg);
+  font: inherit;
+  font-size: var(--ay-text-xs);
+  text-align: center;
+  color: var(--ay-fg);
+}
+
 /* ===== Estados de tela: vazio / erro ===== */
 .ay-state {
   text-align: center;
@@ -1061,7 +1195,12 @@ body,
   color: var(--ay-fg-muted);
 }
 .ay-state .big {
-  font-size: 40px;
+  font-size: var(--ay-text-xl);
+  line-height: 1;
+}
+/* GUI-37: ícone lucide centralizado como o glifo de texto que ele substitui */
+.ay-state .big svg {
+  display: inline-block;
 }
 .ay-state.err .big {
   color: var(--ay-danger);
@@ -1080,7 +1219,7 @@ body,
   align-items: center;
   gap: 12px;
   color: var(--ay-fg-subtle);
-  font-size: 12px;
+  font-size: var(--ay-text-xs);
   margin: 6px 0 14px;
 }
 .ay-day::before,
@@ -1095,10 +1234,13 @@ body,
   gap: 14px;
   padding: 8px 10px;
   margin: 0 -10px;
-  border-radius: 12px;
-  animation: ay-msg-in 350ms var(--ay-ease-out) both;
+  border-radius: var(--ay-radius-md);
   position: relative;
   transition: background var(--ay-dur) var(--ay-ease);
+}
+/* só a mensagem que acabou de chegar entra com movimento; o histórico não anima na carga */
+.ay-col > .ay-msg:last-of-type {
+  animation: ay-msg-in var(--ay-dur-enter) var(--ay-ease-out) both;
 }
 .ay-msg.first {
   padding-top: 8px;
@@ -1119,14 +1261,14 @@ body,
 .ay-person {
   width: 40px;
   height: 40px;
-  border-radius: 12px;
-  font-size: 15px;
+  border-radius: var(--ay-radius-md);
+  font-size: var(--ay-text-base);
 }
 .ay-person.sm {
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  font-size: 11px;
+  font-size: var(--ay-text-xs);
 }
 .ay-stack {
   display: flex;
@@ -1143,7 +1285,7 @@ body,
   max-width: 860px;
   margin: 0 auto;
   padding: 4px 24px 4px 64px;
-  animation: ay-msg-in 300ms var(--ay-ease-out);
+  animation: ay-msg-in var(--ay-dur-enter) var(--ay-ease-out);
 }
 .ay-dots {
   display: inline-flex;
@@ -1186,39 +1328,61 @@ body,
 
 /* cartões: aprovação (respira), pergunta, falha */
 .ay-card {
-  border-radius: 14px;
+  border-radius: var(--ay-radius-lg);
   background: var(--ay-surface);
-  border: 1px solid var(--ay-line);
+  border: 1px solid var(--ay-line-strong);
   padding: 14px 16px;
-  box-shadow: 0 14px 40px -22px rgba(0, 0, 0, 0.8);
 }
+/* aprovação pendente: borda cheia âmbar e fundo tingido (sem barra lateral, sem pulso contínuo) */
 .ay-card.pending {
-  border-color: color-mix(in srgb, var(--ay-warn) 40%, transparent);
-  animation: ay-breathe 2.8s ease-in-out infinite;
+  border-color: var(--ay-warn);
+  background: color-mix(in srgb, var(--ay-warn-soft) 55%, var(--ay-surface));
 }
 .ay-quest.pending {
   border-color: color-mix(in srgb, var(--ay-info) 40%, transparent);
   animation: none;
 }
-@keyframes ay-breathe {
-  50% {
-    box-shadow:
-      0 0 0 4px color-mix(in srgb, var(--ay-warn) 8%, transparent),
-      0 14px 40px -22px rgba(0, 0, 0, 0.8);
-  }
+.ay-appr h4 {
+  font-size: var(--ay-text-md);
+  font-weight: 700;
+  margin-top: var(--ay-space-2);
+}
+/* Contexto do pedido: diretório, motivo e risco, lidos de relance */
+.ay-card-context {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--ay-space-2) var(--ay-space-4);
+  margin: var(--ay-space-3) 0 0;
+  font-size: var(--ay-text-sm);
+}
+.ay-card-context dt {
+  color: var(--ay-fg-muted);
+  font-weight: 600;
+}
+.ay-card-context dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ay-card-context code {
+  font-family: var(--ay-font-mono);
+  font-size: var(--ay-text-sm);
+  background: var(--ay-surface-2);
+  border-radius: var(--ay-radius-xs);
+  padding: 1px 6px;
 }
 .ay-card-more {
   margin: 8px 0 0;
   color: var(--ay-fg-muted);
-  font-size: 12.5px;
+  font-size: var(--ay-text-xs);
 }
 .ay-card-result {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
-  border-radius: 10px;
-  font-size: 12.5px;
+  border-radius: var(--ay-radius-md);
+  font-size: var(--ay-text-xs);
   background: var(--ay-surface-2);
 }
 .ay-appr.approved .ay-card-result {
@@ -1236,10 +1400,91 @@ body,
   align-items: center;
   margin-top: 4px;
   padding: 8px 12px;
-  border-radius: 12px;
-  max-width: 560px;
-  background: color-mix(in srgb, var(--ay-danger) 10%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ay-danger) 30%, transparent);
+  border-radius: var(--ay-radius-md);
+  max-width: var(--ay-measure);
+  color: var(--ay-fg);
+  background: var(--ay-danger-soft);
+  border: 1px solid var(--ay-danger);
+}
+/* ações do cartão de falha (Tentar de novo, Ver log) */
+.ay-run-failure {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ay-space-2);
+  margin-top: var(--ay-space-2);
+}
+.ay-run-failure > button {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--ay-line-strong);
+  border-radius: var(--ay-radius-sm);
+  background: var(--ay-surface);
+  font-size: var(--ay-text-sm);
+  font-weight: 600;
+  transition: background var(--ay-dur) var(--ay-ease);
+}
+.ay-run-failure > button:hover:not(:disabled) {
+  background: var(--ay-surface-2);
+}
+.ay-run-failure > button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ay-run-log {
+  flex-basis: 100%;
+  margin: 0;
+  padding: var(--ay-space-2) var(--ay-space-3);
+  list-style: none;
+  border-radius: var(--ay-radius-sm);
+  background: var(--ay-surface-2);
+  font-size: var(--ay-text-sm);
+}
+.ay-run-log code {
+  font-family: var(--ay-font-mono);
+}
+.ay-run-failed {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--ay-danger);
+  font-size: var(--ay-text-sm);
+}
+.ay-run-transcript {
+  flex-basis: 100%;
+  margin: 0;
+  padding: var(--ay-space-2) var(--ay-space-3);
+  display: grid;
+  gap: var(--ay-space-2);
+  list-style: none;
+  border-radius: var(--ay-radius-sm);
+  background: var(--ay-surface-2);
+  font-size: var(--ay-text-sm);
+  max-height: 320px;
+  overflow: auto;
+}
+.ay-run-transcript p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.ay-run-transcript ul {
+  margin: var(--ay-space-1) 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--ay-space-1);
+}
+.ay-run-transcript code,
+.ay-run-transcript pre {
+  font-family: var(--ay-font-mono);
+}
+.ay-run-transcript pre {
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ay-fg-muted);
+}
+.ay-run-transcript pre.failed {
+  color: var(--ay-fg);
+  background: var(--ay-danger-soft);
 }
 
 /* cartão de tarefa na conversa */
@@ -1250,9 +1495,9 @@ body,
   display: grid;
   gap: 8px;
   border: 1px solid var(--ay-line);
-  border-radius: 14px;
+  border-radius: var(--ay-radius-lg);
   background: var(--ay-surface);
-  box-shadow: 0 14px 40px -22px rgba(0, 0, 0, 0.8);
+  box-shadow: var(--ay-shadow-float);
   cursor: pointer;
   transition:
     border-color var(--ay-dur) var(--ay-ease),
@@ -1295,14 +1540,14 @@ body,
 .ay-taskcard-blocker {
   margin: 0;
   padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--ay-radius-sm);
   background: color-mix(in srgb, var(--ay-danger) 9%, transparent);
   color: var(--ay-danger);
-  font-size: 12.5px;
+  font-size: var(--ay-text-xs);
 }
 .ay-bar {
   height: 5px;
-  border-radius: 5px;
+  border-radius: var(--ay-radius-sm);
   background: var(--ay-surface-3);
   overflow: hidden;
 }
@@ -1311,8 +1556,9 @@ body,
   height: 100%;
   width: var(--w);
   background: var(--ay-accent);
-  border-radius: 5px;
-  animation: ay-fill 800ms var(--ay-ease-out);
+  border-radius: var(--ay-radius-sm);
+  animation: ay-fill var(--ay-dur-slow) var(--ay-ease-out);
+  transition: width var(--ay-dur-slow) var(--ay-ease-out);
 }
 .ay-taskcard[data-status="in_review"] .ay-bar i {
   background: var(--ay-info);
@@ -1323,6 +1569,12 @@ body,
 @keyframes ay-fill {
   from {
     width: 0;
+  }
+}
+/* caixa de seleção e opção: confirma a marcação com um aperto curto */
+@keyframes ay-check {
+  from {
+    transform: scale(0.8);
   }
 }
 
@@ -1337,11 +1589,9 @@ body,
   margin: 0 auto;
   background: var(--ay-surface);
   border: 1px solid var(--ay-line-strong);
-  border-radius: 16px;
+  border-radius: var(--ay-radius-lg);
   padding: 10px 12px;
   box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   align-items: flex-end;
   transition:
     border-color var(--ay-dur-slow) var(--ay-ease),
@@ -1361,8 +1611,8 @@ body,
   width: 300px;
   background: var(--ay-surface-2);
   border: 1px solid var(--ay-line-strong);
-  border-radius: 12px;
-  animation: ay-pop-in 180ms var(--ay-ease-out);
+  border-radius: var(--ay-radius-md);
+  animation: ay-pop-in var(--ay-dur) var(--ay-ease-out);
 }
 @keyframes ay-pop-in {
   from {
@@ -1376,12 +1626,41 @@ body,
   display: flex;
   gap: 10px;
   align-items: center;
-  padding: 8px 12px;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--ay-warn) 10%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ay-warn) 30%, transparent);
+  padding: 8px 8px 8px 12px;
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-warn-soft);
+  border: 1px solid var(--ay-warn);
+  color: var(--ay-fg);
+  font-size: var(--ay-text-sm);
+  animation: ay-bar-in var(--ay-dur-slow) var(--ay-ease-out);
+}
+.ay-offbar > span:first-child {
+  display: inline-grid;
+  place-items: center;
   color: var(--ay-warn);
-  font-size: 13px;
+  flex: none;
+}
+.ay-offsee {
+  margin-left: auto;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--ay-warn);
+  border-radius: var(--ay-radius-sm);
+  background: var(--ay-surface);
+  color: var(--ay-fg);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--ay-dur) var(--ay-ease);
+}
+.ay-offsee:hover {
+  background: var(--ay-warn-soft);
+}
+@keyframes ay-bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
 }
 
 /* ===== Login ===== */
@@ -1394,35 +1673,19 @@ body,
 .ay-login form {
   width: min(100%, 420px);
   padding: 32px;
-  border-radius: 20px;
+  border-radius: var(--ay-radius-lg);
   display: grid;
   gap: 16px;
-  position: relative;
-  overflow: hidden;
-}
-.ay-login form::before {
-  content: "";
-  position: absolute;
-  inset: -1px;
-  border-radius: 20px;
-  padding: 1px;
-  background: var(--ay-gradient-border);
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  pointer-events: none;
 }
 .ay-login .ay-logo {
   width: 48px;
   height: 48px;
-  font-size: 20px;
-  border-radius: 14px;
+  font-size: var(--ay-text-lg);
+  border-radius: var(--ay-radius-lg);
 }
 .ay-login h1 {
   margin: 0;
-  font-size: 21px;
+  font-size: var(--ay-text-lg);
 }
 .ay-login .sub {
   margin: -8px 0 0;
@@ -1430,10 +1693,10 @@ body,
 }
 .ay-login .ay-btn {
   min-height: 42px;
-  font-size: 14px;
+  font-size: var(--ay-text-base);
 }
 .ay-login form[data-bad="true"] {
-  animation: ay-shake 400ms;
+  animation: ay-shake var(--ay-dur-slow) var(--ay-ease-out);
 }
 .ay-login form[data-bad="true"] .ay-field {
   border-color: color-mix(in srgb, var(--ay-danger) 50%, transparent);
@@ -1453,11 +1716,11 @@ body,
   gap: 8px;
   align-items: center;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--ay-radius-md);
   background: color-mix(in srgb, var(--ay-danger) 10%, transparent);
   border: 1px solid color-mix(in srgb, var(--ay-danger) 30%, transparent);
   color: var(--ay-danger);
-  font-size: 13px;
+  font-size: var(--ay-text-sm);
   margin: 0;
 }
 
@@ -1518,18 +1781,33 @@ body,
     display: block;
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.5);
+    background: color-mix(in srgb, var(--ay-bg-side) 60%, transparent);
     z-index: 20;
     border: 0;
   }
+  /* barra do celular: esmalte da lateral + menu + marca */
   .ay-topbar {
     display: flex;
-    padding: 6px 10px;
-    background: var(--ay-surface);
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    background: var(--ay-bg-side);
+    color: var(--ay-rail-fg);
   }
   .ay-menu-btn {
-    min-width: 40px;
-    min-height: 40px;
+    min-width: 44px;
+    min-height: 44px;
+    color: var(--ay-rail-fg);
+  }
+  .ay-menu-btn:hover {
+    background: var(--ay-rail-hover);
+    color: var(--ay-rail-fg);
+  }
+  .ay-topbar .ay-logo {
+    width: 28px;
+    height: 28px;
+    margin-left: auto;
+    margin-right: 6px;
   }
   .ay-sheet {
     grid-template-columns: 1fr;
@@ -1556,6 +1834,26 @@ body,
     white-space: nowrap;
     flex-shrink: 0;
   }
+  /* Celular: a pilha de avatares sai, "Nova tarefa" vira só o ícone (o nome segue no leitor de tela) */
+  .ay-chead .ay-stack {
+    display: none;
+  }
+  .ay-chead .ay-chead-count {
+    overflow: visible;
+  }
+  .ay-chead-new {
+    min-width: var(--ay-target);
+    padding: 0;
+    justify-content: center;
+  }
+  .ay-chead-new-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .ay-col {
     padding: 0 14px;
   }
@@ -1568,15 +1866,15 @@ body,
   .ay-modal,
   .ay-scrim .ay-modal.wide {
     width: 100vw;
-    border-radius: 18px 18px 0 0;
+    border-radius: var(--ay-radius-lg) var(--ay-radius-lg) 0 0;
     /* ancorado na base: a sombra sobe, não desce para fora da tela */
-    box-shadow: 0 -16px 48px -16px rgba(0, 0, 0, 0.7);
+    box-shadow: var(--ay-shadow-modal);
   }
   .ay-sidepanel {
     border-left: 0;
   }
   .ay-app[data-drawer="true"] .ay-sb {
-    box-shadow: 14px 0 40px -14px rgba(0, 0, 0, 0.55);
+    box-shadow: var(--ay-shadow-modal);
   }
   .ay-seg button {
     min-height: 32px;
@@ -1602,6 +1900,35 @@ body,
   }
   .ay-activity {
     padding-left: 14px;
+  }
+  /* passo 12 · 07: o nome do canal encolhe; pilha e contagem saem para as ações caberem */
+  .ay-chead h2 {
+    display: block;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .ay-chead .ay-stack,
+  .ay-chead .ay-members {
+    display: none;
+  }
+  /* alvos de 44 px nas ações do chat */
+  .ay-card .ay-btn,
+  .ay-run-failure > button,
+  .ay-offsee,
+  .ay-msg-status button,
+  .ay-comp .ay-btn {
+    min-height: 44px;
+  }
+  .ay-msg-status button {
+    padding: 0 12px;
+  }
+  /* 16 px: o Safari do iPhone não dá zoom ao focar o campo */
+  .ay-comp textarea,
+  .ay-card-input {
+    font-size: 1rem;
   }
 }
 
@@ -1630,7 +1957,7 @@ body,
 .ay-task-tab-head h3 {
   flex: 1;
   margin: 0;
-  font-size: 16px;
+  font-size: var(--ay-text-md);
 }
 .ay-settings {
   display: grid;
@@ -1658,7 +1985,7 @@ body,
   top: -14px;
   background: var(--ay-surface-2);
   border: 1px solid var(--ay-line-strong);
-  border-radius: 10px;
+  border-radius: var(--ay-radius-md);
   padding: 2px;
   box-shadow: var(--ay-shadow-float);
   opacity: 0;
@@ -1674,8 +2001,12 @@ body,
 }
 @media (hover: none) {
   .ay-msg-menu {
+    top: 4px;
     opacity: 1;
     transform: none;
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
   }
 }
 .ay-msg-menu .ay-msg-action {
@@ -1696,10 +2027,10 @@ body,
   background: none;
   color: var(--ay-fg-subtle);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--ay-text-sm);
   text-align: left;
   cursor: pointer;
-  border-radius: 6px;
+  border-radius: var(--ay-radius-sm);
 }
 .ay-it-empty:hover {
   background: var(--ay-surface-2);
@@ -1715,9 +2046,8 @@ body,
 }
 .ay-settings-sub {
   margin: 6px 0 0;
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: var(--ay-text-xs);
+  font-weight: 600;
   color: var(--ay-fg-subtle);
 }
 
@@ -1735,8 +2065,8 @@ body,
   gap: 6px;
   min-height: 28px;
   color: var(--ay-fg-muted);
-  font-size: 12.5px;
-  border-radius: 6px;
+  font-size: var(--ay-text-xs);
+  border-radius: var(--ay-radius-sm);
   transition: color var(--ay-dur) var(--ay-ease);
 }
 .ay-activity-dd > summary::-webkit-details-marker {
@@ -1744,7 +2074,7 @@ body,
 }
 .ay-activity-dd > summary::before {
   content: "▸";
-  font-size: 11px;
+  font-size: var(--ay-text-xs);
   transition: transform var(--ay-dur) var(--ay-ease-out);
 }
 .ay-activity-dd[open] > summary::before {
@@ -1755,10 +2085,8 @@ body,
 }
 .ay-activity-group h5 {
   margin: 8px 0 2px;
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: var(--ay-text-xs);
+  font-weight: 650;
   color: var(--ay-fg-subtle);
 }
 .ay-activity-line {
@@ -1766,7 +2094,7 @@ body,
   align-items: center;
   gap: 8px;
   min-height: 28px;
-  font-size: 12.5px;
+  font-size: var(--ay-text-xs);
   color: var(--ay-fg-muted);
 }
 .ay-activity-line b {
@@ -1779,7 +2107,7 @@ body,
 }
 .ay-activity-role {
   padding: 0 6px;
-  border-radius: 6px;
+  border-radius: var(--ay-radius-sm);
   background: var(--ay-surface-2);
 }
 .ay-activity-role.bad {
@@ -1801,15 +2129,15 @@ body,
 .ay-form-lead {
   margin: 0;
   color: var(--ay-fg-muted);
-  font-size: 0.9rem;
+  font-size: var(--ay-text-sm);
   line-height: 1.5;
 }
 .ay-form-error {
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--ay-radius-md);
   color: var(--ay-danger);
   background: color-mix(in srgb, var(--ay-danger) 10%, transparent);
-  font-size: 0.875rem;
+  font-size: var(--ay-text-sm);
 }
 .ay-form-footer {
   display: flex;
@@ -1831,12 +2159,12 @@ body,
   margin: 0;
   padding: 14px 16px;
   border: 1px solid var(--ay-line);
-  border-radius: 12px;
+  border-radius: var(--ay-radius-md);
   background: var(--ay-surface-2, transparent);
 }
 .ay-review dt {
   color: var(--ay-muted);
-  font-size: 0.875rem;
+  font-size: var(--ay-text-sm);
 }
 .ay-review dd {
   margin: 0;
@@ -1859,5 +2187,71 @@ body,
   }
   .ay-form-footer > .ay-btn:first-child {
     margin-right: 0;
+  }
+}
+
+/* Faixa "sem conexão" (spec passo-12/16): fica no topo do conteúdo, acima das outras faixas. */
+.ay-offline-bar {
+  margin: 0;
+  border-radius: 0;
+  text-align: center;
+}
+/* GUI-24: presença viva */
+/* Forma por estado, além da cor: "!" esperando você, "✕" bloqueado, anel vazado offline. */
+.ay-st.wait,
+.ay-st.block {
+  width: 13px;
+  height: 13px;
+  right: -3px;
+  bottom: -3px;
+  display: grid;
+  place-items: center;
+  color: var(--ay-bg);
+  font:
+    800 8px / 1 var(--ay-font-sans),
+    sans-serif;
+  font-style: normal;
+}
+.ay-st.wait::after {
+  content: "!";
+}
+.ay-st.block {
+  background: var(--ay-danger);
+}
+.ay-st.block::after {
+  content: "✕";
+}
+.ay-st.off {
+  background: var(--ay-ring-bg, var(--ay-bg));
+  box-shadow: inset 0 0 0 2px var(--ay-fg-subtle);
+}
+.ay-live-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.ay-live-lbl svg {
+  flex: none;
+}
+.ay-live-lbl.block {
+  color: var(--ay-danger);
+  font-weight: 600;
+}
+.ay-live-lbl.wait {
+  color: var(--ay-warn);
+}
+.ay-live.blocked {
+  background: color-mix(in srgb, var(--ay-danger) 10%, transparent);
+  color: var(--ay-danger);
+}
+.ay-live-help {
+  margin-top: 8px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ay-st,
+  .ay-st.work,
+  .ay-st.wait {
+    animation: none;
   }
 }

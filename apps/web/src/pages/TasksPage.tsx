@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
+import { CircleCheck, Plus, RotateCw, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatApi } from '../chat/api';
@@ -31,9 +32,22 @@ import { useToast } from '../ui/Toast';
 const route = getRouteApi('/app/tasks');
 const TABS = ['details', 'activity'] as const;
 
+export type TasksSearch = { task?: string; new?: '1' };
+/** `?task=` abre o painel; `?new=1` abre o modal "Nova tarefa" (paleta ⌘K, GUI-26). */
+export function normalizeTasksSearch(
+  search: Record<string, unknown>,
+): TasksSearch {
+  return {
+    ...(search.new === '1' || search.new === 1 ? { new: '1' as const } : {}),
+    ...(typeof search.task === 'string' && search.task
+      ? { task: search.task }
+      : {}),
+  };
+}
+
 export function TasksPage() {
   const { api, me, realtime } = route.useRouteContext();
-  const { task: openId } = route.useSearch();
+  const { task: openId, new: startNew } = route.useSearch();
   const navigate = useNavigate();
   const org = me.orgs[0];
   return (
@@ -44,6 +58,10 @@ export function TasksPage() {
       isOwner={org?.role === 'owner'}
       realtime={realtime}
       openId={openId}
+      startCreating={startNew === '1'}
+      onCreatingDone={() =>
+        void navigate({ to: '/tasks', search: openId ? { task: openId } : {} })
+      }
       onOpen={(id) =>
         void navigate({ to: '/tasks', search: id ? { task: id } : {} })
       }
@@ -64,6 +82,8 @@ export function TasksView({
   openId,
   onOpen,
   onSeeConversation,
+  startCreating = false,
+  onCreatingDone,
 }: {
   api: ChatApi;
   orgId: string;
@@ -73,6 +93,9 @@ export function TasksView({
   openId?: string | undefined;
   onOpen: (id: string | undefined) => void;
   onSeeConversation?: ((channelId: string) => void) | undefined;
+  /** Abre o modal "Nova tarefa" ao montar ou quando passa a valer (`/tasks?new=1`). */
+  startCreating?: boolean;
+  onCreatingDone?: () => void;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -84,7 +107,14 @@ export function TasksView({
   const [view, setView] = useState<BoardView>('status');
   const [assignee, setAssignee] = useState('');
   const [subs, setSubs] = useState(false);
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreatingState] = useState(startCreating);
+  useEffect(() => {
+    if (startCreating) setCreatingState(true);
+  }, [startCreating]);
+  const setCreating = (next: boolean) => {
+    setCreatingState(next);
+    if (!next && startCreating) onCreatingDone?.();
+  };
 
   const ref = parseAssignee(assignee);
   const filter: TaskFilter = {
@@ -150,13 +180,13 @@ export function TasksView({
       <header className="ay-chead">
         <h2>
           <span className="hash" aria-hidden="true">
-            ✓
+            <CircleCheck size={16} aria-hidden="true" />
           </span>{' '}
           {t('tasksTitle')}
         </h2>
         <span className="grow" />
         <Button variant="primary" onClick={() => setCreating(true)}>
-          <span aria-hidden="true">＋</span> {t('taskNew')}
+          <Plus size={14} aria-hidden="true" /> {t('taskNew')}
         </Button>
         <PanelToggle />
       </header>
@@ -204,13 +234,13 @@ export function TasksView({
         <div className="ay-scroll">
           <div className="ay-state err" role="alert">
             <div className="big" aria-hidden="true">
-              ⚠
+              <TriangleAlert size={30} aria-hidden="true" />
             </div>
             <h3>{t('tasksErrorTitle')}</h3>
             <p>{t('tasksErrorBody')}</p>
             <div className="act">
               <Button onClick={() => void tasks.refetch()}>
-                ↻ {t('retry')}
+                <RotateCw size={14} aria-hidden="true" /> {t('retry')}
               </Button>
             </div>
           </div>
@@ -219,6 +249,7 @@ export function TasksView({
         <TaskBoard
           tasks={(tasks.data ?? []).filter((x) => !mine || isActive(x.status))}
           view={view}
+          emptyHint={!mine && !ref}
           loading={tasks.isLoading}
           selectedId={openId ?? null}
           onSelect={select}

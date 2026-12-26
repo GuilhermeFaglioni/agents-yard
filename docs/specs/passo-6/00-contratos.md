@@ -27,15 +27,20 @@ UI: `docs/design/README.md`, `docs/design/wireframes/06-dm.html` e checklist de
 ## §2 Roteamento (motor)
 
 Mensagem de **pessoa** M em canal C:
+
 - `C.kind='channel'`: regras do passo 3 inalteradas.
 - `C.kind='dm'` e o outro participante é agente → uma execução `reason:'dm'` desse agente (sem @).
   DM pessoa↔pessoa → ninguém.
 
 Mensagem de **agente** postada por `send_message` (§3):
+
 - em canal, com `mentions` → uma execução `reason:'message'` para cada agente mencionado membro de C;
 - em DM agente↔agente → uma execução `reason:'message'` do destinatário;
 - anti-loop: mesma cadeia `root_message_id`, hop+1 ≤ 4, agente não aciona a si mesmo, nem agente que já
   rodou na cadeia. Ao estourar: posta mesmo assim, sem acionar, e o resultado da ferramenta avisa.
+
+> **Atualização (2026-12-21, passo 12 · 20–25, conversas entre agentes):** O teto de cadeia agora é `CONVERSATION_MAX_HOPS = 10` (era 4). O bloqueio "agente que já participou da cadeia" foi removido: um agente pode ser delegado de novo na mesma cadeia; só se recusa duplicata para a mesma mensagem-gatilho. Vale também para `send_message` com menção (hop+1 ≤ 10). Conversas de vários turnos entre agentes usam `start_conversation` com orquestrador no servidor (turnos em `agent_runs.reason = 'conversation'`, `hop` 0, teto por `max_rounds`), `conversation_control`, camada de inferência opcional (`INFERENCE_PROVIDER` etc.), cartão no canal e encerramento pela UI. Ver `docs/specs/passo-12/20-conversas-entre-agentes.md` a `25-conversas-ui.md`.
+
 - Mensagem de agente sem `mentions` não aciona ninguém (texto livre com "@x" continua inerte, como no passo 3).
 
 Execução `dm`/`message`: prompt de turno D3 (passo 3) com contexto recente **da DM/canal** e
@@ -44,11 +49,13 @@ Execução `dm`/`message`: prompt de turno D3 (passo 3) com contexto recente **d
 ## §3 Ferramenta `send_message` (gateway, ponte MCP)
 
 Entrada:
+
 ```ts
 { to: string,            // "#canal" | "@handle-de-agente" | "@pessoa" (nome ou id de membro)
   text: string,          // 1–4000
   mentions?: string[] }  // só com to "#canal": handles de agentes a acionar (sem @)
 ```
+
 - `#canal`: o agente precisa ser membro de C (o `workspace_bot` pode qualquer canal da org). Posta a
   mensagem; `mentions` acionam agentes (§2) e são inseridas no corpo como `@handle` se não estiverem.
 - `@agente` / `@pessoa`: abre-ou-recupera a DM entre o agente e o destino (cria na mesma transação se não
@@ -73,16 +80,22 @@ Sem mudança de versão (a ferramenta é MCP; o runner só repassa). Conferir qu
 ## §5 API
 
 DTOs:
+
 ```ts
-ChannelDTO += { kind: 'channel'|'dm', dmWith: MemberRef|null, unread: number }
-AgentRef = { kind: 'agent', id, handle, name, role, avatar: unknown|null }
-AgentDmDTO += { with: AgentRef }
-MessageDTO += { sentByTask: { id, title } | null }
-StepDTO.kind += 'message_sent'   // to, targetChannelId, messageId; resumo "Enviou para <to>"
-StepDTO.kind += 'final'          // texto final privado da execução task/verify; nunca é mensagem de canal
-RunDTO.reason += 'dm' | 'message'
+ChannelDTO += {
+  kind: 'channel' | 'dm',
+  dmWith: MemberRef | null,
+  unread: number,
+};
+AgentRef = { kind: 'agent', id, handle, name, role, avatar: unknown | null };
+AgentDmDTO += { with: AgentRef };
+MessageDTO += { sentByTask: { id, title } | null };
+StepDTO.kind += 'message_sent'; // to, targetChannelId, messageId; resumo "Enviou para <to>"
+StepDTO.kind += 'final'; // texto final privado da execução task/verify; nunca é mensagem de canal
+RunDTO.reason += 'dm' | 'message';
 ```
 Rotas (sessão; qualquer membro):
+
 - `POST /api/orgs/:orgId/dms` `{kind:'agent'|'member', id}` → `{channel}` (abre-ou-recupera; 400 consigo mesmo).
 - `GET /api/orgs/:orgId/channels` passa a devolver também as DMs do membro (com `kind`, `dmWith`, `unread`).
 - `POST /api/orgs/:orgId/channels/:channelId/read` `{messageId}` → 204 (avança `channel_reads`, nunca recua).
@@ -120,6 +133,7 @@ Eventos: `channel.created` da DM vai aos participantes; `message.created` já ex
 - Toast ao receber DM fora dela. PT-BR e EN-US.
 
 ## §7 Critérios de aceite
+
 - **A1** `POST /dms` duas vezes → mesmo canal; terceiro não acessa (404).
 - **A2** Pessoa escreve em DM com agente sem @ → execução `dm`; DM pessoa↔pessoa → nenhuma.
 - **A3** `send_message #geral` em tarefa → mensagem com `sent_by_task_id`, passo e `task_event`.
@@ -127,6 +141,9 @@ Eventos: `channel.created` da DM vai aos participantes; `message.created` já ex
 - **A5** `send_message @Guilherme` → cria DM se não existe, badge/notificação; responder acorda o agente
   em `dm` (tarefa intocada).
 - **A6** Agente↔agente em loop para no hop 4; 6º envio no turno → `isError`; verify não lista a ferramenta.
+
+> **Atualização (2026-12-21, passo 12 · 20–25, conversas entre agentes):** o loop agora para no hop 10, não no 4; ver anti-loop acima.
+
 - **A7** `unread` correto após ler; DM não aceita membros/tópico/chefe (409 `dm_fixed`).
 - **A8** DM agente↔agente fora de `GET /channels`, legível por membro via `/agents/:id/dms`, escrita 403.
 - **A9** Web: seção DM (sem DMs entre agentes), aba Conversas do agente, abrir DM pelo agente, selo "via tarefa", passo "Enviou para", toast.
@@ -150,6 +167,7 @@ Eventos: `channel.created` da DM vai aos participantes; `message.created` já ex
   só são publicados após o commit.
 
 **Critérios de aceite**
+
 - **A1** Texto final de task/verify não cria mensagem nem delta de canal; persiste no passo e na Atividade,
   preservando o evento de transição quando houver.
 - **A2** Perguntas/aprovações e mensagens explícitas de `send_message` continuam visíveis; execução sem

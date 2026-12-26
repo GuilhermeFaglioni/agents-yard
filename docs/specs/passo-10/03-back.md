@@ -13,17 +13,17 @@ não repete o contrato: cada requisito aponta para o item do contrato e fixa os 
 
 ## Seams de teste
 
-| Seam | Arquivo |
-|---|---|
-| Esquema/migração (PGlite) | `packages/db/src/passo10.test.ts` |
-| Protocolo TS | `packages/protocol/src/index.test.ts` |
-| Serviço de telas (sessões, evidência, ajuda, varredura) | `packages/engine/src/screen.ts` (`createScreenService`), teste `screen.test.ts` |
-| Gateway (aprovações, ferramentas, decisão) | `packages/engine/src/gateway/gateway.ts`, teste `gateway/screen.test.ts` |
-| Turno (browser/desktop, prompt R10) | `packages/engine/src/screen-turn.test.ts` |
-| Hub da máquina (frames v11) | `apps/server/src/machines/hub.ts`, teste `hub.screen.test.ts` |
-| Relay de frames/controle | `apps/server/src/screen/relay.ts` (`createScreenRelay`), teste `screen/relay.test.ts` |
-| Rotas HTTP | `apps/server/src/screen-routes.ts`, teste `screen-routes.test.ts` |
-| Runner (Go) | `runner/protocol_v11_test.go`, `runner/screen_emit_test.go` |
+| Seam                                                    | Arquivo                                                                               |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Esquema/migração (PGlite)                               | `packages/db/src/passo10.test.ts`                                                     |
+| Protocolo TS                                            | `packages/protocol/src/index.test.ts`                                                 |
+| Serviço de telas (sessões, evidência, ajuda, varredura) | `packages/engine/src/screen.ts` (`createScreenService`), teste `screen.test.ts`       |
+| Gateway (aprovações, ferramentas, decisão)              | `packages/engine/src/gateway/gateway.ts`, teste `gateway/screen.test.ts`              |
+| Turno (browser/desktop, prompt R10)                     | `packages/engine/src/screen-turn.test.ts`                                             |
+| Hub da máquina (frames v11)                             | `apps/server/src/machines/hub.ts`, teste `hub.screen.test.ts`                         |
+| Relay de frames/controle                                | `apps/server/src/screen/relay.ts` (`createScreenRelay`), teste `screen/relay.test.ts` |
+| Rotas HTTP                                              | `apps/server/src/screen-routes.ts`, teste `screen-routes.test.ts`                     |
+| Runner (Go)                                             | `runner/protocol_v11_test.go`, `runner/screen_emit_test.go`                           |
 
 ## Requisitos
 
@@ -43,6 +43,7 @@ expires_at, resolved_at, delivered_at)` (uma pendente por run: índice único pa
 (agente,tipo)), `endSession`/`endRunSessions` (idempotentes; gravam `end_reason` do mapa R2, publicam
 `*.session.ended`; sessão de desktop encerrada nega as aprovações de desktop pendentes via `denyApprovals`),
 `sweep` (a cada 30 s no runtime: `expires_at` vencido → `expired`; run terminal → `run_ended`; máquina offline há
+
 > 60 s → `runner_lost`). A sessão **sobrevive** a `waiting_*` e termina só com o `run`.
 
 **R3 (R3) Aprovações.** Ferramenta de gateway `yard_request_approval {tool_name, input}` para `desktop_session`,
@@ -106,22 +107,22 @@ evidência do navegador.
 
 ## Critérios de aceite → testes
 
-| ID | Critério | Teste |
-|---|---|---|
-| A20 | Round-trip v11 TS/Go; `capabilities` obrigatório; v10 → 1008 | `index.test.ts` "A20", `hub.screen.test.ts` "A20", `protocol_v11_test.go` |
-| A21 | Sem flags, turno com `enabled:false` (hub completa o ausente) | `screen-turn.test.ts` "A21" |
-| A22 | PATCH/domínios (PSL)/apps/reset só dono | `screen-routes.test.ts` "A22" |
-| A23 | Só dono decide desktop, 10 min, `validity`, `rememberRule`, `.strict()`, `requestedReason` | `gateway/screen.test.ts` "A23", `screen-routes.test.ts` "A23" |
-| A24 | Pedido → `waiting_approval` → decisão → `queued` → linha da tabela R3 | `gateway/screen.test.ts` "A24" |
-| A25 | `desktop_machine_busy` no pedido; unicidade por (agente,tipo)/máquina | `gateway/screen.test.ts`/`screen.test.ts` "A25" |
-| A26 | Sessões com `end_reason`; varredura 30 s; sobrevive a `waiting_*` | `screen.test.ts` "A26" |
-| A27 | Frames/evidência de desktop só a dono/iniciador/controlador; marcador sensível | `screen/relay.test.ts` "A27", `screen.test.ts` "A27" |
-| A28 | Sigilo de `screen.input` com espiões | `screen/relay.test.ts` "A28" |
-| A29 | Parar/desligar/revogar/fim do run negam aprovações; `desktop_disabled` | `screen.test.ts`, `gateway/screen.test.ts` "A29" |
-| A30 | Ajuda: na hora, `waiting_human`, `resolved`→`queued`, 30 min → `help_timeout` | `gateway/screen.test.ts` "A30" |
-| A31 | Catálogo sem Playwright; `preset_key` nulo | `passo10.test.ts` "A31", `engine catalog.test.ts`, `screen-routes.test.ts` "A31" |
-| A32 | Migrações aditivas sobre base do passo 9 | `passo10.test.ts` "A32" |
-| A33/A33b/A33c | Evidência e limites; máquina ocupada na decisão → 409; sessão criada em `screen.started` | `screen.test.ts` "A33", `gateway/screen.test.ts` "A33b", `hub.screen.test.ts` "A33c" |
+| ID            | Critério                                                                                   | Teste                                                                                |
+| ------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| A20           | Round-trip v11 TS/Go; `capabilities` obrigatório; v10 → 1008                               | `index.test.ts` "A20", `hub.screen.test.ts` "A20", `protocol_v11_test.go`            |
+| A21           | Sem flags, turno com `enabled:false` (hub completa o ausente)                              | `screen-turn.test.ts` "A21"                                                          |
+| A22           | PATCH/domínios (PSL)/apps/reset só dono                                                    | `screen-routes.test.ts` "A22"                                                        |
+| A23           | Só dono decide desktop, 10 min, `validity`, `rememberRule`, `.strict()`, `requestedReason` | `gateway/screen.test.ts` "A23", `screen-routes.test.ts` "A23"                        |
+| A24           | Pedido → `waiting_approval` → decisão → `queued` → linha da tabela R3                      | `gateway/screen.test.ts` "A24"                                                       |
+| A25           | `desktop_machine_busy` no pedido; unicidade por (agente,tipo)/máquina                      | `gateway/screen.test.ts`/`screen.test.ts` "A25"                                      |
+| A26           | Sessões com `end_reason`; varredura 30 s; sobrevive a `waiting_*`                          | `screen.test.ts` "A26"                                                               |
+| A27           | Frames/evidência de desktop só a dono/iniciador/controlador; marcador sensível             | `screen/relay.test.ts` "A27", `screen.test.ts` "A27"                                 |
+| A28           | Sigilo de `screen.input` com espiões                                                       | `screen/relay.test.ts` "A28"                                                         |
+| A29           | Parar/desligar/revogar/fim do run negam aprovações; `desktop_disabled`                     | `screen.test.ts`, `gateway/screen.test.ts` "A29"                                     |
+| A30           | Ajuda: na hora, `waiting_human`, `resolved`→`queued`, 30 min → `help_timeout`              | `gateway/screen.test.ts` "A30"                                                       |
+| A31           | Catálogo sem Playwright; `preset_key` nulo                                                 | `passo10.test.ts` "A31", `engine catalog.test.ts`, `screen-routes.test.ts` "A31"     |
+| A32           | Migrações aditivas sobre base do passo 9                                                   | `passo10.test.ts` "A32"                                                              |
+| A33/A33b/A33c | Evidência e limites; máquina ocupada na decisão → 409; sessão criada em `screen.started`   | `screen.test.ts` "A33", `gateway/screen.test.ts` "A33b", `hub.screen.test.ts` "A33c" |
 
 ## Notas de implementação (ajustes feitos durante a fatia)
 

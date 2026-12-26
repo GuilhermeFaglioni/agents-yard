@@ -1,3 +1,4 @@
+import { Timer } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { MessageDTO } from '../chat/types';
 import { Tag } from './../ui/Tag';
@@ -18,7 +19,7 @@ export function CheckupCard({
       aria-label={t('checkupBadge', { n: intervalMinutes })}
     >
       <div className="ay-checkup-hd">
-        <span aria-hidden="true">⏱</span>
+        <Timer size={14} aria-hidden="true" />
         <Tag tone="info">{t('checkupBadge', { n: intervalMinutes })}</Tag>
         {message.createdAt && (
           <time dateTime={message.createdAt}>

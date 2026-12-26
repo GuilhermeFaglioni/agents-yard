@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { AlarmClock, Ban, Link, TriangleAlert, X, Zap } from 'lucide-react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChannelAgent } from '../chat/api';
 import type { RoutineDTO } from '../chat/types';
@@ -38,7 +39,7 @@ type SegOption<T extends string> = {
   id: T;
   label: string;
   hint?: string;
-  icon?: string;
+  icon?: ReactNode;
 };
 
 /**
@@ -111,7 +112,11 @@ function Seg<T extends string>({
   );
 }
 
-const TRIGGER_ICON = { cron: '⏰', webhook: '🔗', app_event: '⚡' } as const;
+const TRIGGER_ICON = {
+  cron: <AlarmClock size={20} aria-hidden="true" />,
+  webhook: <Link size={20} aria-hidden="true" />,
+  app_event: <Zap size={20} aria-hidden="true" />,
+};
 
 const STEPS = 4;
 /** Campos validados em cada etapa do assistente (a revisão não tem campos). */
@@ -462,7 +467,7 @@ export function RoutineForm({
                         )
                       }
                     >
-                      ✕
+                      <X size={14} aria-hidden="true" />
                     </button>
                   </li>
                 ))}
@@ -496,7 +501,8 @@ export function RoutineForm({
             {fieldError('events')}
           </div>
           <p className="ay-banner warn" role="note">
-            <span aria-hidden="true">⚠</span> {t('routineHookUntrusted')}
+            <TriangleAlert size={14} aria-hidden="true" />{' '}
+            {t('routineHookUntrusted')}
           </p>
         </>
       )}
@@ -533,6 +539,11 @@ export function RoutineForm({
               <optgroup label={t('routineEvGroupTeams')}>
                 <option value="agent.added_to_team">
                   {t('routineAppEvent_agent.added_to_team')}
+                </option>
+              </optgroup>
+              <optgroup label={t('whatsappNav')}>
+                <option value="whatsapp.message.received">
+                  {t('routineAppEvent_whatsapp.message.received')}
                 </option>
               </optgroup>
             </select>
@@ -696,7 +707,11 @@ export function RoutineForm({
           value={v.destinationChannelId}
           onChange={(id) => set('destinationChannelId', id)}
           options={[
-            { id: '', label: t('routineDestinationNone'), icon: '∅' },
+            {
+              id: '',
+              label: t('routineDestinationNone'),
+              icon: <Ban size={20} aria-hidden="true" />,
+            },
             ...people.channels.map((c) => ({
               id: c.id,
               label: `#${c.name}`,

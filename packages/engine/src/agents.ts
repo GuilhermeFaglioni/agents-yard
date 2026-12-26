@@ -2,7 +2,12 @@ import type { Db } from '@agents-yard/db';
 import { newId, schema } from '@agents-yard/db';
 import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { TeamError } from './team-error';
-import { type AgentDTO, TOOL_NAMES, type ToolName } from './types';
+import {
+  type AgentActivity,
+  type AgentDTO,
+  TOOL_NAMES,
+  type ToolName,
+} from './types';
 
 export type AgentInput = {
   handle: string;
@@ -34,6 +39,7 @@ function validTools(tools: readonly string[]) {
 
 const toAgentDTO = (row: typeof schema.agents.$inferSelect): AgentDTO => ({
   id: row.id,
+  ownerMemberId: row.ownerMemberId,
   handle: row.handle,
   name: row.name,
   description: row.description,
@@ -51,12 +57,99 @@ const toAgentDTO = (row: typeof schema.agents.$inferSelect): AgentDTO => ({
   avatar: row.avatar,
   machineId: row.machineId,
   createdAt: row.createdAt.toISOString(),
+  budgetPaused: row.budgetPausedAt !== null,
   teams: [],
   activity: { state: row.machineId ? 'idle' : 'offline' },
   openTasks: 0,
   mcpServerIds: [],
   cliToolIds: [],
 });
+
+const RUN_DETAIL: Record<string, AgentActivity['detail']> = {
+  queued: 'queued',
+  waiting_approval: 'approval',
+  waiting_input: 'question',
+  waiting_agents: 'agents',
+  waiting_human: 'blocked',
+};
+
+/** Ferramenta aberta: o último `tool_call` sem `tool_result` do mesmo `toolUseId`. */
+async function openTool(db: Db, runId: string): Promise<string | undefined> {
+  const steps = await db
+    .select({
+      kind: schema.agentRunSteps.kind,
+      data: schema.agentRunSteps.data,
+    })
+    .from(schema.agentRunSteps)
+    .where(
+      and(
+        eq(schema.agentRunSteps.runId, runId),
+        inArray(schema.agentRunSteps.kind, ['tool_call', 'tool_result']),
+      ),
+    )
+    .orderBy(desc(schema.agentRunSteps.seq))
+    .limit(50);
+  const closed = new Set<string>();
+  for (const step of steps) {
+    const data = (step.data ?? {}) as { toolUseId?: unknown; name?: unknown };
+    const id = typeof data.toolUseId === 'string' ? data.toolUseId : '';
+    if (step.kind === 'tool_result') {
+      closed.add(id);
+      continue;
+    }
+    if (closed.has(id)) return undefined;
+    return typeof data.name === 'string' && data.name ? data.name : undefined;
+  }
+  return undefined;
+}
+
+/** GUI-24 R1: estado vivo de uma run aberta (state continua compatível com clientes antigos). */
+async function runActivity(
+  db: Db,
+  run: typeof schema.agentRuns.$inferSelect,
+): Promise<AgentActivity> {
+  const waiting = [
+    'waiting_approval',
+    'waiting_input',
+    'waiting_agents',
+    'waiting_human',
+  ].includes(run.status);
+  const base: AgentActivity = {
+    state: waiting ? 'waiting' : 'working',
+    runId: run.id,
+    ...(run.taskId ? { taskId: run.taskId } : {}),
+  };
+  if (run.status === 'running') {
+    const tool = await openTool(db, run.id);
+    return tool
+      ? { ...base, detail: 'tool', tool }
+      : { ...base, detail: 'thinking' };
+  }
+  const detail = RUN_DETAIL[run.status];
+  if (detail === 'blocked' && run.channelId)
+    return { ...base, detail, channelId: run.channelId };
+  return detail ? { ...base, detail } : base;
+}
+
+/**
+ * GUI-24 R2: o que cada pessoa pode ver da atividade. Sem a tarefa, some `taskId` e a ferramenta;
+ * sem o canal, some `channelId` e a ferramenta. Estado e detalhe seguem públicos na org.
+ */
+export function redactActivity(
+  activity: AgentActivity,
+  visible: { task: boolean; channel: boolean },
+): AgentActivity {
+  const out: AgentActivity = { ...activity };
+  if (!visible.task) {
+    delete out.taskId;
+    delete out.tool;
+  }
+  if (!visible.channel) {
+    delete out.channelId;
+    delete out.tool;
+  }
+  return out;
+}
 
 async function withActivity(
   db: Db,
@@ -83,7 +176,12 @@ async function withActivity(
       .where(eq(schema.agentCliTools.agentId, row.id)),
   ]);
   const taskRows = await db
-    .select({ id: schema.tasks.id })
+    .select({
+      id: schema.tasks.id,
+      status: schema.tasks.status,
+      assigneeAgentId: schema.tasks.assigneeAgentId,
+      updatedAt: schema.tasks.updatedAt,
+    })
     .from(schema.tasks)
     .where(
       and(
@@ -132,21 +230,14 @@ async function withActivity(
         .from(schema.machines)
         .where(eq(schema.machines.id, row.machineId))
     : [];
-  const waiting =
-    run &&
-    [
-      'waiting_approval',
-      'waiting_input',
-      'waiting_agents',
-      'waiting_human',
-    ].includes(run.status);
-  const activity: AgentDTO['activity'] = run
-    ? {
-        state: waiting ? 'waiting' : 'working',
-        runId: run.id,
-        ...(run.taskId ? { taskId: run.taskId } : {}),
-      }
-    : { state: machine?.online ? 'idle' : 'offline' };
+  const blockedTask = taskRows
+    .filter((t) => t.status === 'blocked' && t.assigneeAgentId === row.id)
+    .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0];
+  const activity: AgentActivity = run
+    ? await runActivity(db, run)
+    : blockedTask
+      ? { state: 'waiting', taskId: blockedTask.id, detail: 'blocked' }
+      : { state: machine?.online ? 'idle' : 'offline' };
   return {
     ...toAgentDTO(row),
     teams: teamRows,

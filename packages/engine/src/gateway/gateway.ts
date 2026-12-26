@@ -1,8 +1,29 @@
-import { resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { type Db, newId, schema } from '@agents-yard/db';
+import { createHashEmbedder, type Embedder } from '@agents-yard/providers';
 import { and, desc, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
+import { isGoalTool, runAgentGoalTool } from '../agent-goals';
 import { getUnreadCount } from '../channels';
+import {
+  CONVERSATION_MAX_PARTICIPANTS,
+  startConversation,
+} from '../conversations';
+import type { JobQueue, Tx } from '../queue';
+import {
+  isRecordsTool,
+  type RecordsToolName,
+  runRecordsTool,
+} from '../records';
+import {
+  classifyRehearsalTool,
+  REHEARSAL_NOTICE,
+  REHEARSAL_REAL_YARD_TOOLS,
+  recordRehearsalWrite,
+  rehearsalContextForRun,
+  summarizeRehearsalWrite,
+} from '../rehearsal';
+import { nextRunHeartbeat } from '../run-transition';
 import {
   createDesktopSessionTx,
   desktopReady,
@@ -12,9 +33,7 @@ import {
   type ScreenEvent,
   type Validity,
 } from '../screen';
-import type { JobQueue, Tx } from '../queue';
-import { nextRunHeartbeat } from '../run-transition';
-import { isRecordsTool, type RecordsToolName, runRecordsTool } from '../records';
+import { RECALL_TOOL_NAME, runRecallTool } from '../semantic';
 import {
   approveTask,
   completeTask,
@@ -27,8 +46,32 @@ import {
   submitTaskReview,
 } from '../tasks';
 import type { EngineDeps, EngineEvent, StepDTO } from '../types';
+import {
+  isWhatsappTool,
+  orgHasWhatsappAgentAccess,
+  orgHasWhatsappConversations,
+  runWhatsappTool,
+  WHATSAPP_APPROVAL_REASONS,
+  WHATSAPP_TOOL_DEFS,
+  type WhatsappApprovalRequest,
+  type WhatsappToolName,
+} from '../whatsapp/agent-tools';
+import type { WhatsappSendLimits } from '../whatsapp/policy';
+import { searchWhatsappMessages } from '../whatsapp/search';
+import {
+  isWorkflowDraftTool,
+  runWorkflowDraftTool,
+  WORKFLOW_DRAFT_TOOL_DEFS,
+  type WorkflowDraftToolName,
+} from '../workflow-draft-tools';
 import { actionHash } from './hash';
 import { evaluate, resolvePhysicalPath } from './policy';
+import {
+  extractHosts,
+  textField,
+  unmentionedHosts,
+  unmentionedWarning,
+} from './url-guard';
 
 const DAY = 24 * 60 * 60 * 1000;
 const ACTIVE_RUN_STATUSES = [
@@ -60,6 +103,11 @@ export type ApprovalDTO = {
   /** Passo 10: só o dono decide aprovações de desktop (`owner`). */
   deciderScope?: 'channel' | 'owner';
   validity?: string | null;
+  /** Contexto do pedido (passo 12/03): caminho absoluto da pasta de trabalho; null se relativo ou antigo. */
+  directory?: string | null | undefined;
+  /** Motivo curto da avaliação da política (`Evaluation.message`). */
+  reason?: string | null | undefined;
+  risk?: 'low' | 'medium' | 'high' | null | undefined;
 };
 export type QuestionDTO = {
   id: string;
@@ -398,7 +446,7 @@ function trustedCommandSegments(
       nextOperator = char;
       continue;
     }
-    if (/[&><(){}*?\[\]~]/.test(char)) return null;
+    if (/[&><(){}*?[\]~]/.test(char)) return null;
     if (char === '\\') {
       const next = command[++i];
       if (next === undefined) return null;
@@ -951,7 +999,7 @@ function safeUtilityArgs(words: string[], workdir: string, home: string) {
           arg.slice(1).includes('e')) ||
         arg === '--regexp' ||
         arg.startsWith('--regexp='),
-  );
+    );
   const positional: string[] = [];
   const values = optionValueFlags[utility] ?? new Set<string>();
   for (let i = 0; i < args.length; i++) {
@@ -1067,8 +1115,14 @@ export type ToolDef = {
     | 'records_update'
     | 'records_delete'
     | 'records_query'
+    | 'update_goal'
+    | 'recall'
     | 'request_human_help'
-    | 'desktop_request_session';
+    | 'desktop_request_session'
+    | WhatsappToolName
+    | WorkflowDraftToolName
+    | 'start_conversation'
+    | 'conversation_control';
   description: string;
   inputSchema: Record<string, unknown>;
 };
@@ -1157,7 +1211,7 @@ async function insertStep(
   tx: Tx,
   orgId: string,
   runId: string,
-  kind: 'approval' | 'question' | 'silent',
+  kind: 'approval' | 'question' | 'silent' | 'conversation_control',
   data: Record<string, unknown>,
 ) {
   await tx.insert(schema.agentRunSteps).values({
@@ -1210,6 +1264,8 @@ type ScreenApprovalTool = (typeof SCREEN_APPROVAL_TOOLS)[number];
 const DESKTOP_APPROVAL_TOOLS = ['desktop_session', 'desktop_dangerous'];
 const SCREEN_APPROVAL_TTL = 10 * 60_000;
 const HELP_TTL = 30 * 60_000;
+/** Teto de saltos de uma conversa entre agentes: cada agente pode responder mais de uma vez até este limite. */
+export const CONVERSATION_MAX_HOPS = 10;
 const CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/gu;
 const SYSTEM_REASONS: Record<string, string> = {
   permissions_revoked: 'as permissões do macOS foram revogadas',
@@ -1301,6 +1357,9 @@ async function approvalDTO(
     createdAt: row.createdAt.toISOString(),
     deciderScope: row.deciderScope as 'channel' | 'owner',
     validity: row.validity,
+    directory: row.directory,
+    reason: row.reason,
+    risk: row.risk as ApprovalDTO['risk'],
   };
 }
 
@@ -1370,6 +1429,31 @@ async function memberCanSeeTask(
   return Boolean(membership);
 }
 
+const KNOWN_YARD_WRITE_TOOLS = new Set([
+  'ask_user',
+  'delegate',
+  'send_message',
+  'create_task',
+  'resume_task',
+  'approve_task',
+  'reject_task',
+  'update_memory',
+  'update_team_memory',
+  'add_rule',
+  'request_human_help',
+  'desktop_request_session',
+  'yard_request_approval',
+  'start_conversation',
+]);
+function isKnownYardTool(name: string) {
+  return (
+    KNOWN_YARD_WRITE_TOOLS.has(name) ||
+    isRecordsTool(name) ||
+    isGoalTool(name) ||
+    isWhatsappTool(name)
+  );
+}
+
 export function createToolGateway(deps: {
   db: Db;
   queue: JobQueue;
@@ -1382,8 +1466,13 @@ export function createToolGateway(deps: {
     runId: string,
     reason: 'run_ended',
   ) => Promise<unknown>;
+  /** Embedder da ferramenta `recall` (GUI-31); padrão: hash local. */
+  embedder?: Embedder;
+  /** Limites de envio do WhatsApp (GUI-54, R3). */
+  whatsappLimits?: WhatsappSendLimits;
 }) {
   const { db, queue, events } = deps;
+  const embedder = deps.embedder ?? createHashEmbedder();
   const clock = deps.clock ?? (() => new Date());
   const cliProxyGrants = new Map<string, number>();
   const cliProxyGrantKey = (
@@ -1430,6 +1519,50 @@ export function createToolGateway(deps: {
           expiresAt,
         );
     }
+  }
+
+  /** Fontes do texto da pessoa para a guarda de URL (passo 11 · 05, R2). */
+  async function personTexts(
+    tx: Tx,
+    run: {
+      triggerMessageId: string | null;
+      taskId: string | null;
+      channelId: string | null;
+    },
+  ): Promise<string[]> {
+    const texts: string[] = [];
+    if (run.triggerMessageId) {
+      const [trigger] = await tx
+        .select({ body: schema.messages.body })
+        .from(schema.messages)
+        .where(eq(schema.messages.id, run.triggerMessageId));
+      if (trigger) texts.push(trigger.body);
+    }
+    if (run.taskId) {
+      const [task] = await tx
+        .select({
+          title: schema.tasks.title,
+          description: schema.tasks.description,
+        })
+        .from(schema.tasks)
+        .where(eq(schema.tasks.id, run.taskId));
+      if (task) texts.push(task.title, task.description);
+    }
+    if (run.channelId) {
+      const recent = await tx
+        .select({ body: schema.messages.body })
+        .from(schema.messages)
+        .where(
+          and(
+            eq(schema.messages.channelId, run.channelId),
+            eq(schema.messages.authorKind, 'member'),
+          ),
+        )
+        .orderBy(desc(schema.messages.createdAt))
+        .limit(20);
+      texts.push(...recent.map((m) => m.body));
+    }
+    return texts;
   }
 
   async function pendingCount(tx: Tx, ctx: TurnCtx) {
@@ -1695,6 +1828,15 @@ export function createToolGateway(deps: {
         };
       if ((await pendingCount(tx, ctx)) >= 3)
         return { status: 'limit' as const };
+      const urlWarning =
+        tool === 'Bash'
+          ? unmentionedWarning(
+              unmentionedHosts(
+                extractHosts(textField(input, 'command')),
+                await personTexts(tx, run),
+              ),
+            )
+          : null;
       const id = newId();
       const [approval] = await tx
         .insert(schema.approvals)
@@ -1709,6 +1851,11 @@ export function createToolGateway(deps: {
           actionHash: hash,
           title: evaluation.title,
           detail: evaluation.detail,
+          directory: isAbsolute(workdir) ? workdir : null,
+          reason: urlWarning
+            ? `${urlWarning} ${evaluation.message}`
+            : evaluation.message,
+          risk: tool === 'Bash' || urlWarning ? 'high' : 'medium',
           expiresAt: new Date(clock().getTime() + DAY),
         })
         .returning();
@@ -1754,6 +1901,50 @@ export function createToolGateway(deps: {
       behavior: 'deny' as const,
       message: `Pedi aprovação para: ${result.approval.title}. Não tente de novo agora; termine sua resposta dizendo o que está esperando.`,
     };
+  }
+
+  async function isWorkspaceBot(ctx: TurnCtx) {
+    const [agent] = await db
+      .select({ role: schema.agents.role })
+      .from(schema.agents)
+      .where(
+        and(
+          eq(schema.agents.id, ctx.agentId),
+          eq(schema.agents.orgId, ctx.orgId),
+        ),
+      );
+    return agent?.role === 'workspace_bot';
+  }
+
+  async function callWorkflowDraftTool(
+    ctx: TurnCtx,
+    name: WorkflowDraftToolName,
+    input: unknown,
+  ) {
+    const [run] = await db
+      .select({
+        reason: schema.agentRuns.reason,
+        status: schema.agentRuns.status,
+      })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.id, ctx.runId),
+          eq(schema.agentRuns.orgId, ctx.orgId),
+          eq(schema.agentRuns.agentId, ctx.agentId),
+        ),
+      );
+    if (
+      !run ||
+      run.reason === 'verify' ||
+      run.status !== 'running' ||
+      !(await isWorkspaceBot(ctx))
+    )
+      return {
+        content: 'Só o bot do workspace monta workflows por conversa.',
+        isError: true,
+      };
+    return runWorkflowDraftTool(db, ctx, name, input);
   }
 
   async function listTools(ctx: TurnCtx): Promise<ToolDef[]> {
@@ -1834,6 +2025,40 @@ export function createToolGateway(deps: {
         },
       },
     ];
+    tools.push({
+      name: 'recall',
+      description:
+        'Busque por significado no histórico deste canal, nas suas regras e memória e na memória dos seus times. Use quando precisar de algo dito antes que não está no contexto; devolve poucos trechos curtos.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['query'],
+        properties: {
+          query: { type: 'string', minLength: 2, maxLength: 500 },
+          limit: { type: 'integer', minimum: 1, maximum: 8 },
+        },
+      },
+    });
+    // WhatsApp (GUI-54, R9): só com alguma conversa liberada pelo dono. Leitura também quando o
+    // próprio dono pediu (GUI-55, R3).
+    if (run && run.reason !== 'verify') {
+      if (await orgHasWhatsappAgentAccess(db, ctx.orgId))
+        tools.push(...WHATSAPP_TOOL_DEFS);
+      else if (
+        (await ownerAskedRun(ctx)) &&
+        (await orgHasWhatsappConversations(db, ctx.orgId))
+      )
+        tools.push(
+          ...WHATSAPP_TOOL_DEFS.filter(
+            (tool) =>
+              tool.name === 'whatsapp_read_conversation' ||
+              tool.name === 'whatsapp_search',
+          ),
+        );
+    }
+    // Workflow por conversa (GUI-61, R1): só o bot do workspace, nunca em verify.
+    if (run && run.reason !== 'verify' && (await isWorkspaceBot(ctx)))
+      tools.push(...WORKFLOW_DRAFT_TOOL_DEFS);
     if (run && run.reason !== 'verify') {
       tools.push({
         name: 'update_memory',
@@ -1870,9 +2095,16 @@ export function createToolGateway(deps: {
                   required: ['name', 'type'],
                   properties: {
                     name: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,39}$' },
-                    type: { type: 'string', enum: ['text', 'number', 'date', 'boolean', 'enum'] },
+                    type: {
+                      type: 'string',
+                      enum: ['text', 'number', 'date', 'boolean', 'enum'],
+                    },
                     required: { type: 'boolean' },
-                    values: { type: 'array', maxItems: 50, items: { type: 'string', maxLength: 80 } },
+                    values: {
+                      type: 'array',
+                      maxItems: 50,
+                      items: { type: 'string', maxLength: 80 },
+                    },
                   },
                 },
               },
@@ -1894,7 +2126,8 @@ export function createToolGateway(deps: {
         },
         {
           name: 'records_update',
-          description: 'Altere campos de um registro (mesclados aos existentes).',
+          description:
+            'Altere campos de um registro (mesclados aos existentes).',
           inputSchema: {
             type: 'object',
             additionalProperties: false,
@@ -1938,7 +2171,10 @@ export function createToolGateway(deps: {
                   required: ['field', 'op', 'value'],
                   properties: {
                     field: { type: 'string' },
-                    op: { type: 'string', enum: ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains'] },
+                    op: {
+                      type: 'string',
+                      enum: ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains'],
+                    },
                     value: {},
                   },
                 },
@@ -1954,7 +2190,10 @@ export function createToolGateway(deps: {
                 additionalProperties: false,
                 required: ['op'],
                 properties: {
-                  op: { type: 'string', enum: ['count', 'sum', 'avg', 'min', 'max'] },
+                  op: {
+                    type: 'string',
+                    enum: ['count', 'sum', 'avg', 'min', 'max'],
+                  },
                   field: { type: 'string' },
                   groupBy: { type: 'string' },
                 },
@@ -1977,6 +2216,22 @@ export function createToolGateway(deps: {
               ),
             )
         : [];
+      if (run && run.reason !== 'verify')
+        tools.push({
+          name: 'update_goal',
+          description:
+            'Atualize o progresso (0 a 100) ou marque como concluído (status done) um objetivo deste agente, quando avançar de fato neste run. Não altera o texto do objetivo.',
+          inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['goalId'],
+            properties: {
+              goalId: { type: 'string', maxLength: 80 },
+              progress: { type: 'integer', minimum: 0, maximum: 100 },
+              status: { type: 'string', enum: ['active', 'done'] },
+            },
+          },
+        });
       const humanConversation =
         ['mention', 'dm', 'chief'].includes(run.reason) &&
         trigger?.authorKind === 'member' &&
@@ -2217,6 +2472,55 @@ export function createToolGateway(deps: {
           },
         },
       });
+    if (
+      run &&
+      ctx.channelId &&
+      !run.taskId &&
+      ['mention', 'chief', 'handoff', 'dm', 'message'].includes(run.reason)
+    )
+      tools.push({
+        name: 'start_conversation',
+        description:
+          'Inicie uma conversa entre agentes do canal sobre um tema; o sistema passa a vez entre os participantes até o teto de rodadas.',
+        inputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['participants', 'topic'],
+          properties: {
+            participants: {
+              type: 'array',
+              minItems: 1,
+              maxItems: CONVERSATION_MAX_PARTICIPANTS,
+              items: { type: 'string', pattern: '^[a-z0-9_]{2,32}$' },
+            },
+            topic: { type: 'string', minLength: 1, maxLength: 500 },
+            objective: { type: 'string', maxLength: 1000 },
+            max_rounds: { type: 'integer', minimum: 2, maximum: 20 },
+          },
+        },
+      });
+    if (run && run.reason === 'conversation') {
+      const [turn] = await db
+        .select({ id: schema.conversationTurns.id })
+        .from(schema.conversationTurns)
+        .where(eq(schema.conversationTurns.runId, ctx.runId));
+      if (turn)
+        tools.push({
+          name: 'conversation_control',
+          description:
+            'Controle da conversa entre agentes: escolha quem fala em seguida (next), encerre quando o objetivo foi cumprido (end) e atualize o resumo (summary). Depois escreva sua fala como texto final.',
+          inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              next: { type: 'string', pattern: '^[a-z0-9_]{2,32}$' },
+              end: { type: 'boolean' },
+              end_reason: { type: 'string', maxLength: 300 },
+              summary: { type: 'string', minLength: 1, maxLength: 1500 },
+            },
+          },
+        });
+    }
     return tools;
   }
 
@@ -2261,6 +2565,28 @@ export function createToolGateway(deps: {
       !validPermissionInput(req.tool, req.input)
     )
       return { behavior: 'deny' as const, message: 'Entrada inválida.' };
+    // Modo ensaio (GUI-53, R2/R3): escrita não roda, nem em YOLO; MCP sem classificação conta como escrita.
+    if (classifyRehearsalTool(req.tool, req.input) === 'write') {
+      const rehearsal = await rehearsalContextForRun(db, ctx.orgId, ctx.runId);
+      if (rehearsal) {
+        const summary = summarizeRehearsalWrite(req.tool, req.input);
+        await recordRehearsalWrite(db, {
+          orgId: ctx.orgId,
+          source: 'tool',
+          tool: req.tool,
+          input: req.input,
+          summary,
+          taskId: rehearsal.taskId,
+          workflowRunId: rehearsal.workflowRunId,
+          agentRunId: ctx.runId,
+          agentId: ctx.agentId,
+        });
+        return {
+          behavior: 'deny' as const,
+          message: `${REHEARSAL_NOTICE} (${summary})`,
+        };
+      }
+    }
     // Modo YOLO (só o dono liga): o agente executa tudo sem aprovação. Não vale para runs de
     // verificação. Bloqueios de sistema do Bash (sudo, shutdown, reboot etc.) continuam valendo.
     {
@@ -2791,9 +3117,15 @@ export function createToolGateway(deps: {
       taskId = run.taskId;
       if (action === 'create_task') {
         const [parentTask] = run.taskId
-          ? await db.select({ eventDepth: schema.tasks.eventDepth }).from(schema.tasks).where(and(
-              eq(schema.tasks.id, run.taskId), eq(schema.tasks.orgId, ctx.orgId),
-            ))
+          ? await db
+              .select({ eventDepth: schema.tasks.eventDepth })
+              .from(schema.tasks)
+              .where(
+                and(
+                  eq(schema.tasks.id, run.taskId),
+                  eq(schema.tasks.orgId, ctx.orgId),
+                ),
+              )
           : [];
         if (run.taskId && !parentTask)
           throw new Error(
@@ -3455,32 +3787,11 @@ export function createToolGateway(deps: {
           sql`select id from messages where id = ${rootMessageId} for update`,
         );
       }
-      const chainRuns = rootMessageId
-        ? await tx
-            .select({ agentId: schema.agentRuns.agentId })
-            .from(schema.agentRuns)
-            .innerJoin(
-              schema.messages,
-              eq(schema.messages.id, schema.agentRuns.triggerMessageId),
-            )
-            .where(
-              and(
-                eq(schema.agentRuns.orgId, ctx.orgId),
-                or(
-                  eq(schema.messages.id, rootMessageId),
-                  eq(schema.messages.rootMessageId, rootMessageId),
-                ),
-              ),
-            )
-        : [];
-      const chainAgentIds = new Set([
-        run.agentId,
-        ...chainRuns.map(({ agentId }) => agentId),
-      ]);
-      const limitExceeded = run.reason !== 'task' && hop > 4;
+      const limitExceeded =
+        run.reason !== 'task' && hop > CONVERSATION_MAX_HOPS;
       const activatedAgents = limitExceeded
         ? []
-        : requestedAgents.filter(({ id }) => !chainAgentIds.has(id));
+        : requestedAgents.filter(({ id }) => id !== run.agentId);
       const messageId = newId();
       await tx.insert(schema.messages).values({
         id: messageId,
@@ -3678,6 +3989,217 @@ export function createToolGateway(deps: {
       db,
       { orgId: ctx.orgId, agentId: ctx.agentId, sourceRunId: ctx.runId },
       name,
+      input,
+    );
+  }
+
+  async function callGoalTool(
+    ctx: TurnCtx,
+    name: 'update_goal',
+    input: unknown,
+  ) {
+    const [run] = await db
+      .select({ reason: schema.agentRuns.reason })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.id, ctx.runId),
+          eq(schema.agentRuns.orgId, ctx.orgId),
+          eq(schema.agentRuns.agentId, ctx.agentId),
+        ),
+      );
+    if (!run || run.reason === 'verify')
+      return {
+        content: 'A execução não permite atualizar objetivos.',
+        isError: true,
+      };
+    const result = await runAgentGoalTool(
+      db,
+      { orgId: ctx.orgId, agentId: ctx.agentId },
+      name,
+      input,
+    );
+    if (!result.isError) {
+      const goalId = (input as { goalId: string }).goalId;
+      await events.publish({
+        type: 'agent.goal.updated',
+        orgId: ctx.orgId,
+        agentId: ctx.agentId,
+        goalId,
+      });
+    }
+    return result;
+  }
+
+  /** GUI-55 (R3): a execução nasceu de uma mensagem do próprio dono da org. */
+  async function ownerAskedRun(ctx: TurnCtx) {
+    const [row] = await db
+      .select({ role: schema.members.role, reason: schema.agentRuns.reason })
+      .from(schema.agentRuns)
+      .innerJoin(
+        schema.messages,
+        eq(schema.messages.id, schema.agentRuns.triggerMessageId),
+      )
+      .innerJoin(
+        schema.members,
+        eq(schema.members.id, schema.messages.authorMemberId),
+      )
+      .where(
+        and(
+          eq(schema.agentRuns.id, ctx.runId),
+          eq(schema.agentRuns.orgId, ctx.orgId),
+          eq(schema.messages.authorKind, 'member'),
+        ),
+      );
+    return (
+      row?.role === 'owner' && ['mention', 'dm', 'chief'].includes(row.reason)
+    );
+  }
+
+  /** WhatsApp (GUI-54, R9 e R10): a política decide; a aprovação usa o cartão de sempre. */
+  async function callWhatsappTool(
+    ctx: TurnCtx,
+    name: WhatsappToolName,
+    input: unknown,
+  ) {
+    const [run] = await db
+      .select({
+        reason: schema.agentRuns.reason,
+        status: schema.agentRuns.status,
+      })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.id, ctx.runId),
+          eq(schema.agentRuns.orgId, ctx.orgId),
+          eq(schema.agentRuns.agentId, ctx.agentId),
+        ),
+      );
+    if (!run || run.reason === 'verify' || run.status !== 'running')
+      return {
+        content: 'A execução não permite usar o WhatsApp.',
+        isError: true,
+      };
+    return runWhatsappTool(db, ctx, name, input, {
+      ownerAsked: await ownerAskedRun(ctx),
+      ...(deps.whatsappLimits ? { limits: deps.whatsappLimits } : {}),
+      now: clock(),
+      requestApproval: (request) => createWhatsappApproval(ctx, request),
+      search: (query) =>
+        searchWhatsappMessages(db, embedder, { orgId: ctx.orgId, ...query }),
+    });
+  }
+
+  async function createWhatsappApproval(
+    ctx: TurnCtx,
+    request: WhatsappApprovalRequest,
+  ): Promise<{ approvalId: string } | { content: string; isError: boolean }> {
+    const title =
+      `Enviar WhatsApp para ${request.conversation.title ?? request.conversation.jid.split('@')[0]}`.slice(
+        0,
+        200,
+      );
+    const input = {
+      conversationId: request.conversation.id,
+      text: request.text,
+    };
+    const hash = actionHash('whatsapp_send_text', input);
+    const outcome = await db.transaction(async (tx) => {
+      await lockRun(tx, ctx.runId);
+      const [run] = await tx
+        .select()
+        .from(schema.agentRuns)
+        .where(
+          and(
+            eq(schema.agentRuns.id, ctx.runId),
+            eq(schema.agentRuns.status, 'running'),
+          ),
+        );
+      if (!run || run.turnSeq !== ctx.turnSeq)
+        return { kind: 'invalid' as const };
+      const [existing] = await tx
+        .select()
+        .from(schema.approvals)
+        .where(
+          and(
+            eq(schema.approvals.runId, ctx.runId),
+            eq(schema.approvals.actionHash, hash),
+            eq(schema.approvals.status, 'pending'),
+          ),
+        );
+      if (existing) return { kind: 'existing' as const, approval: existing };
+      if ((await pendingCount(tx, ctx)) >= 3) return { kind: 'limit' as const };
+      const id = newId();
+      const [approval] = await tx
+        .insert(schema.approvals)
+        .values({
+          id,
+          orgId: ctx.orgId,
+          runId: ctx.runId,
+          agentId: ctx.agentId,
+          channelId: ctx.channelId,
+          toolName: 'whatsapp_send_text',
+          input,
+          actionHash: hash,
+          title,
+          detail: request.text,
+          deciderScope: 'owner',
+          reason: WHATSAPP_APPROVAL_REASONS[request.code],
+          risk: request.risk,
+          expiresAt: new Date(clock().getTime() + DAY),
+        })
+        .returning();
+      if (!approval) return { kind: 'invalid' as const };
+      await insertStep(tx, ctx.orgId, ctx.runId, 'approval', {
+        approvalId: id,
+        status: 'pending',
+        turnSeq: ctx.turnSeq,
+      });
+      return { kind: 'created' as const, approval };
+    });
+    if (outcome.kind === 'invalid')
+      return {
+        content: 'A execução não está ativa; não tente repetir a chamada.',
+        isError: true,
+      };
+    if (outcome.kind === 'limit')
+      return {
+        content: 'O limite de pedidos pendentes neste turno foi atingido.',
+        isError: true,
+      };
+    if (outcome.kind === 'existing')
+      return {
+        content: `Já existe uma aprovação pendente para esta mensagem. Não tente de novo; aguarde o dono.`,
+        isError: true,
+      };
+    const approval = await approvalDTO(db, outcome.approval);
+    await events.publish({
+      type: 'approval.updated',
+      orgId: ctx.orgId,
+      channelId: ctx.channelId,
+      taskId: approval.taskId,
+      approval,
+    });
+    return { approvalId: outcome.approval.id };
+  }
+
+  async function callRecall(ctx: TurnCtx, input: unknown) {
+    const [run] = await db
+      .select({ channelId: schema.agentRuns.channelId })
+      .from(schema.agentRuns)
+      .where(
+        and(
+          eq(schema.agentRuns.id, ctx.runId),
+          eq(schema.agentRuns.orgId, ctx.orgId),
+          eq(schema.agentRuns.agentId, ctx.agentId),
+        ),
+      );
+    if (!run)
+      return { content: 'A execução não permite buscar.', isError: true };
+    return runRecallTool(
+      db,
+      embedder,
+      { orgId: ctx.orgId, agentId: ctx.agentId, channelId: run.channelId },
       input,
     );
   }
@@ -4038,7 +4560,31 @@ export function createToolGateway(deps: {
     const name = req.name.startsWith('mcp__yard__')
       ? req.name.slice('mcp__yard__'.length)
       : req.name;
+    // Modo ensaio (GUI-53, R2): ferramenta do Yard que escreve devolve sucesso simulado.
+    if (!REHEARSAL_REAL_YARD_TOOLS.has(name) && isKnownYardTool(name)) {
+      const rehearsal = await rehearsalContextForRun(db, ctx.orgId, ctx.runId);
+      if (rehearsal) {
+        const summary = summarizeRehearsalWrite(name, req.input);
+        await recordRehearsalWrite(db, {
+          orgId: ctx.orgId,
+          source: 'tool',
+          tool: name,
+          input: req.input,
+          summary,
+          taskId: rehearsal.taskId,
+          workflowRunId: rehearsal.workflowRunId,
+          agentRunId: ctx.runId,
+          agentId: ctx.agentId,
+        });
+        return { content: `${REHEARSAL_NOTICE} (${summary})`, isError: false };
+      }
+    }
     if (isRecordsTool(name)) return callRecordsTool(ctx, name, req.input);
+    if (isGoalTool(name)) return callGoalTool(ctx, name, req.input);
+    if (name === RECALL_TOOL_NAME) return callRecall(ctx, req.input);
+    if (isWhatsappTool(name)) return callWhatsappTool(ctx, name, req.input);
+    if (isWorkflowDraftTool(name))
+      return callWorkflowDraftTool(ctx, name, req.input);
     if (name === 'update_memory' || name === 'update_team_memory')
       return callMemoryTool(ctx, name, req.input);
     if (name === 'add_rule') return callAddRule(ctx, req.input);
@@ -4046,7 +4592,8 @@ export function createToolGateway(deps: {
       return callYardRequestApproval(ctx, req.input);
     if (name === 'desktop_request_session')
       return callDesktopRequestSession(ctx, req.input);
-    if (name === 'request_human_help') return callRequestHumanHelp(ctx, req.input);
+    if (name === 'request_human_help')
+      return callRequestHumanHelp(ctx, req.input);
     if (
       name === 'create_task' ||
       name === 'complete_task' ||
@@ -4103,6 +4650,221 @@ export function createToolGateway(deps: {
             content:
               'A execução não está ativa; continue sem enviar outra resposta.',
             isError: true,
+          };
+    }
+    if (name === 'start_conversation') {
+      const channelId = ctx.channelId;
+      if (!channelId)
+        return {
+          content: 'start_conversation exige uma execução ligada a um canal.',
+          isError: true,
+        };
+      const data = asRecord(req.input);
+      const participants = data.participants;
+      const topic = typeof data.topic === 'string' ? data.topic.trim() : '';
+      const objective = data.objective;
+      const maxRounds = data.max_rounds;
+      if (
+        !Array.isArray(participants) ||
+        participants.length < 1 ||
+        participants.length > CONVERSATION_MAX_PARTICIPANTS ||
+        !participants.every(
+          (handle) =>
+            typeof handle === 'string' && /^[a-z0-9_]{2,32}$/.test(handle),
+        ) ||
+        Array.from(topic).length < 1 ||
+        Array.from(topic).length > 500 ||
+        (objective !== undefined &&
+          (typeof objective !== 'string' ||
+            Array.from(objective).length > 1000)) ||
+        (maxRounds !== undefined &&
+          (typeof maxRounds !== 'number' ||
+            !Number.isInteger(maxRounds) ||
+            maxRounds < 2 ||
+            maxRounds > 20))
+      )
+        return {
+          content: `Entrada inválida para start_conversation: participants com 1 a ${CONVERSATION_MAX_PARTICIPANTS} handles sem @, topic com 1 a 500 caracteres, objective até 1000 e max_rounds inteiro de 2 a 20.`,
+          isError: true,
+        };
+      const outcome = await db.transaction(async (tx) => {
+        await lockRun(tx, ctx.runId);
+        const [run] = await tx
+          .select()
+          .from(schema.agentRuns)
+          .where(
+            and(
+              eq(schema.agentRuns.id, ctx.runId),
+              eq(schema.agentRuns.orgId, ctx.orgId),
+              eq(schema.agentRuns.agentId, ctx.agentId),
+              eq(schema.agentRuns.channelId, channelId),
+              eq(schema.agentRuns.status, 'running'),
+            ),
+          );
+        if (!run || run.turnSeq !== ctx.turnSeq)
+          return { error: 'A execução não está ativa para iniciar conversa.' };
+        if (
+          run.taskId ||
+          !['mention', 'chief', 'handoff', 'dm', 'message'].includes(run.reason)
+        )
+          return {
+            error:
+              'start_conversation não está disponível nesta execução (tarefa ou turno de conversa).',
+          };
+        const started = await startConversation(tx, queue, {
+          orgId: ctx.orgId,
+          channelId,
+          callerAgentId: ctx.agentId,
+          callerRunId: ctx.runId,
+          participants: participants as string[],
+          topic,
+          objective: typeof objective === 'string' ? objective : null,
+          ...(typeof maxRounds === 'number' ? { maxRounds } : {}),
+        });
+        // A abertura já está no canal: o turno do chamador termina em silêncio, sem empty_reply.
+        if (!('error' in started))
+          await insertStep(tx, ctx.orgId, ctx.runId, 'silent', {
+            turnSeq: ctx.turnSeq,
+            conversationId: started.conversationId,
+          });
+        return started;
+      });
+      if ('error' in outcome) return { content: outcome.error, isError: true };
+      await events.publish({
+        type: 'message.created',
+        orgId: ctx.orgId,
+        channelId,
+        messageId: outcome.openingMessageId,
+      });
+      await events.publish({
+        type: 'conversation.updated',
+        orgId: ctx.orgId,
+        channelId,
+        conversationId: outcome.conversationId,
+      });
+      await events.publish({
+        type: 'run.updated',
+        orgId: ctx.orgId,
+        channelId,
+        runId: outcome.firstRunId,
+      });
+      return {
+        content: `Conversa iniciada com ${outcome.handles.map((handle) => `@${handle}`).join(', ')}; @${outcome.firstHandle} fala primeiro. O sistema passa a vez sozinho: termine seu turno agora sem escrever nada.`,
+        isError: false,
+      };
+    }
+    if (name === 'conversation_control') {
+      const data = asRecord(req.input);
+      const keys = Object.keys(data);
+      const len = (value: string) => Array.from(value).length;
+      if (
+        keys.length < 1 ||
+        keys.some(
+          (key) => !['next', 'end', 'end_reason', 'summary'].includes(key),
+        ) ||
+        (data.next !== undefined &&
+          (typeof data.next !== 'string' ||
+            !/^[a-z0-9_]{2,32}$/.test(data.next))) ||
+        (data.end !== undefined && typeof data.end !== 'boolean') ||
+        (data.end_reason !== undefined &&
+          (typeof data.end_reason !== 'string' ||
+            len(data.end_reason) > 300)) ||
+        (data.summary !== undefined &&
+          (typeof data.summary !== 'string' ||
+            len(data.summary.trim()) < 1 ||
+            len(data.summary) > 1500))
+      )
+        return {
+          content:
+            'Entrada inválida para conversation_control: informe ao menos um de next (handle), end (boolean), end_reason (até 300) ou summary (1 a 1500 caracteres).',
+          isError: true,
+        };
+      const outcome = await db.transaction(async (tx) => {
+        await lockRun(tx, ctx.runId);
+        const [run] = await tx
+          .select()
+          .from(schema.agentRuns)
+          .where(
+            and(
+              eq(schema.agentRuns.id, ctx.runId),
+              eq(schema.agentRuns.orgId, ctx.orgId),
+              eq(schema.agentRuns.agentId, ctx.agentId),
+              eq(schema.agentRuns.status, 'running'),
+            ),
+          );
+        if (!run || run.turnSeq !== ctx.turnSeq)
+          return { error: 'A execução não está ativa.' };
+        const [turn] = await tx
+          .select({ conversationId: schema.conversationTurns.conversationId })
+          .from(schema.conversationTurns)
+          .where(eq(schema.conversationTurns.runId, ctx.runId));
+        if (run.reason !== 'conversation' || !turn)
+          return {
+            error: 'conversation_control só existe em turnos de conversa.',
+          };
+        const previous = await tx
+          .select({ data: schema.agentRunSteps.data })
+          .from(schema.agentRunSteps)
+          .where(
+            and(
+              eq(schema.agentRunSteps.runId, ctx.runId),
+              eq(schema.agentRunSteps.kind, 'conversation_control'),
+            ),
+          );
+        if (
+          previous.some((step) => asRecord(step.data).turnSeq === ctx.turnSeq)
+        )
+          return {
+            error:
+              'conversation_control já foi usada neste turno; escreva sua fala agora.',
+          };
+        const [conversation] = await tx
+          .select()
+          .from(schema.conversations)
+          .where(eq(schema.conversations.id, turn.conversationId));
+        const step: Record<string, unknown> = { turnSeq: ctx.turnSeq };
+        if (typeof data.next === 'string') {
+          const rows = await tx
+            .select({ id: schema.agents.id, handle: schema.agents.handle })
+            .from(schema.agents)
+            .where(
+              and(
+                inArray(
+                  schema.agents.id,
+                  conversation?.participantAgentIds ?? [],
+                ),
+                eq(schema.agents.handle, data.next),
+                isNull(schema.agents.deletedAt),
+              ),
+            );
+          const target = rows[0];
+          if (!target || target.id === ctx.agentId)
+            return {
+              error: `next deve ser outro participante da conversa; @${data.next} não é.`,
+            };
+          step.next = target.id;
+          step.nextHandle = target.handle;
+        }
+        if (typeof data.end === 'boolean') step.end = data.end;
+        if (typeof data.end_reason === 'string')
+          step.endReason = data.end_reason.trim();
+        if (typeof data.summary === 'string')
+          step.summary = data.summary.trim();
+        await insertStep(
+          tx,
+          ctx.orgId,
+          ctx.runId,
+          'conversation_control',
+          step,
+        );
+        return { ok: true as const };
+      });
+      return 'error' in outcome
+        ? { content: outcome.error, isError: true }
+        : {
+            content:
+              'Controle registrado. Agora escreva sua fala como texto final da resposta.',
+            isError: false,
           };
     }
     if (name === 'delegate') {
@@ -4188,9 +4950,9 @@ export function createToolGateway(deps: {
           };
         if (target.agent.id === parent.agentId)
           return { error: 'Você não pode delegar uma tarefa para si mesmo.' };
-        if (parent.hop + 1 > 4)
+        if (parent.hop + 1 > CONVERSATION_MAX_HOPS)
           return {
-            error: 'Limite de repasses atingido nesta conversa (4).',
+            error: `Limite de repasses atingido nesta conversa (${CONVERSATION_MAX_HOPS}).`,
           };
         const [trigger] = await tx
           .select({
@@ -4207,28 +4969,20 @@ export function createToolGateway(deps: {
         await tx.execute(
           sql`select id from messages where id = ${rootMessageId} for update`,
         );
-        const chainRuns = await tx
-          .select({ agentId: schema.agentRuns.agentId })
+        // Um agente roda no máximo uma vez por mensagem de disparo (índice único); repetir o delegate da mesma mensagem é recusado aqui.
+        const [sameTrigger] = await tx
+          .select({ id: schema.agentRuns.id })
           .from(schema.agentRuns)
-          .innerJoin(
-            schema.messages,
-            eq(schema.messages.id, schema.agentRuns.triggerMessageId),
-          )
           .where(
             and(
-              eq(schema.agentRuns.orgId, ctx.orgId),
-              ctx.channelId
-                ? eq(schema.agentRuns.channelId, ctx.channelId)
-                : isNull(schema.agentRuns.channelId),
-              or(
-                eq(schema.messages.id, rootMessageId),
-                eq(schema.messages.rootMessageId, rootMessageId),
-              ),
+              eq(schema.agentRuns.triggerMessageId, parent.triggerMessageId),
+              eq(schema.agentRuns.agentId, target.agent.id),
             ),
-          );
-        if (chainRuns.some(({ agentId }) => agentId === target.agent.id))
+          )
+          .limit(1);
+        if (sameTrigger)
           return {
-            error: `@${handle} já participou desta conversa.`,
+            error: `@${handle} já foi acionado por esta mensagem.`,
           };
         const childRunId = newId();
         await tx.insert(schema.agentRuns).values({
@@ -4486,7 +5240,10 @@ export function createToolGateway(deps: {
       try {
         const url = new URL(String(value));
         if (!['http:', 'https:'].includes(url.protocol)) return null;
-        return { host: url.hostname.toLowerCase(), clean: `${url.origin}${url.pathname}` };
+        return {
+          host: url.hostname.toLowerCase(),
+          clean: `${url.origin}${url.pathname}`,
+        };
       } catch {
         return null;
       }
@@ -4593,10 +5350,21 @@ export function createToolGateway(deps: {
           )
           .returning({ id: schema.approvals.id });
         if (claimed)
-          return { status: decided.status as 'approved' | 'denied' | 'expired' };
+          return {
+            status: decided.status as 'approved' | 'denied' | 'expired',
+          };
       }
       if ((await pendingCount(tx, ctx)) >= 3)
         return { status: 'limit' as const };
+      const navWarning =
+        tool === 'browser_navigate'
+          ? unmentionedWarning(
+              unmentionedHosts(
+                [textField(normalized.input, 'domain')].filter(Boolean),
+                await personTexts(tx, run),
+              ),
+            )
+          : null;
       const id = newId();
       const [approval] = await tx
         .insert(schema.approvals)
@@ -4606,6 +5374,7 @@ export function createToolGateway(deps: {
           runId: ctx.runId,
           agentId: ctx.agentId,
           channelId: ctx.channelId,
+          ...(navWarning ? { reason: navWarning, risk: 'high' } : {}),
           toolName: tool,
           input: normalized.input,
           actionHash: hash,
@@ -5173,9 +5942,9 @@ export function createToolGateway(deps: {
         throw new GatewayError('Conflict', 'already_decided');
       if (row.expiresAt.getTime() <= clock().getTime())
         throw new GatewayError('Conflict', 'expired');
-      const isScreenTool = (SCREEN_APPROVAL_TOOLS as readonly string[]).includes(
-        row.toolName,
-      );
+      const isScreenTool = (
+        SCREEN_APPROVAL_TOOLS as readonly string[]
+      ).includes(row.toolName);
       if (isScreenTool && input.rememberRule !== undefined)
         throw new GatewayError(
           'ValidationError',
@@ -5311,17 +6080,15 @@ export function createToolGateway(deps: {
             'Agent has reached the 50 rule limit',
           );
         ruleId = newId();
-        await tx
-          .insert(schema.agentRules)
-          .values({
-            id: ruleId,
-            orgId: input.orgId,
-            agentId: run.agentId,
-            text: input.rememberRule.trim(),
-            authorMemberId: input.memberId,
-            source: 'approval_denial',
-            sourceId: row.id,
-          });
+        await tx.insert(schema.agentRules).values({
+          id: ruleId,
+          orgId: input.orgId,
+          agentId: run.agentId,
+          text: input.rememberRule.trim(),
+          authorMemberId: input.memberId,
+          source: 'approval_denial',
+          sourceId: row.id,
+        });
       }
       if (row.toolName === 'add_rule' && input.decision === 'approve') {
         const data = asRecord(row.input);

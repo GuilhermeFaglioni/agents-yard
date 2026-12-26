@@ -1,0 +1,626 @@
+/* Workflows (GUI-51): editor em lista, uma coluna, sem largura fixa (funciona em 375 px). */
+.ay-wf-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px;
+  max-width: 880px;
+  margin: 0 auto;
+  width: 100%;
+  min-width: 0;
+}
+.ay-wf-lead,
+.ay-wf-empty {
+  color: var(--ay-fg-muted);
+  margin: 0;
+}
+.ay-wf-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ay-wf-toolbar h3,
+.ay-wf-editor h3,
+.ay-wf-routines h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.ay-wf-cards,
+.ay-wf-steps,
+.ay-wf-timeline,
+.ay-wf-runlist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ay-wf-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  padding: 12px;
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-surface);
+  color: inherit;
+  cursor: pointer;
+}
+.ay-wf-card:hover {
+  border-color: var(--ay-accent);
+}
+.ay-wf-onestep {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+}
+.ay-wf-routines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ay-wf-meta {
+  max-width: 520px;
+}
+.ay-wf-step,
+.ay-wf-tl {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--ay-line);
+  border-left-width: 3px;
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-surface);
+  min-width: 0;
+}
+.ay-wf-step.agent {
+  border-left-color: var(--ay-accent);
+}
+.ay-wf-step.wait {
+  border-left-color: var(--ay-warn);
+}
+.ay-wf-step.condition {
+  border-left-color: var(--ay-info);
+}
+.ay-wf-step-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ay-wf-step-head .grow {
+  flex: 1;
+}
+.ay-wf-branch {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-left: 12px;
+  border-left: 2px dashed var(--ay-line);
+}
+.ay-wf-branch h4 {
+  margin: 0;
+  font-size: 13px;
+}
+.ay-wf-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.ay-wf-add legend {
+  font-size: 12px;
+  color: var(--ay-fg-muted);
+  margin-bottom: 4px;
+}
+.ay-wf-runs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ay-wf-runlist {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.ay-wf-runlist button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--ay-line);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.ay-wf-runlist button[aria-pressed="true"] {
+  border-color: var(--ay-accent);
+}
+.ay-wf-tl pre {
+  margin: 4px 0 0;
+  padding: 8px;
+  overflow-x: auto;
+  max-width: 100%;
+  font-size: 12px;
+  background: var(--ay-surface-2);
+  border-radius: 6px;
+}
+
+/* Canvas do desktop (GUI-60). Só aparece a partir de 900 px; no celular fica a lista. */
+.ay-wf-page.canvas {
+  max-width: 1320px;
+}
+.ay-wf-mode {
+  display: inline-flex;
+  align-self: flex-start;
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  padding: 2px;
+  margin: 0;
+  gap: 2px;
+}
+.ay-wf-mode label {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: calc(var(--ay-radius-md) - 2px);
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--ay-fg-muted);
+}
+.ay-wf-mode label.on {
+  background: var(--ay-surface-2);
+  color: var(--ay-fg);
+}
+.ay-wf-mode label:focus-within {
+  outline: 2px solid var(--ay-accent);
+  outline-offset: 1px;
+}
+.ay-wf-mode input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.ay-wf-canvas-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 12px;
+  align-items: start;
+}
+.ay-wf-canvas-wrap:has(> :only-child) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ay-wf-canvas {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.ay-wf-canvas-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.ay-wf-canvas-tools .grow {
+  flex: 1;
+}
+.ay-wf-canvas-notice {
+  min-height: 1em;
+  margin: 0;
+  font-size: 13px;
+  color: var(--ay-warn);
+}
+.ay-wf-flow {
+  position: relative;
+  height: 560px;
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-bg);
+  overflow: hidden;
+  --xy-background-pattern-dots-color: var(--ay-line);
+  --xy-edge-stroke: var(--ay-fg-subtle);
+  --xy-edge-stroke-selected: var(--ay-accent);
+  --xy-edge-label-background-color: var(--ay-surface);
+  --xy-edge-label-color: var(--ay-fg-muted);
+  --xy-controls-button-background-color: var(--ay-surface);
+  --xy-controls-button-color: var(--ay-fg);
+  --xy-controls-button-border-color: var(--ay-line);
+  --xy-controls-button-background-color-hover: var(--ay-surface-2);
+  --xy-handle-background-color: var(--ay-fg-subtle);
+  --xy-handle-border-color: var(--ay-surface);
+}
+.ay-wf-canvas-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  pointer-events: none;
+}
+.ay-wf-flow .react-flow__node-wf {
+  border-radius: var(--ay-radius-md);
+}
+.ay-wf-flow .react-flow__node-wf:focus-visible {
+  outline: 2px solid var(--ay-accent);
+  outline-offset: 2px;
+}
+.ay-wf-node {
+  position: relative;
+  box-sizing: border-box;
+  width: 220px;
+  min-height: 96px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--ay-line);
+  border-left: 3px solid var(--ay-fg-subtle);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-surface);
+  color: var(--ay-fg);
+  font-size: 13px;
+}
+.ay-wf-node.agent {
+  border-left-color: var(--ay-accent);
+}
+.ay-wf-node.wait {
+  border-left-color: var(--ay-warn);
+}
+.ay-wf-node.condition {
+  border-left-color: var(--ay-info);
+}
+.ay-wf-node.selected {
+  box-shadow: 0 0 0 2px var(--ay-accent);
+}
+.ay-wf-node.pending {
+  box-shadow: 0 0 0 2px var(--ay-info);
+}
+.ay-wf-node.failed {
+  box-shadow: 0 0 0 2px var(--ay-danger);
+}
+.ay-wf-node.succeeded {
+  box-shadow: 0 0 0 1px var(--ay-ok);
+}
+.ay-wf-node-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ay-fg-muted);
+  font-size: 12px;
+}
+.ay-wf-node-head > span {
+  flex: 1;
+}
+.ay-wf-node-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ay-wf-node > .ay-tag {
+  align-self: flex-start;
+}
+.ay-wf-node .react-flow__handle {
+  width: 10px;
+  height: 10px;
+}
+.ay-wf-handle.yes {
+  background: var(--ay-ok);
+}
+.ay-wf-handle.no {
+  background: var(--ay-danger);
+}
+.ay-wf-handle-label {
+  position: absolute;
+  right: -2px;
+  transform: translate(100%, -50%);
+  padding-left: 8px;
+  font-size: 11px;
+  color: var(--ay-fg-muted);
+  pointer-events: none;
+}
+.ay-wf-handle-label.yes {
+  top: 32%;
+}
+.ay-wf-handle-label.no {
+  top: 72%;
+}
+.ay-wf-edge.true .react-flow__edge-path {
+  stroke: var(--ay-ok);
+}
+.ay-wf-edge.false .react-flow__edge-path {
+  stroke: var(--ay-danger);
+}
+.ay-wf-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-surface);
+  max-height: 640px;
+  overflow: auto;
+  min-width: 0;
+}
+.ay-wf-panel h4 {
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+.ay-wf-links {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ay-wf-links li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.ay-wf-last pre {
+  max-height: 180px;
+  overflow: auto;
+  font-size: 12px;
+  margin: 6px 0 0;
+}
+.ay-wf-panel > .ay-btn:last-child {
+  align-self: flex-start;
+}
+.ay-wf-errors {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+}
+.ay-wf-errors legend {
+  font-size: 12px;
+  color: var(--ay-fg-muted);
+  padding: 0 4px;
+}
+.ay-wf-errors .ay-check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+}
+.ay-wf-node.forEach {
+  border-left-color: var(--ay-ok);
+}
+.ay-wf-node.subworkflow {
+  border-left-color: var(--ay-accent);
+  border-left-style: double;
+}
+.ay-wf-node.join {
+  border-left-color: var(--ay-fg-muted);
+}
+.ay-wf-handle.error {
+  background: var(--ay-danger);
+}
+.ay-wf-handle-label.error {
+  top: auto;
+  bottom: -18px;
+  left: 50%;
+  right: auto;
+  transform: translateX(8px);
+  padding-left: 0;
+}
+.ay-wf-edge.error .react-flow__edge-path {
+  stroke: var(--ay-danger);
+  stroke-dasharray: 4 3;
+}
+
+/* GUI-68: Decidir com IA, Ferramenta, Aprovação humana e Mensagem. */
+.ay-wf-node.decide {
+  border-left-color: var(--ay-accent);
+}
+.ay-wf-node.tool {
+  border-left-color: var(--ay-info, var(--ay-accent));
+}
+.ay-wf-node.approval {
+  border-left-color: var(--ay-warn, var(--ay-accent));
+}
+.ay-wf-node.message {
+  border-left-color: var(--ay-ok);
+}
+.ay-wf-handle.opt {
+  background: var(--ay-accent);
+}
+.ay-wf-handle-label.opt {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ay-wf-edge.opt .react-flow__edge-path {
+  stroke: var(--ay-accent);
+}
+.ay-wf-approval {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--ay-surface-2, transparent);
+  border: 1px solid var(--ay-border);
+}
+.ay-wf-approval p {
+  margin: 0;
+}
+.ay-wf-approval-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Modo ensaio (GUI-53): formulário com dados de exemplo e relatório das escritas que não saíram. */
+.ay-wf-rehearsal-form,
+.ay-wf-rehearsal-report {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px dashed var(--ay-border);
+  background: var(--ay-surface-2, transparent);
+}
+.ay-wf-rehearsal-form p,
+.ay-wf-rehearsal-report p {
+  margin: 0;
+}
+.ay-wf-rehearsal-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ay-wf-rehearsal-form textarea {
+  font-family: var(--ay-font-mono, ui-monospace, monospace);
+  font-size: 13px;
+  resize: vertical;
+}
+.ay-wf-rehearsal-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ay-wf-rehearsal-report h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.ay-wf-rehearsal-report ol {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+/* Rascunhos do bot (GUI-61): lista, pedido, passos, diferença e ações. */
+.ay-wf-drafts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ay-wf-drafts h3,
+.ay-wf-draft h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 15px;
+}
+.ay-wf-draft-card {
+  gap: 4px;
+}
+.ay-wf-draft-card .ay-tag {
+  align-self: flex-start;
+}
+.ay-wf-draft-request {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ay-wf-draft {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.ay-wf-draft section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ay-wf-draft-request-box {
+  padding: 12px;
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-surface);
+}
+.ay-wf-draft-request-box p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.ay-wf-draft-request-box .ay-tag {
+  align-self: flex-start;
+}
+.ay-wf-draft-steps,
+.ay-wf-diff {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ay-wf-draft-steps li {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid var(--ay-line);
+  border-radius: var(--ay-radius-md);
+  background: var(--ay-surface);
+}
+.ay-wf-draft-steps li > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--ay-accent);
+}
+.ay-wf-draft-steps p {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+.ay-wf-draft-branch {
+  color: var(--ay-info);
+  font-size: 13px;
+}
+.ay-wf-diff li {
+  padding: 8px 12px;
+  border-radius: var(--ay-radius-md);
+  border: 1px solid var(--ay-line);
+  overflow-wrap: anywhere;
+}
+.ay-wf-diff li[data-sign="+"] {
+  border-left: 3px solid var(--ay-ok);
+}
+.ay-wf-diff li[data-sign="−"] {
+  border-left: 3px solid var(--ay-danger);
+}
+.ay-wf-diff li[data-sign="~"] {
+  border-left: 3px solid var(--ay-warn);
+}
+.ay-wf-diff-sign {
+  font-weight: 600;
+}
+.ay-wf-draft-canvas .ay-wf-flow {
+  height: 480px;
+}
+.ay-wf-draft-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ay-wf-draft-soon {
+  font-size: 13px;
+}

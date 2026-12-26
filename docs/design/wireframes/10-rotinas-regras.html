@@ -809,7 +809,7 @@ $('#wOwn').onclick=e=>{const b=e.target.closest('[data-o]');if(b){S.owner=b.data
 $('#wVp').onclick=e=>{const b=e.target.closest('[data-v]');if(!b)return;if(b.dataset.v==='desktop'){S.forced=null;S.vp=mq.matches?'mobile':'desktop'}else{S.forced=true;S.vp='mobile'}app.dataset.drawer='false';render(true)};
 $('#wFu').onclick=e=>{const b=e.target.closest('[data-fu]');if(b){S.fu=b.dataset.fu;S.scr='chat';S.st='ok';if(S.edit){S.edit=null;app.dataset.edit='false'}render()}};
 document.querySelector('.wf').addEventListener('click',e=>{
- const ag=e.target.closest('[data-ag]');if(ag){let v=ag.dataset.ag;S.full=v==='regras-full';S.atab=v==='regras-full'?'regras':v;S.scr='agents';S.st='ok';openPanel('agent','renato');if(S.full)rerenderAgent()}
+ const ag=e.target.closest('[data-ag]');if(ag){const v=ag.dataset.ag;S.full=v==='regras-full';S.atab=v==='regras-full'?'regras':v;S.scr='agents';S.st='ok';openPanel('agent','renato');if(S.full)rerenderAgent()}
  const nw=e.target.closest('[data-new]');if(nw){const [k,t]=nw.dataset.new.split(':');if(k==='skill'){S.owner=true}openNew(k,t);if(k==='rt'){const b=$$('#mNewBody .sg[data-bind=trig] button').find(x=>x.dataset.val===t);if(b)b.click()}}});
 $('#bTheme').onclick=()=>{S.theme=S.theme==='dark'?'light':'dark';render(true)};
 $('#bRail').onclick=function(){const r=app.dataset.rail!=='true';app.dataset.rail=r;this.classList.toggle('on',r)};

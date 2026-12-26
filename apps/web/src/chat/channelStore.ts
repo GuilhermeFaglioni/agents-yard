@@ -11,6 +11,8 @@ import { DONE_VISIBLE_MS } from './runState';
 import {
   type ChannelEvent,
   isConnectionEvent,
+  isConversationEvent,
+  isGoalEvent,
   isMigrationConflict,
   isRoutineEvent,
   isRuleEvent,
@@ -18,6 +20,7 @@ import {
   isTaskEvent,
   isTaskOverdueEvent,
   isTeamEvent,
+  isWhatsappEvent,
   type MessageAuthor,
 } from './types';
 
@@ -195,10 +198,13 @@ export function createChannelStore({
             event.type === 'file.changed' ||
             isSkillEvent(event) ||
             isRuleEvent(event) ||
+            isGoalEvent(event) ||
             isRoutineEvent(event) ||
             isTaskOverdueEvent(event) ||
             isConnectionEvent(event) ||
-            isScreenEvent(event)
+            isScreenEvent(event) ||
+            isWhatsappEvent(event) ||
+            isConversationEvent(event)
           )
             return; // toast: vive na lateral; arquivos: tela Arquivos
           const evChannel = eventChannelId(event);

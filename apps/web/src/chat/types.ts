@@ -1,3 +1,5 @@
+import type { ConversationEvent } from '../conversations/types';
+import type { WhatsappServerEvent } from '../whatsapp/types';
 export type RunErrorCode =
   | 'machine_offline'
   | 'cli_missing'
@@ -11,7 +13,8 @@ export type RunErrorCode =
   | 'empty_reply'
   | 'unknown'
   | 'stale'
-  | 'help_timeout';
+  | 'help_timeout'
+  | 'budget_exceeded';
 
 import type { ScreenServerEvent } from '../screen/types';
 
@@ -85,6 +88,18 @@ export type RuleDTO = {
   updatedAt: string;
 };
 
+/** Passo 11 R1: objetivo de um agente (texto 1–500, ativo ou concluído). */
+export type GoalStatus = 'active' | 'done';
+export type GoalDTO = {
+  id: string;
+  agentId: string;
+  text: string;
+  status: GoalStatus;
+  progress: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type RunReason =
   | 'mention'
   | 'chief'
@@ -113,6 +128,8 @@ export const MEMORY_LIMIT = 8000;
 
 export type AgentDTO = {
   id: string;
+  /** Quem pode configurar este agente: owner da org ou dono do agente (fatia 3). */
+  canManage?: boolean;
   handle: string;
   name: string;
   description: string;
@@ -142,12 +159,29 @@ export type AgentDTO = {
   /** Passo 10 R1. */
   browserEnabled?: boolean;
   desktopEnabled?: boolean;
+  /** Passo 12 · 20: pausado pelo orçamento no mês corrente. */
+  budgetPaused?: boolean;
 };
+
+/** GUI-24: detalhe do que o agente faz agora (ausente em servidor anterior). */
+export type AgentActivityDetail =
+  | 'queued'
+  | 'thinking'
+  | 'tool'
+  | 'approval'
+  | 'question'
+  | 'agents'
+  | 'blocked';
 
 export type AgentActivity = {
   state: 'idle' | 'working' | 'waiting' | 'offline';
   runId?: string;
   taskId?: string;
+  detail?: AgentActivityDetail;
+  /** Ferramenta aberta (só com `detail: 'tool'`). */
+  tool?: string;
+  /** Canal da run que pede ajuda (só com `detail: 'blocked'`). */
+  channelId?: string;
 };
 
 export type TeamKind = 'general' | 'dev';
@@ -265,6 +299,12 @@ export type ApprovalDTO = {
   /** Passo 10: só o dono decide aprovações de desktop; `validity` é a escolha da pessoa. */
   deciderScope?: 'channel' | 'owner' | undefined;
   validity?: '15m' | '1h' | 'run' | null | undefined;
+  /** Passo 12/03: pasta de trabalho absoluta do agente no pedido; opcional e nula em pedidos antigos. */
+  directory?: string | null | undefined;
+  /** Passo 12/03: motivo curto da política; opcional. */
+  reason?: string | null | undefined;
+  /** Passo 12/03: `high` para Bash, `medium` para as demais; opcional. */
+  risk?: 'low' | 'medium' | 'high' | null | undefined;
   status: 'pending' | 'approved' | 'denied' | 'expired';
   decidedBy: { id: string; name: string } | null;
   expiresAt: string;
@@ -282,6 +322,66 @@ export type QuestionDTO = {
   answer: string | null;
   answeredBy: { id: string; name: string } | null;
   createdAt: string;
+};
+
+/** Passo 12 · 13 (GUI-28): "Meu dia" (`GET /orgs/:orgId/my-day?scope=me|team`). */
+export type MyDayScope = 'me' | 'team';
+export type MyDayRisk = 'blocked' | 'stalled' | 'on_track';
+export type MyDayAgent = { id: string; name: string; handle: string };
+export type MyDayGoal = {
+  id: string;
+  agent: MyDayAgent;
+  text: string;
+  progress: number;
+  updatedAt: string;
+  risk: MyDayRisk;
+};
+export type MyDayBlocked =
+  | {
+      kind: 'question';
+      id: string;
+      agent: MyDayAgent;
+      channelId: string | null;
+      taskId: string | null;
+      question: QuestionDTO;
+      createdAt: string;
+    }
+  | {
+      kind: 'task';
+      id: string;
+      agent: MyDayAgent | null;
+      title: string;
+      channelId: string | null;
+      blocker: { reason: string; needs: string; code: string | null } | null;
+      createdAt: string;
+    }
+  | {
+      kind: 'run_failed';
+      id: string;
+      agent: MyDayAgent;
+      channelId: string;
+      errorCode: string | null;
+      errorMessage: string | null;
+      retryable: boolean;
+      createdAt: string;
+    };
+export type MyDayApproval = ApprovalDTO & {
+  taskId: string | null;
+  agent: MyDayAgent;
+};
+export type MyDayDelivery = {
+  id: string;
+  title: string;
+  agent: MyDayAgent | null;
+  channelId: string | null;
+  completedAt: string;
+};
+export type MyDayDTO = {
+  scope: MyDayScope;
+  goals: MyDayGoal[];
+  blocked: MyDayBlocked[];
+  approvals: MyDayApproval[];
+  deliveries: MyDayDelivery[];
 };
 
 export type TaskStatus =
@@ -415,6 +515,12 @@ export type TeamEvent =
   | { type: 'agent.updated'; agent: AgentDTO }
   | { type: 'agent.deleted'; agentId: string }
   | { type: 'agent.activity'; agentId: string; activity: AgentActivity }
+  /** Passo 12 · 20: o motor pausou o agente por orçamento. */
+  | {
+      type: 'agent.budget_paused';
+      agentId: string;
+      scope: 'agent' | 'run' | 'org';
+    }
   | { type: 'team.updated'; team: TeamDTO }
   | { type: 'team.deleted'; teamId: string };
 
@@ -480,6 +586,13 @@ export type FileEvent = {
   root: FileRoot;
   path: string;
   action: 'write' | 'mkdir' | 'move' | 'delete';
+};
+
+/** GUI-29: objetivos de um agente mudaram (a web revalida a lista). */
+export type GoalEvent = {
+  type: 'agent.goal.updated';
+  agentId: string;
+  goalId: string;
 };
 
 /** Passo 7 §5: cadastro de skill mudou (metadados seguros; a web revalida). */
@@ -643,6 +756,26 @@ export type PresetSecretField = {
   header?: string;
   prefix?: string;
 };
+/** Passo 12 · 18: categorias fixas do catálogo, na ordem da tela. */
+export const CONNECTOR_CATEGORIES = [
+  'productivity',
+  'development',
+  'calendar',
+  'health',
+  'communication',
+  'design',
+  'research',
+  'finance',
+  'storage',
+] as const;
+export type ConnectorCategory = (typeof CONNECTOR_CATEGORIES)[number];
+/** O que falta para o preset funcionar: `ready` conecta num clique. */
+export type ConnectorSetup =
+  | 'ready'
+  | 'credentials'
+  | 'oauth-app'
+  | 'local-login'
+  | 'restricted';
 type PresetBase = {
   key: string;
   name: LocalizedText;
@@ -650,6 +783,10 @@ type PresetBase = {
   iconKey: string;
   homepage: string;
   docsUrl: string;
+  category: ConnectorCategory;
+  source: 'official' | 'community';
+  setup: ConnectorSetup;
+  setupNote?: LocalizedText;
   trustedDefault: false;
   /** Registro da org quando já instalado (uma vez por org). */
   installed: { id: string } | null;
@@ -664,6 +801,11 @@ export type McpPresetDTO = PresetBase & {
   authOptions?: Array<'oauth' | 'token'>;
   secretFields: PresetSecretField[];
   oauthStatus?: McpOauthStatus;
+  /** Sem registro dinâmico: a instalação pede o client ID de um app OAuth próprio. */
+  oauthApp?: boolean;
+  restricted?: boolean;
+  /** Comando de login único no computador do agente. */
+  localLogin?: string;
 };
 export type CliPresetDTO = PresetBase & {
   kind: 'cli';
@@ -682,6 +824,8 @@ export type ConnectorInstallInput = {
   name?: string;
   /** Agentes que já saem vinculados (400 `invalid_agent_ids` se algum não existir). */
   agentIds?: string[];
+  /** Só presets `oauthApp` (400 `oauth_client_required` sem ele). */
+  oauthClient?: { clientId: string; clientSecret?: string };
 };
 
 export type SkillScope = 'workspace' | 'teams' | 'agents';
@@ -707,10 +851,13 @@ export type ServerEvent =
   | FilesMigrationConflictEvent
   | SkillEvent
   | RuleEvent
+  | GoalEvent
   | RoutineEvent
   | TaskOverdueEvent
   | ConnectionEvent
-  | ScreenServerEvent;
+  | ScreenServerEvent
+  | WhatsappServerEvent
+  | ConversationEvent;
 
 export const isSkillEvent = (e: ServerEvent): e is SkillEvent =>
   e.type.startsWith('skill.');
@@ -718,10 +865,19 @@ export const isSkillEvent = (e: ServerEvent): e is SkillEvent =>
 export const isRuleEvent = (e: ServerEvent): e is RuleEvent =>
   e.type === 'agent.rule.updated';
 
+export const isWhatsappEvent = (e: ServerEvent): e is WhatsappServerEvent =>
+  e.type === 'whatsapp.updated';
+
+export const isGoalEvent = (e: ServerEvent): e is GoalEvent =>
+  e.type === 'agent.goal.updated';
+
 export const isRoutineEvent = (e: ServerEvent): e is RoutineEvent =>
   e.type === 'routine.updated' ||
   e.type === 'routine.run' ||
   e.type === 'webhook.delivery';
+
+export const isConversationEvent = (e: ServerEvent): e is ConversationEvent =>
+  e.type === 'conversation.updated';
 
 export const isTaskOverdueEvent = (e: ServerEvent): e is TaskOverdueEvent =>
   e.type === 'task.overdue';
@@ -746,6 +902,7 @@ export const isTaskEvent = (e: ServerEvent): e is TaskEvent =>
 export const isTeamEvent = (e: ServerEvent): e is TeamEvent =>
   e.type !== 'agent.files_migration_conflict' &&
   e.type !== 'agent.rule.updated' &&
+  e.type !== 'agent.goal.updated' &&
   (e.type.startsWith('channel.') ||
     e.type.startsWith('agent.') ||
     e.type.startsWith('team.'));

@@ -1,9 +1,11 @@
 import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
 import { type Brain, createEngine, MemoryJobQueue } from './index';
+import type { EngineDeps } from './types';
 
 export async function createEngineFixture(
   brainFor?: (agent: typeof schema.agents.$inferSelect) => Brain,
+  extra: Pick<Partial<EngineDeps>, 'messaging' | 'inference'> = {},
 ) {
   const db = await createTestDb();
   const orgId = newId();
@@ -76,6 +78,7 @@ export async function createEngineFixture(
         events.push(event);
       },
     },
+    ...extra,
   });
   return {
     db,

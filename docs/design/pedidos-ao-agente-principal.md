@@ -30,7 +30,7 @@ API de listagem/filtros, eventos de tempo real da tarefa, regras de quem é acio
 - Como é uma tarefa completa, **pode ter subtarefas próprias** (aninhamento; a UI mostra a árvore e aceita pelo menos 3 níveis).
 - Progresso da mãe mostra `filhas concluídas/total` além dos critérios.
 - **Decidido:** a tarefa-mãe **pode ir para "Em revisão" a qualquer momento**, e o **status das filhas acompanha** a mãe (propagação da mudança de
-  status da mãe para as filhas). *Interpretação a confirmar:* ao mover a mãe para "Em revisão", as filhas abertas também vão para "Em revisão";
+  status da mãe para as filhas). _Interpretação a confirmar:_ ao mover a mãe para "Em revisão", as filhas abertas também vão para "Em revisão";
   filhas já concluídas permanecem concluídas. Impedida/Concluída seguem a mesma ideia a definir.
 - Subtarefa impedida deve sinalizar a mãe com "impedimento em subtarefa".
 - No quadro, subtarefas ficam ocultas por padrão e aparecem como cartões ao ligar "↳ Subtarefas" (cada uma com o selo "↳ nome da mãe").
