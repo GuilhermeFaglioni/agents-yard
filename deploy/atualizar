@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Roda a cada minuto no notebook: vê se há publicação nova no ramo `implantacao` e aplica.
+# Fica pequeno de propósito. O trabalho está em deploy/aplicar.sh da própria versão publicada.
+# `atualizar --forcar` repete a publicação atual.
+set -euo pipefail
+RAIZ=/opt/agents-yard
+cd "$RAIZ"
+exec 9>"$RAIZ/.trava"
+flock -n 9 || exit 0
+
+git_() { git -C "$RAIZ/repo.git" "$@"; }
+# Sem rede só segue se ficou uma publicação pela metade (queda de energia).
+git_ fetch --quiet --prune origin '+refs/heads/*:refs/heads/*' || [ -e estado/em-andamento ] || exit 0
+ordem=$(git_ rev-parse --verify --quiet refs/heads/implantacao) || {
+  echo 'Nada publicado ainda: falta o ramo implantacao.'
+  exit 0
+}
+if [ "${1:-}" = --forcar ]; then rm -f estado/tentativas; elif [ "$ordem" = "$(cat estado/ordem 2>/dev/null)" ]; then exit 0; fi
+
+falha() { # sem comum.sh: a versão pode nem ter os scripts
+  printf '{"commit":"%s","resultado":"falhou","etapa":"%s","em":"%s"}\n' "$1" "$2" "$(date -u +%FT%TZ)" >estado/.novo
+  chmod 644 estado/.novo
+  mv estado/.novo estado/estado.json
+  echo "$ordem" >estado/ordem
+  rm -f estado/tentativas
+  echo "Publicação de $1 falhou: $2" >&2
+  exit 1
+}
+commit=$(git_ show "$ordem:producao" | tr -d '[:space:]')
+[[ $commit =~ ^[0-9a-f]{40}$ ]] || falha invalido 'commit invalido'
+git_ cat-file -e "$commit^{commit}" 2>/dev/null || falha "$commit" 'commit nao encontrado'
+
+if [ ! -d "releases/$commit" ]; then
+  rm -rf releases/.novo
+  mkdir -p releases/.novo
+  git_ archive "$commit" | tar -x -C releases/.novo
+  mv releases/.novo "releases/$commit"
+fi
+[ -f "releases/$commit/deploy/aplicar.sh" ] || falha "$commit" 'versao sem scripts de implantacao'
+
+rc=0
+bash "releases/$commit/deploy/aplicar.sh" "$commit" || rc=$?
+if [ "$rc" = 75 ]; then # erro passageiro, nada foi trocado
+  n=$(($(cat estado/tentativas 2>/dev/null || echo 0) + 1))
+  echo "$n" >estado/tentativas
+  [ "$n" -lt 3 ] || falha "$commit" "$(cat estado/etapa 2>/dev/null || echo preparar)"
+  echo "Erro passageiro (tentativa $n de 3); tento de novo no próximo minuto." >&2
+  exit 0
+fi
+echo "$ordem" >estado/ordem
+rm -f estado/tentativas
+exit "$rc"

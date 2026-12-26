@@ -1,0 +1,9 @@
+[Unit]
+Description=Agents Yard: aplica publicação nova
+After=docker.service network-online.target
+Wants=docker.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/agents-yard/bin/atualizar
+TimeoutStartSec=3600

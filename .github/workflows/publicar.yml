@@ -1,0 +1,82 @@
+# Publica no notebook de casa (docs/implantacao.md). Só anota o commit aprovado no ramo `implantacao`;
+# quem instala é o próprio notebook, que olha esse ramo a cada minuto.
+name: Publicar
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag ou commit. Um commit antigo volta a versão. Não espera o CI.
+        default: main
+        required: true
+
+concurrency:
+  group: publicar
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  publicar:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.anotar.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: anotar
+        name: Anotar a versão no ramo implantacao
+        env:
+          REF: ${{ github.event.workflow_run.head_sha || inputs.ref }}
+        run: |
+          commit=$(git rev-parse --verify --quiet "refs/remotes/origin/$REF^{commit}" ||
+            git rev-parse --verify --quiet "$REF^{commit}") || { echo "::error::Não achei $REF"; exit 1; }
+          git cat-file -e "$commit:deploy/aplicar.sh" || { echo "::error::$commit é anterior aos scripts de implantação"; exit 1; }
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          arvore=$(printf '100644 blob %s\tproducao\n' "$(echo "$commit" | git hash-object -w --stdin)" | git mktree)
+          pai=$(git rev-parse --verify --quiet refs/remotes/origin/implantacao || true)
+          novo=$(git commit-tree "$arvore" ${pai:+-p "$pai"} -m "Publica ${commit:0:8}: $(git log -1 --format=%s "$commit")")
+          git push origin "$novo:refs/heads/implantacao"
+          echo "commit=$commit" >>"$GITHUB_OUTPUT"
+
+  # Opcional: com a variável YARD_URL (e o token de serviço do Access nos segredos), confere se a versão entrou.
+  # Se não entrar, este job falha e o GitHub avisa por e-mail.
+  confirmar:
+    needs: publicar
+    if: vars.YARD_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Esperar a versão no ar
+        env:
+          URL: ${{ vars.YARD_URL }}
+          COMMIT: ${{ needs.publicar.outputs.commit }}
+          CF_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          inicio=$(date -u -d '2 minutes ago' +%FT%TZ)
+          for _ in $(seq 100); do
+            saude=$(curl -fsS -m 10 -H "CF-Access-Client-Id: $CF_ID" -H "CF-Access-Client-Secret: $CF_SECRET" "$URL/api/health" 2>/dev/null) || saude=
+            ler() { jq -r "$1 // empty" <<<"$saude" 2>/dev/null || true; }
+            if [ "$(ler .deploy.commit)" = "$COMMIT" ]; then
+              resultado=$(ler .deploy.resultado)
+              if [ "$resultado" = ok ] && [ "$(ler .version)" = "$COMMIT" ]; then echo "No ar: $COMMIT"; exit 0; fi
+              # Falha anterior a este pedido é de outra tentativa do mesmo commit.
+              if [ "$resultado" = falhou ] && [[ "$(ler .deploy.em)" > "$inicio" ]]; then
+                echo "::error::A publicação falhou em '$(ler .deploy.etapa)'. A versão anterior continua no ar."; exit 1
+              fi
+            fi
+            sleep 20
+          done
+          echo '::error::A versão não entrou no ar a tempo. O notebook pode estar desligado ou sem internet.'; exit 1

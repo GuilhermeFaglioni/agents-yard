@@ -912,5 +912,15 @@ Próxima: fase "Próximo" (GUI-53, 61, 62) e o resto do backlog que dependia dos
   `e2e/lib` 25, Go ok. O E2E roda no CI.
 - O ramo `claude/gui-62-caixa-atendimento` (cópia antiga da GUI-62) segue lá; apagar só com o ok do dono.
 
+## Implantação remota (passo 15, 26/12/2026)
+
+- Pedido do dono: rodar num notebook Windows em casa, por túnel da Cloudflare, e atualizar de longe com `git push`.
+- Guia [`implantacao.md`](implantacao.md); spec `specs/passo-15/01-implantacao-remota.md`; scripts em `deploy/`; workflow
+  `Publicar` (CI verde na `main` → ramo órfão `implantacao` → o notebook puxa a cada minuto).
+- A partir daqui a `main` é a linha publicada: merge nela põe a versão no ar.
+- Verificado numa VM Ubuntu 24.04 com systemd: instalação do zero, atualização com migração, servidor que não sobe,
+  migração que falha, banco que volta e interrupção no meio.
+- Não verificado: Windows/WSL2 de verdade, túnel e Access reais, turno com o Claude real no Linux.
+
 Próxima: resto do backlog (GUI-47, 48, 57, 58, 59, 63–67). Fora destas fatias e ainda em aberto: ensaio antes de
 publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa, tempo real da caixa para membros.

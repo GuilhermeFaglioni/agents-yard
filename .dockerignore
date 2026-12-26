@@ -1,0 +1,13 @@
+.git
+.agents
+.claude
+agentes-chat
+design
+docs
+e2e
+**/node_modules
+**/dist
+**/data
+**/.env
+**/.env.*
+runner/bin

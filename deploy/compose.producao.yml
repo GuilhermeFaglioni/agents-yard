@@ -1,0 +1,37 @@
+# Sobre o docker-compose.yml da raiz. Quem usa é deploy/comum.sh, com /etc/agents-yard/app.env.
+name: agents-yard
+services:
+  postgres:
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    ports: !reset []
+  server:
+    image: agents-yard:${APP_VERSION:?}
+    build: !reset null
+    restart: unless-stopped
+    # Repassa o sinal de parada mesmo antes de o servidor terminar de subir.
+    init: true
+    stop_grace_period: 60s
+    env_file: !override
+      - /etc/agents-yard/app.env
+    environment:
+      DATABASE_URL: postgres://agents_yard:${POSTGRES_PASSWORD:?}@postgres:5432/agents_yard
+      APP_VERSION: ${APP_VERSION:?}
+      DATA_DIR: /data
+      DEPLOY_STATE_FILE: /estado/estado.json
+    volumes:
+      - app_data:/data
+      - /opt/agents-yard/estado:/estado:ro
+    # Só na própria máquina: quem publica é o túnel.
+    ports: !override
+      - "127.0.0.1:3000:3000"
+networks:
+  default:
+    ipam:
+      config:
+        # Rede fixa: o gateway (.1) é o TRUSTED_PROXY do app.env.
+        - subnet: 172.30.77.0/24
+          gateway: 172.30.77.1
+volumes:
+  app_data:

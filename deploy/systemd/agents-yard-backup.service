@@ -1,0 +1,8 @@
+[Unit]
+Description=Agents Yard: cópia do banco
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/agents-yard/atual/deploy/backup.sh
+TimeoutStartSec=3600

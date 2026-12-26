@@ -5,7 +5,7 @@ COPY apps ./apps
 COPY packages ./packages
 COPY tsconfig.json biome.json ./
 COPY Dockerfile ./
-RUN bun install --frozen-lockfile
+RUN --mount=type=cache,target=/root/.bun/install/cache bun install --frozen-lockfile
 RUN bun --cwd apps/web run build
 RUN bun --cwd apps/server run build
 
