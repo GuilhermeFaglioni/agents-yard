@@ -614,6 +614,95 @@ func TestSandboxSettingsArePassedPrivateAndRemovedAfterTurn(t *testing.T) {
 	}
 }
 
+func TestA1SandboxSettingsRouteMcpElicitationsThroughYardHooks(t *testing.T) {
+	settingsPath, err := createSandboxSettingsFileForTurn(brainTurnWire{
+		Agent: brainAgentWire{ID: "agent-12345678"},
+		McpServers: []mcpServerWire{
+			{ID: "mcp-calendar", Name: "calendar", Transport: "http"},
+			{ID: "mcp-drive", Name: "drive", Transport: "stdio"},
+			{ID: "mcp-yard", Name: "yard", Transport: "http"},
+		},
+	}, "org-1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(settingsPath)
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Hooks map[string][]struct {
+			Matcher string `json:"matcher"`
+			Hooks   []struct {
+				Type      string         `json:"type"`
+				Server    string         `json:"server"`
+				Tool      string         `json:"tool"`
+				Timeout   int            `json:"timeout"`
+				OnFailure string         `json:"onFailure"`
+				Input     map[string]any `json:"input"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		t.Fatal(err)
+	}
+	for event, wantMatchers := range map[string][]string{
+		"Elicitation": {"calendar", "drive"},
+		"PostToolUse": {"^mcp__calendar__.*$", "^mcp__drive__.*$"},
+	} {
+		groups := settings.Hooks[event]
+		if len(groups) != len(wantMatchers) {
+			t.Fatalf("A1: %s hook groups = %d, want %d: %+v", event, len(groups), len(wantMatchers), groups)
+		}
+		got := make([]string, 0, len(groups))
+		for _, group := range groups {
+			got = append(got, group.Matcher)
+			if len(group.Hooks) != 1 {
+				t.Fatalf("A1: %s matcher %q has %d handlers, want one", event, group.Matcher, len(group.Hooks))
+			}
+			hook := group.Hooks[0]
+			if hook.Type != "mcp_tool" || hook.Server != "yard" || hook.Tool != "permission" {
+				t.Errorf("A1: %s hook must use yard.permission: %+v", event, hook)
+			}
+			if event == "Elicitation" {
+				if hook.Timeout < 200 || hook.OnFailure != "block" {
+					t.Errorf("A1: Elicitation hook must wait with fail-closed timeout: %+v", hook)
+				}
+				if hook.Input["tool_name"] != "mcp__yard__elicitation" {
+					t.Errorf("A1: Elicitation hook routes to wrong Yard tool: %+v", hook.Input)
+				}
+				input, _ := hook.Input["input"].(map[string]any)
+				for field, value := range map[string]any{
+					"mcp_server_name":  "${mcp_server_name}",
+					"message":          "${message}",
+					"mode":             "${mode}",
+					"url":              "${url}",
+					"requested_schema": "${requested_schema}",
+				} {
+					if input[field] != value {
+						t.Errorf("A1: Elicitation hook input %q = %#v, want %#v", field, input[field], value)
+					}
+				}
+			} else if hook.Input["tool_name"] != "mcp__yard__elicitation_result" || hook.OnFailure != "continue" {
+				t.Errorf("A1: PostToolUse must report the result without blocking: %+v", hook)
+			}
+		}
+		for _, want := range wantMatchers {
+			found := false
+			for _, actual := range got {
+				if actual == want {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Errorf("A1: %s hook matcher %q missing from %v", event, want, got)
+			}
+		}
+	}
+}
+
 func TestSandboxDeniesSiblingAgentSkillFoldersButLeavesCurrentAgentFolderReadable(t *testing.T) {
 	runnerHome := t.TempDir()
 	t.Setenv("RUNNER_HOME", runnerHome)
