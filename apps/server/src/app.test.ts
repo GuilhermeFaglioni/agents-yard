@@ -177,6 +177,84 @@ it('A4: cadastros simultâneos deixam um único dono', async () => {
   expect(await db.select().from(schema.user)).toHaveLength(1);
 });
 
+it('A5: retry conclui cadastro órfão com o mesmo e-mail e a senha nova', async () => {
+  const { app, auth, db } = await fixture(undefined, {
+    setupCode: 'install-code-0123456789abcdef01234567',
+    runnerToken: 'runner-token-for-first-access',
+  });
+  const signupAuth = createAuth({
+    db,
+    secret: 'test-secret-that-is-at-least-32-characters-long',
+    baseURL: 'http://localhost:3000',
+    trustedOrigins: ['http://localhost:3000'],
+    rateLimit: false,
+    disableSignUp: false,
+  });
+  const orphan = await signupAuth.handler(
+    new Request('http://localhost:3000/api/auth/sign-up/email', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'http://localhost:3000',
+      },
+      body: JSON.stringify({
+        name: 'Dona',
+        email: 'dona@example.com',
+        password: 'senha-anterior-segura',
+      }),
+    }),
+  );
+  expect(orphan.status).toBe(200);
+  expect(await app.request('/api/setup').then((res) => res.json())).toEqual({
+    pending: true,
+  });
+
+  const completed = await app.request('/api/setup', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      origin: 'http://localhost:3000',
+    },
+    body: JSON.stringify({
+      code: 'install-code-0123456789abcdef01234567',
+      name: 'Dona',
+      email: 'dona@example.com',
+      password: 'senha-nova-para-primeiro-acesso',
+    }),
+  });
+  expect(completed.status).toBe(201);
+  expect(await db.select().from(schema.user)).toHaveLength(1);
+  expect(await db.select().from(schema.members)).toHaveLength(1);
+  const oldLogin = await auth.handler(
+    new Request('http://localhost:3000/api/auth/sign-in/email', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'http://localhost:3000',
+      },
+      body: JSON.stringify({
+        email: 'dona@example.com',
+        password: 'senha-anterior-segura',
+      }),
+    }),
+  );
+  expect(oldLogin.status).toBe(401);
+  const newLogin = await auth.handler(
+    new Request('http://localhost:3000/api/auth/sign-in/email', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'http://localhost:3000',
+      },
+      body: JSON.stringify({
+        email: 'dona@example.com',
+        password: 'senha-nova-para-primeiro-acesso',
+      }),
+    }),
+  );
+  expect(newLogin.status).toBe(200);
+});
+
 async function fixture(
   cliCheck?: (
     machineId: string,
