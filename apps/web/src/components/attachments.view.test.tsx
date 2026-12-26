@@ -27,7 +27,8 @@ afterEach(() => {
 });
 const png = (name = 'planta.png') =>
   new File(['x'], name, { type: 'image/png' });
-const pdf = () => new File(['%PDF-'], 'contrato.pdf', { type: 'application/pdf' });
+const pdf = () =>
+  new File(['%PDF-'], 'contrato.pdf', { type: 'application/pdf' });
 let channel = 0;
 const setup = () => {
   const onSend = mock((_body: string, _files: ReadyAttachment[]) => {});

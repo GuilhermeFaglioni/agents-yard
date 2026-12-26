@@ -404,8 +404,25 @@ export function createFakeChat(
         });
       return question;
     },
-    post: async (_o, channelId, { body, clientId }) => {
-      const message = msg(++counter, 0, { body, clientId, channelId });
+    post: async (_o, channelId, { body, clientId, files }) => {
+      const message = msg(++counter, 0, {
+        body,
+        clientId,
+        channelId,
+        ...(files?.length
+          ? {
+              attachments: files.map((file, i) => ({
+                id: `att-${counter}-${i}`,
+                name: file.name,
+                mediaType: file.type,
+                size: file.size,
+                width: null,
+                height: null,
+                url: URL.createObjectURL(file),
+              })),
+            }
+          : {}),
+      });
       posted.push(message);
       const run: RunDTO = {
         id: `r${counter}`,

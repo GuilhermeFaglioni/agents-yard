@@ -23,6 +23,7 @@ import { passo12palette } from './passo12palette';
 import { passo12presenca } from './passo12presenca';
 import { passo12pwa } from './passo12pwa';
 import { passo12timeline } from './passo12timeline';
+import { passo15 } from './passo15';
 import { passo716 } from './passo716';
 import { whatsapp } from './whatsapp';
 import { workflowsText } from './workflows';
@@ -62,6 +63,7 @@ void i18n.init({
         ...passo9routines['pt-BR'],
         ...passo9timezone['pt-BR'],
         ...passo12pwa['pt-BR'],
+        ...passo15['pt-BR'],
         ...passo12onboarding['pt-BR'],
         yoloTitle: 'Modo YOLO',
         yoloBody:
@@ -367,6 +369,7 @@ void i18n.init({
         ...passo9routines['en-US'],
         ...passo9timezone['en-US'],
         ...passo12pwa['en-US'],
+        ...passo15['en-US'],
         ...passo12onboarding['en-US'],
         yoloTitle: 'YOLO mode',
         yoloBody:

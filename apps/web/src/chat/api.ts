@@ -310,7 +310,7 @@ export interface ChatApi {
   post(
     orgId: string,
     channelId: string,
-    input: { body: string; clientId: string },
+    input: { body: string; clientId: string; files?: File[] },
   ): Promise<PostResult>;
   /** §6: lista de agentes da org (sem os removidos). */
   agents(orgId: string): Promise<AgentDTO[]>;
@@ -760,12 +760,15 @@ export const fetchApi: ChatApi = {
     const qs = q.size ? `?${q}` : '';
     return getJson(`/api/orgs/${orgId}/channels/${channelId}/messages${qs}`);
   },
-  post: (orgId, channelId, input) =>
-    getJson(`/api/orgs/${orgId}/channels/${channelId}/messages`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(input),
-    }),
+  post: (orgId, channelId, { files, ...input }) => {
+    const url = `/api/orgs/${orgId}/channels/${channelId}/messages`;
+    if (!files?.length) return getJson(url, postJson(input));
+    const form = new FormData();
+    form.set('body', input.body);
+    form.set('clientId', input.clientId);
+    for (const file of files) form.append('files', file, file.name);
+    return getJson(url, { method: 'POST', body: form });
+  },
   agents: async (orgId) =>
     unwrap<AgentDTO[]>(await getJson(`/api/orgs/${orgId}/agents`), 'agents'),
   createAgent: async (orgId, input) =>

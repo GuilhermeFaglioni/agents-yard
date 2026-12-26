@@ -743,6 +743,7 @@ export function ChannelView({
       ) : (
         <MessageList
           key={`messages-${channelId}`}
+          orgId={orgId}
           readOnly={readOnlyRoute}
           state={state}
           agents={allAgents.data ?? agents}

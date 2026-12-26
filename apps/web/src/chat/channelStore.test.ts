@@ -173,14 +173,12 @@ describe('anexos (passo-15/03)', () => {
     });
     store.start();
     const file = new File(['x'], 'a.png', { type: 'image/png' });
-    store.send('', [
-      { file, kind: 'image', url: 'blob:1', width: 5, height: 7 },
-    ]);
+    store.send('', [{ file, kind: 'image', url: 'blob:1' }]);
     await tick();
     const failed = store.getState().messages[0];
     expect(failed?.status).toBe('failed');
     expect(failed?.attachments).toMatchObject([
-      { name: 'a.png', mediaType: 'image/png', url: 'blob:1', width: 5 },
+      { name: 'a.png', mediaType: 'image/png', url: 'blob:1' },
     ]);
     fail = false;
     store.retry(failed?.clientId ?? '');

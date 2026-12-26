@@ -41,6 +41,17 @@ export type MessageAuthor =
     }
   | { kind: 'system' };
 
+/** Passo 15 · 03: imagem ou PDF da mensagem. */
+export type AttachmentDTO = {
+  id: string;
+  name: string;
+  mediaType: string;
+  size: number;
+  width: number | null;
+  height: number | null;
+  /** Prévia local, só enquanto a mensagem não foi confirmada. */
+  url?: string;
+};
 export type MessageDTO = {
   id: string;
   channelId: string;
@@ -63,6 +74,7 @@ export type MessageDTO = {
   sentByTask?: { id: string; title: string } | null;
   /** Passo 9 R12: o resumo de check-up chega como mensagem `system` com `metadata.checkup`. */
   metadata?: Record<string, unknown>;
+  attachments?: AttachmentDTO[];
 };
 
 /** Passo 9 R12: modo de acompanhamento e intervalo dos check-ups (minutos). */
