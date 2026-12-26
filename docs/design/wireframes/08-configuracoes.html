@@ -290,7 +290,7 @@ body[data-vp=mobile] .toasts{left:12px;right:12px;justify-items:stretch}
 <!-- ===== Barra do wireframe ===== -->
 <div class="wf" role="toolbar" aria-label="Controles do wireframe">
   <div class="wg" id="wSec"><span>Seção</span>
-    <button data-s="appearance">Aparência</button><button data-s="account">Conta</button><button data-s="workspace">Workspace</button><button data-s="skills">Skills</button><button data-s="mcps">MCPs</button><button data-s="clis">CLIs</button>
+    <button data-s="appearance">Aparência</button><button data-s="account">Conta</button><button data-s="workspace">Workspace</button><button data-s="skills">Skills</button><button data-s="models">Modelos de IA</button><button data-s="mcps">MCPs</button><button data-s="clis">CLIs</button>
   </div>
   <div class="wg" id="wState"><span>Estado</span>
     <button data-st="ok">Normal</button><button data-st="empty">Vazio</button><button data-st="load">Carregando</button><button data-st="err">Erro</button>
@@ -385,10 +385,14 @@ const TEAMS=[['dev','Time Dev',200],['design','Time Design',300]];
 const AGENTS=[['renato','Renato',20],['yardie','Yardie',200],['revisor','Revisor',100]];
 
 /* ---------- estado ---------- */
+const PROVS=[
+ {id:'p1',n:'Claude API',kind:'Anthropic (API)',host:'api.anthropic.com',uses:['agentes','decisão'],ag:3},
+ {id:'p2',n:'DeepSeek',kind:'Compatível com Anthropic',host:'api.deepseek.com',model:'deepseek-flash',uses:['agentes','decisão'],ag:1},
+ {id:'p3',n:'Jev',kind:'Jev (TypeSafe)',host:'api.typesafe.ai',uses:['decisão'],ag:0}];
 const S={sec:'appearance',st:'ok',owner:true,theme:'dark',vp:'desktop',m:'section',forced:null,edit:null,dirty:false};
 const SECS=[
  {g:'Pessoal',items:[['appearance','◐','Aparência'],['account','☺','Conta']]},
- {g:'Workspace',items:[['workspace','▣','Geral'],['skills','✦','Skills']]},
+ {g:'Workspace',items:[['workspace','▣','Geral'],['skills','✦','Skills'],['models','◇','Modelos de IA']]},
  {g:'Conexões',items:[['mcps','🔌','MCPs'],['clis','›_','CLIs']]}];
 const LABEL=Object.fromEntries(SECS.flatMap(g=>g.items.map(i=>[i[0],i[2]])));
 
@@ -453,7 +457,29 @@ function secClis(){return listSection({title:'CLIs',desc:'Ferramentas de linha d
  emptyHtml:emptyBox('›_','Nenhuma CLI ainda','Uma CLI (gh, aws, vercel…) fica autenticada com credenciais guardadas aqui; o agente a usa pelo Bash sem ver os segredos.','Peça ao dono do workspace para cadastrar a primeira CLI.','＋ Nova CLI'),
  foot:'As credenciais só entram no processo da própria CLI, quando ela roda — o Bash do agente nunca as vê.',
  row:c=>`<div class="lr${picked(c.id)}" role="listitem" tabindex="0" data-open="cli:${c.id}"><div class="c1"><span class="ico">›_</span><div class="m"><b>${esc(c.n)} <code>${c.cmd}</code></b><small>${esc(c.desc)}</small></div></div><div class="cc2">${c.inst==='yes'?'<span class="tag ok">instalada</span>':c.inst==='no'?'<span class="tag dan">não instalado</span>':'<span class="tag info">não verificada</span>'}${c.trusted?'<span class="tag ok">confiável</span>':''}</div><div class="cc3">${c.vars.length} ${c.vars.length===1?'variável':'variáveis'}</div><div class="cc4">${c.ag} <span class="cl">${c.ag===1?'agente':'agentes'}</span></div>${chev}</div>`})}
-const RENDER={appearance:secAppearance,account:secAccount,workspace:secWorkspace,skills:secSkills,mcps:secMcps,clis:secClis};
+function secModels(){
+ const usage=`<div class="gt">Quem usa</div><div class="grp">
+  <div class="srow"><div class="l"><b>Agentes</b><small>Provedor padrão. Cada agente pode escolher outro no próprio perfil.</small></div><div class="ctl"><select class="in" ${S.owner?'':'disabled'}><option>Login do Claude no computador</option><option>Claude API</option><option>DeepSeek</option></select></div></div>
+  <div class="srow"><div class="l"><b>Decisões entre agentes</b><small>Escolhe quem fala em seguida e quando a conversa acabou. Se falhar, valem as regras.</small></div><div class="ctl"><span class="val">Jev</span><button class="btn sec2 sm own" data-open="dec:dec">Configurar</button></div></div></div>
+  <div class="gt">Provedores</div>`;
+ const html=listSection({title:'Modelos de IA',desc:'Provedores que a organização usa e quem usa cada um.',btn:'Novo provedor',items:S.st==='empty'?[]:PROVS,
+ cols:'minmax(0,2fr) minmax(0,1.5fr) 64px 14px',head:['Provedor','Serve para','Agentes'],ownTxt:'Só o dono do workspace cadastra e edita provedores.',errTxt:'Não foi possível carregar os provedores.',
+ emptyHtml:emptyBox('◇','Nenhum provedor ainda','Os agentes usam o login do Claude no computador. Cadastre um provedor para usar chave de API, outra assinatura ou outro modelo.','Peça ao dono do workspace para cadastrar o primeiro provedor.','＋ Novo provedor'),
+ foot:'As chaves ficam cifradas no servidor e nunca voltam para o navegador.',
+ row:p=>`<div class="lr${picked(p.id)}" role="listitem" tabindex="0" data-open="prov:${p.id}"><div class="c1"><span class="ico">◇</span><div class="m"><b>${esc(p.n)}</b><small>${esc(p.kind)}${p.model?' · '+esc(p.model):''}</small></div></div><div class="cc2">${p.uses.map(u=>`<span class="tag n">${u}</span>`).join('')}</div><div class="cc4">${p.ag} <span class="cl">${p.ag===1?'agente':'agentes'}</span></div>${chev}</div>`});
+ return S.st==='load'||S.st==='err'?html:html.replace(/(<div class="tbl"|<div class="empty)/,usage+'$1')}
+function provForm(p){const x=p||{kind:''};
+ return`<div class="fg" data-form="prov"><label class="f">Tipo<select class="in" ${p?'disabled':''}><option>Anthropic (API)</option><option>Assinatura do Claude</option><option>DeepSeek</option><option>OpenRouter</option><option>Compatível com Anthropic</option><option>Compatível com OpenAI</option><option>Jev (TypeSafe)</option></select><span class="hint">Serve para agentes e decisões.</span></label>
+ <label class="f">Nome<input class="in" value="${esc(x.n||'')}"></label>
+ <div class="f">Chave${secretField(!!p,'chave do provedor')}<span class="hint">Fica cifrada no servidor.</span></div>
+ ${p&&!x.model?'':`<label class="f">Endereço<input class="in mono" value="${x.host?'https://'+x.host+'/anthropic':''}"><span class="hint">Trocar o endereço pede a chave de novo.</span></label>`}
+ <label class="f">Modelo padrão<input class="in mono" value="${esc(x.model||'')}"></label>
+ <div class="swrow"><button class="btn sec2 sm" type="button" onclick="toast('✓ Respondeu em 640 ms')">Testar conexão</button></div></div>`}
+function decForm(){return`<div class="fg" data-form="dec"><label class="f">Quem decide<select class="in"><option>Padrão do servidor</option><option>Só regras (rodízio)</option><option>Claude API</option><option>DeepSeek</option><option selected>Jev</option></select></label>
+ <label class="f">Modelo<input class="in mono" placeholder="jev-latest"></label>
+ <label class="f">Confiança mínima<input class="in" value="0.6"><span class="hint">Abaixo disso valem as regras.</span></label>
+ <label class="f">Tempo limite (ms)<input class="in" value="4000"></label></div>`}
+const RENDER={models:secModels,appearance:secAppearance,account:secAccount,workspace:secWorkspace,skills:secSkills,mcps:secMcps,clis:secClis};
 
 /* ---------- formulários (painel e modal) ---------- */
 const kv=(n,set)=>`<div class="kv"><input class="in mono" value="${esc(n)}" placeholder="NOME" aria-label="Nome da variável"><div class="secret">${set?'<span class="sec-set">•••• definido</span><button class="btn sec2 sm" data-act="swap" aria-label="Trocar valor de '+esc(n)+'">Trocar</button>':'<input class="in" type="password" placeholder="valor secreto" aria-label="Valor secreto">'}</div><button class="icon-btn" data-act="rmkv" aria-label="Remover variável">✕</button></div>`;
@@ -501,15 +527,15 @@ function banner(kind,x){
   return`<div class="strip warn" style="margin-bottom:14px">⚠ <span class="sp">${t}</span><button class="btn sec2 sm own" data-reconn="${x.id}">${x.status==='exp'?'Reconectar':'Conectar'}</button></div>`}
  if(kind==='cli'&&x.inst==='no')return`<div class="strip warn" style="margin-bottom:14px">⚠ <span class="sp"><code>${x.cmd}</code> não está instalado no computador. Os agentes ligados a esta CLI não conseguem rodá-la.</span></div>`;
  return''}
-const dangerTxt={mcp:['Excluir MCP',x=>`Remove do cadastro e desliga em ${x.ag} ${x.ag===1?'agente':'agentes'}.`],cli:['Excluir CLI',x=>'Remove do cadastro e das credenciais guardadas.'],skill:['Excluir skill',x=>`Remove do cadastro e tira a skill de ${x.ag} ${x.ag===1?'agente':'agentes'}.`]};
+const dangerTxt={prov:['Excluir provedor',x=>`Quem usa volta ao padrão: ${x.ag} ${x.ag===1?'agente':'agentes'}.`],mcp:['Excluir MCP',x=>`Remove do cadastro e desliga em ${x.ag} ${x.ag===1?'agente':'agentes'}.`],cli:['Excluir CLI',x=>'Remove do cadastro e das credenciais guardadas.'],skill:['Excluir skill',x=>`Remove do cadastro e tira a skill de ${x.ag} ${x.ag===1?'agente':'agentes'}.`]};
 function openEdit(kind,id){
- const x=({mcp:MCPS,cli:CLIS,skill:SKILLS}[kind]).find(v=>v.id===id);if(!x)return;
+ const x=({mcp:MCPS,cli:CLIS,skill:SKILLS,prov:PROVS,dec:[{id:'dec',n:'Decisões entre agentes'}]}[kind]).find(v=>v.id===id);if(!x)return;
  S.edit={kind,id};S.dirty=false;
  $('#eTitle').textContent=x.n;
- const form={mcp:mcpForm,cli:cliForm,skill:skillForm}[kind](x);
- const [dt,dd]=dangerTxt[kind];
+ const form={mcp:mcpForm,cli:cliForm,skill:skillForm,prov:provForm,dec:decForm}[kind](x);
+ const [dt,dd]=dangerTxt[kind]||['',()=>''];
  $('#eBody').innerHTML=`${S.owner?'':'<div class="strip warn" style="margin-bottom:14px" role="note">🔒 <span class="sp">Somente leitura. Só o dono do workspace edita.</span></div>'}${banner(kind,x)}<fieldset ${S.owner?'':'disabled'}>${form}</fieldset>
- <div class="danger own"><b>${dt}</b><p>${dd(x)}</p><button class="btn dan" data-act="del" data-n="${esc(x.n)}">Excluir ${esc(x.n)}</button></div>`;
+ ${dt?`<div class="danger own"><b>${dt}</b><p>${dd(x)}</p><button class="btn dan" data-act="del" data-n="${esc(x.n)}">Excluir ${esc(x.n)}</button></div>`:''}`;
  $('#eFoot').innerHTML=S.owner?`<button class="btn pri" id="eSave" disabled>Salvar</button><button class="btn ghost" id="eDiscard" disabled>Descartar</button>`:`<button class="btn sec2" data-close-edit>Fechar</button>`;
  app.dataset.edit='true';render(true);$('#eBody').scrollTop=0}
 function closeEdit(force){
@@ -519,8 +545,8 @@ const markDirty=()=>{if(!S.edit||!S.owner)return;S.dirty=true;$('#eSave')&&($('#
 
 /* ---------- criação (modal) ---------- */
 let newKind=null;
-function openNew(kind){newKind=kind||({skills:'skill',mcps:'mcp',clis:'cli'}[S.sec]);if(!newKind||!S.owner)return;
- const T={mcp:['Novo MCP','Criar MCP',mcpForm],cli:['Nova CLI','Criar CLI',cliForm],skill:['Nova skill','Criar skill',skillForm]}[newKind];
+function openNew(kind){newKind=kind||({skills:'skill',models:'prov',mcps:'mcp',clis:'cli'}[S.sec]);if(!newKind||!S.owner)return;
+ const T={prov:['Novo provedor','Criar provedor',provForm],mcp:['Novo MCP','Criar MCP',mcpForm],cli:['Nova CLI','Criar CLI',cliForm],skill:['Nova skill','Criar skill',skillForm]}[newKind];
  $('#mNewT').textContent=T[0];$('#mNewOk').textContent=T[1];$('#mNewBody').innerHTML=T[2](null);openM('mNew')}
 const openM=id=>{const m=$('#'+id);m.classList.add('show');setTimeout(()=>{const f=m.querySelector('input,textarea,button.btn.pri');f&&f.focus()},50)};
 const closeM=m=>m.classList.remove('show');

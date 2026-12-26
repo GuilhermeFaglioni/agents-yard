@@ -270,6 +270,18 @@ Ordem sugerida: **F1 → F2 → F3 → F4 → F5** (F1 destrava as demais).
 - **Tokens e movimento:** só `--ay-*` (o wireframe usa os nomes curtos mapeados no cabeçalho do CSS); entrada da seção (fade+sobe 8px), painel desliza 28px, item ativo "cresce", `prefers-reduced-motion` respeitado; alvos ≥ 28px.
 - **Wireframe:** barra no topo com **Seção · Estado (Normal/Vazio/Carregando/Erro) · Perfil (Dono/Membro) · Tela (Desktop/Mobile lista/Mobile seção) · Tema · Lateral recolhida · painel e modal de exemplo**; aceita atalho por hash (ver tabela §2).
 
+## Configurações → Modelos de IA (passo 15 · 02, wireframe `08`)
+
+- **Onde:** grupo Workspace, depois de Skills (`/settings?tab=models`). Ação primária: **＋ Novo provedor** (só dono).
+- **Quem usa:** duas linhas. **Agentes** = seleção do provedor padrão, salva ao escolher (como o fuso). **Decisões entre
+  agentes** = resumo + **Configurar**, que abre o painel (quem decide, modelo, confiança mínima, tempo limite, testar).
+- **Provedores:** tabela Provedor · Serve para · Agentes. Criar = modal; editar = painel. O tipo não muda depois de
+  criado. Chave sempre "•••• definido" + **Trocar**; trocar o endereço pede a chave de novo. **Testar conexão** mostra o
+  motivo que o provedor deu. Excluir avisa quantos agentes voltam ao padrão.
+- **Vazio:** explica que os agentes usam o login do Claude no computador. **Membro:** vê tudo, sem editar.
+- **Agente:** nas telas de criar e configurar, o campo **Provedor** fica antes do modelo. Com provedor compatível, o
+  modelo vira texto livre; seguindo um padrão compatível, o modelo vem do provedor e o campo fica desativado.
+
 ## Configurações — redesenho (desvios aceitos do wireframe 08)
 
 - **Membros sem papel:** a lista de membros mostra avatar + nome (e "você" no membro atual); a API não expõe papel por membro, então o wireframe com papel/tag por linha não se aplica.
