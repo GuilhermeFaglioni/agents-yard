@@ -53,7 +53,7 @@ for alvo in mac:darwin:arm64 mac:darwin:amd64 linux:linux:arm64 linux:linux:amd6
     echo 'O pacote contém caminho pessoal ou source map.'
     exit 1
   fi
-  COPYFILE_DISABLE=1 tar -C "$pasta" --uid 0 --gid 0 --uname '' --gname '' -czf "$destino/agents-yard-$so-$arq.tar.gz" .
+  COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$pasta" --uid 0 --gid 0 --uname '' --gname '' -czf "$destino/agents-yard-$so-$arq.tar.gz" .
 done
 cp "$comum/VERSAO" "$comum/instalar.sh" "$destino/"
 (cd "$destino" && shasum -a 256 agents-yard-*.tar.gz >SHA256SUMS)
