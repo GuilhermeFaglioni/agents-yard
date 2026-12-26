@@ -170,7 +170,7 @@ RestartSec=5
 WantedBy=default.target
 UNIDADE
     # Sem isto o runner só roda enquanto a pessoa está com sessão aberta.
-    loginctl enable-linger "$(id -un)" >/dev/null 2>&1 ||
+    [ -e "/var/lib/systemd/linger/$(id -un)" ] || loginctl enable-linger "$(id -un)" >/dev/null 2>&1 ||
       echo 'Aviso: os agentes só vão funcionar com a sua sessão aberta. Para mudar: sudo loginctl enable-linger "$USER"'
   fi
 }
