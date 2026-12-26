@@ -4,6 +4,7 @@ import type {
   BrainEvent,
   BrainTurnWire,
 } from '@agents-yard/protocol';
+import type { AttachmentDTO } from './attachments';
 import type { TurnCtx } from './gateway/gateway';
 import type { JobQueue } from './queue';
 
@@ -446,6 +447,8 @@ export type MessageDTO = {
       }
     | { kind: 'system' };
   runId: string | null;
+  /** Imagens e PDFs da mensagem (passo 15 · 03); ausente quando não há. */
+  attachments?: AttachmentDTO[];
 };
 export type RunDTO = {
   id: string;

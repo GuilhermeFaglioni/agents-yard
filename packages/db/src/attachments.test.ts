@@ -1,5 +1,6 @@
 import { expect, it } from 'bun:test';
 import { sql } from 'drizzle-orm';
+import { messageAttachments } from './schema';
 import { createTestDb } from './testing';
 
 // Passo 15 · 03 (docs/specs/passo-15/03-logo-e-anexos.md), R3
@@ -37,8 +38,7 @@ it('A2: anexo segue a mensagem e só pessoa manda mensagem sem texto', async () 
     expect(await failed(add('a2', 0, 'image/png'))).toBe(true);
     expect(await failed(add('a3', 1, 'video/mp4'))).toBe(true);
     await db.execute(sql`delete from messages where id = 'g1'`);
-    const rows = await db.execute(sql`select id from message_attachments`);
-    expect(rows.rows).toEqual([]);
+    expect(await db.select().from(messageAttachments)).toEqual([]);
   } finally {
     await db.$client.close();
   }

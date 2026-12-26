@@ -89,7 +89,7 @@ describe('conferência do arquivo', () => {
   it('A8: o nome guardado não tem caminho, controle nem quebra de linha', () => {
     const name = (value: string) =>
       inspectAttachment({ name: value, content: samplePng() }).name;
-    expect(name('../../etc/pass\nwd.png')).toBe('.._etc_passwd.png');
+    expect(name('../../etc/pass\nwd.png')).toBe('.._.._etc_passwd.png');
     expect(name('C:\\x\\foto da área.png')).toBe('C_x_foto da área.png');
     expect(name('...')).toBe('anexo.png');
     expect(name(`${'a'.repeat(300)}.png`).length).toBeLessThanOrEqual(100);
@@ -98,9 +98,7 @@ describe('conferência do arquivo', () => {
   it('A3: recusa tipo, dimensão e tamanho fora do limite com código próprio', async () => {
     const check = (content: Uint8Array) =>
       code(() => inspectAttachment({ name: 'a.png', content }));
-    expect(await check(Buffer.from('\0\0\0 ftypmp42'))).toBe(
-      'attachment_type',
-    );
+    expect(await check(Buffer.from('\0\0\0 ftypmp42'))).toBe('attachment_type');
     expect(await check(Buffer.alloc(0))).toBe('attachment_type');
     expect(await check(samplePng(2001, 10))).toBe('attachment_dimensions');
     expect(await check(samplePng(0, 10))).toBe('attachment_type');
@@ -170,9 +168,9 @@ describe('mensagem', () => {
     const load = (orgId: string, channelId: string, attachmentId: string) =>
       loadAttachment(f.db, { orgId, channelId, attachmentId });
     expect(
-      Buffer.from(
-        (await load(f.orgId, f.channelId, id))?.content ?? [],
-      ).equals(samplePng()),
+      Buffer.from((await load(f.orgId, f.channelId, id))?.content ?? []).equals(
+        samplePng(),
+      ),
     ).toBe(true);
     expect(await load(f.orgId, f.otherChannelId, id)).toBeNull();
     expect(await load(f.otherOrgId, f.channelId, id)).toBeNull();

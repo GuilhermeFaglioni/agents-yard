@@ -1,5 +1,11 @@
 import { newId, schema } from '@agents-yard/db';
 import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import {
+  type AttachmentUpload,
+  attachmentNote,
+  insertAttachments,
+  inspectAttachments,
+} from './attachments';
 import { getUnreadCount } from './channels';
 import { loadMessage, loadRun } from './dto';
 import { type EngineDeps, EngineError, type EngineEvent } from './types';
@@ -15,9 +21,11 @@ export function createPostMessage({
     author: { kind: 'member'; memberId: string };
     body: string;
     clientId?: string;
+    attachments?: AttachmentUpload[];
   }) {
     const body = input.body.trim();
-    if (!body || body.length > 20000)
+    const files = inspectAttachments(input.attachments ?? []);
+    if ((!body && !files.length) || body.length > 20000)
       throw new EngineError('ValidationError', 'Message body is invalid');
     if (
       input.clientId !== undefined &&
@@ -107,6 +115,7 @@ export function createPostMessage({
           dmAuthor: null,
         };
       }
+      await insertAttachments(tx, id, files);
       const mentionHandles = [
         ...new Set(
           [
@@ -307,7 +316,9 @@ export function createPostMessage({
             kind: 'dm',
             channelId: input.channelId,
             from: { kind: 'member', ...result.dmAuthor },
-            preview: Array.from(body).slice(0, 160).join(''),
+            preview: Array.from(`${body}${attachmentNote(files)}`.trim())
+              .slice(0, 160)
+              .join(''),
           });
     }
     for (const ev of emitted) await events.publish(ev);

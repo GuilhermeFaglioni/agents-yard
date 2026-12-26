@@ -16,7 +16,10 @@ import (
 	"github.com/coder/websocket"
 )
 
-const protocolVersion = 12
+const protocolVersion = 13
+
+// maxFrameBytes cobre 15 MB de anexos em base64 mais o resto do turno (passo 15 · 03).
+const maxFrameBytes = 32 << 20
 const runnerVersion = "dev"
 
 func mustJSON(value any) []byte {
@@ -189,7 +192,7 @@ func dialAndHandshake(ctx context.Context, address, token string, claude executo
 	if err != nil {
 		return nil, fmt.Errorf("dial runner server: %w", err)
 	}
-	conn.SetReadLimit(16 << 20)
+	conn.SetReadLimit(maxFrameBytes)
 	hello := helloFrame{
 		Type: "hello", Token: token, ProtocolVersion: protocolVersion,
 		OS: runtime.GOOS, Arch: runtime.GOARCH, RunnerVersion: runnerVersion,
@@ -318,7 +321,7 @@ func runConnection(ctx context.Context, conn *websocket.Conn) error {
 }
 
 func runConnectionWithPingInterval(ctx context.Context, conn *websocket.Conn, pingInterval time.Duration) error {
-	conn.SetReadLimit(16 << 20)
+	conn.SetReadLimit(maxFrameBytes)
 	writer := &protocolWriter{conn: conn}
 	connectionCtx, cancelConnection := context.WithCancel(ctx)
 	defer cancelConnection()

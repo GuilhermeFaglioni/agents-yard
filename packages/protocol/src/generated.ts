@@ -94,7 +94,7 @@ export type FsRoot =
 export interface Hello {
   type: "hello";
   token: string;
-  protocolVersion: 12;
+  protocolVersion: 13;
   os: string;
   arch: string;
   runnerVersion: string;
@@ -128,7 +128,7 @@ export interface CapabilitiesUpdated {
 }
 export interface Welcome {
   type: "welcome";
-  protocolVersion: 12;
+  protocolVersion: 13;
   machineId: string;
 }
 export interface Ping {
@@ -178,6 +178,7 @@ export interface BrainTurnWire {
     cliCommands: string[];
   };
   provider?: ModelProviderWire;
+  attachments?: AttachmentWire[];
   turnSeq?: number;
   rules?: RuleWire[];
   followUp: FollowUpWire;
@@ -220,6 +221,13 @@ export interface ModelProviderWire {
   key?: string;
   baseUrl?: string;
   model?: string;
+}
+export interface AttachmentWire {
+  id: string;
+  name: string;
+  mediaType: "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "application/pdf";
+  contentBase64: string;
+  inline: boolean;
 }
 export interface RuleWire {
   id: string;
