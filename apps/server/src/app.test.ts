@@ -314,6 +314,34 @@ it('A6: origem e campos inválidos são recusados sem revelar código ou senha',
   expect(await db.select().from(schema.members)).toHaveLength(0);
 });
 
+it('A7: signup público e pedido HTTP de reset continuam recusados', async () => {
+  const { app, db } = await fixture();
+  const signup = await app.request('/api/auth/sign-up/email', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      origin: 'http://localhost:3000',
+    },
+    body: JSON.stringify({
+      name: 'Bloqueada',
+      email: 'bloqueada@example.com',
+      password: 'senha-segura-para-teste',
+    }),
+  });
+  expect(signup.status).toBe(400);
+
+  const reset = await app.request('/api/auth/request-password-reset', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      origin: 'http://localhost:3000',
+    },
+    body: JSON.stringify({ email: 'bloqueada@example.com' }),
+  });
+  expect(reset.status).toBe(400);
+  expect(await db.select().from(schema.user)).toHaveLength(0);
+});
+
 async function fixture(
   cliCheck?: (
     machineId: string,
