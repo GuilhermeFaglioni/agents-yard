@@ -1409,3 +1409,49 @@ func TestEffortComesFromTurnAgentAndNilOmitsFlag(t *testing.T) {
 		t.Fatalf("A3: null effort must omit --effort despite CLAUDE_EFFORT, got %q", args)
 	}
 }
+
+// Passo 15 · 06: as pastas de segredos e cópias da instalação ficam fora do alcance dos agentes.
+func TestSandboxDeniesConfiguredPaths(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "config")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RUNNER_HOME", t.TempDir())
+	t.Setenv("RUNNER_DENY_READ", link+":/ainda/nao/existe")
+	path, err := createSandboxSettingsFile("org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(path)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Sandbox struct {
+			Filesystem struct {
+				DenyRead []string `json:"denyRead"`
+			} `json:"filesystem"`
+		} `json:"sandbox"`
+	}
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{link, resolved, "/ainda/nao/existe"} {
+		if !slices.Contains(settings.Sandbox.Filesystem.DenyRead, want) {
+			t.Errorf("denyRead sem %q: %v", want, settings.Sandbox.Filesystem.DenyRead)
+		}
+	}
+	for _, invalid := range []string{"relativo/config", "/com/*/glob"} {
+		t.Setenv("RUNNER_DENY_READ", invalid)
+		if path, err := createSandboxSettingsFile("org"); err == nil {
+			os.Remove(path)
+			t.Errorf("RUNNER_DENY_READ=%q deveria falhar fechado", invalid)
+		}
+	}
+}
