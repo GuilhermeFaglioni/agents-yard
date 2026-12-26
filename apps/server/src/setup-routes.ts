@@ -95,7 +95,12 @@ export function createSetupRoutes(deps: SetupRouteDeps) {
         'already_done',
         'O cadastro inicial já foi concluído.',
       );
-    const body = await c.req.json().catch(() => null);
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return errorResponse(c, 422, 'invalid', 'Os dados informados são inválidos.');
+    }
     const code =
       typeof body === 'object' && body !== null && 'code' in body
         ? body.code
