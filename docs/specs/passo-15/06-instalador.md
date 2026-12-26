@@ -1,0 +1,74 @@
+# Passo 15 · 06 — Instalador por link, sem acesso ao código
+
+## Objetivo
+
+Uma pessoa cola uma frase com um link no Claude Code (ou em outro agente de terminal) e termina com o Agents Yard
+rodando no próprio computador, sem acesso ao repositório. Também dá para instalar sem IA, com um comando.
+
+> Instale o Agents Yard no meu computador seguindo as instruções de
+> https://raw.githubusercontent.com/GuilhermeFaglioni/agents-yard-instalador/main/INSTALAR.md
+
+## Decisões
+
+- **Repositório público só do instalador** (`agents-yard-instalador`): README, `INSTALAR.md`, `instalar.sh`, a
+  licença e os pacotes nas *releases*. O conteúdo nasce em `instalador/publico/`, neste repositório; o público é cópia.
+- **O pacote tem o servidor minificado, a web já gerada, as migrações, o runner compilado e o comando.** Sem
+  *source map*, sem fonte TypeScript ou Go, sem caminho da máquina que gerou. Minificado não é secreto: parte da
+  lógica pode ser extraída, e o dono aceitou isso.
+- **Licença:** uso liberado, inclusive no trabalho; revenda e redistribuição proibidas. Os avisos das bibliotecas de
+  terceiros vão no pacote.
+- **Sem registro de imagens próprio.** O computador monta a imagem do servidor a partir do pacote, sobre a imagem
+  oficial do Bun fixada por digest. Nada do pacote é montado por pasta, então funciona com Docker Desktop, OrbStack e
+  Docker do Linux.
+- **Runner fora do container**, com o usuário da pessoa, para usar o Claude Code que ela já tem. Serviço `launchd` no
+  Mac e `systemd --user` no Linux e no WSL.
+- **Tudo em `~/agents-yard`** (pasta visível: o Docker instalado por snap não lê pasta oculta). O comando fica em
+  `~/.local/bin/agents-yard`.
+- **Só neste computador:** o servidor escuta em `127.0.0.1`, na primeira porta livre a partir de 3210. Publicar na
+  internet é um passo à parte (`agents-yard endereco https://…`), com o túnel por conta da pessoa.
+- **WhatsApp já ligado:** a imagem oficial do whatsmiau é baixada pela pessoa e a tela pede só o pareamento. Falha
+  nele não impede a instalação. `AGENTS_YARD_SEM_WHATSAPP=1` desliga.
+- **A conta é criada na tela** (spec 05). O instalador nunca pede nem gera senha de pessoa.
+- **Atualização é manual** (`agents-yard atualizar`): copia o banco, migra, troca e volta sozinha se falhar.
+
+## Fora de escopo
+
+Windows sem WSL, instalação sem Docker, atualização automática, assinatura da Apple, vários espaços por computador.
+
+## Requisitos
+
+- R1 (pacote): `instalador/empacotar.sh <versão>` gera quatro pacotes (`mac` e `linux`, `arm64` e `amd64`) e
+  `SHA256SUMS`; recusa a geração se achar source map, fonte, ou o caminho pessoal de quem gerou.
+- R2 (instalar): `instalar.sh` confere sistema, Docker, Compose, Claude Code e utilitários **antes de mudar
+  qualquer coisa**; lista de uma vez tudo o que falta e sai com 2. Não instala programa nem usa `sudo`.
+- R3 (instalar): baixa por HTTPS, confere o SHA-256, e só então extrai. Soma errada ou ausente para tudo.
+- R4 (instalar): gera os segredos em `config/app.env` (0600), monta a imagem, sobe o banco, migra, sobe o servidor,
+  espera `/api/health` com a versão certa, liga o runner e mostra o link de cadastro. Rodar de novo conserta ou
+  atualiza sem trocar segredos nem perder dados.
+- R5 (runner): espera o cadastro terminar antes de conectar, para o Yardie ficar disponível em segundos.
+- R6 (comando): `status`, `abrir`, `iniciar`, `parar`, `logs`, `atualizar`, `nova-senha`, `endereco`, `navegador`,
+  `desinstalar`. `desinstalar` preserva os dados; apagar tudo exige `--apagar-dados` e digitar `apagar`.
+- R7 (atualizar): copia o banco antes de migrar; falha em qualquer ponto depois volta a versão e o banco e religa o
+  runner. Guarda as 5 últimas cópias e a versão anterior. Duas execuções ao mesmo tempo: a segunda recusa.
+- R8 (`INSTALAR.md`): diz ao agente para conferir a máquina, explicar e pedir permissão antes de instalar programas,
+  ler o script antes de rodar, nunca pedir senha ou token no chat, e como testar e resolver as falhas comuns.
+- R9 (web): a tela "O WhatsApp ainda não está ligado" explica como ligar pelo comando.
+- R10: os scripts rodam no bash 3.2 do macOS.
+
+## Critérios de aceite
+
+- A1. O pacote tem só os arquivos esperados e nenhum caminho pessoal, source map ou fonte. (R1)
+- A2. Requisitos ausentes: lista completa, saída 2, nada criado. (R2)
+- A3. Pacote adulterado ou sem soma não é extraído. (R3)
+- A4. Instalação limpa em Mac e em Linux: página, cadastro, login e runner conectado. (R4, R5)
+- A5. Rodar de novo mantém `app.env` e os dados. (R4)
+- A6. Atualização boa mantém os dados; versão que não sobe e migração que falha voltam à anterior, com o banco de
+  antes. (R7)
+- A7. Reiniciar a máquina Linux traz tudo de volta. (R4)
+- A8. `parar`, `iniciar`, `status`, `nova-senha`, `desinstalar` e reinstalar com os dados preservados. (R6)
+- A9. Todos os scripts passam em `bash -n` com o bash 3.2. (R10)
+
+## Pontos de teste
+
+`instalador/instalador.test.ts` roda os scripts com Docker, Claude, `curl` e gerenciador de serviços falsos (A1 a A3,
+A5, A6, A8, A9). A4 a A8 de verdade, à mão, neste Mac e numa máquina Ubuntu limpa.
