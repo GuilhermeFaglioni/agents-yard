@@ -79,6 +79,7 @@ case "$*" in
   *"count(*) from agent_runs"*) echo 0 ;;
   *"count(*) from machines"*) echo 1 ;;
   *migrar.js*) touch "$ESTADO/volume"; [ "$AY_VERSAO" != "$(cat "$ESTADO/migracao-ruim" 2>/dev/null)" ] || { echo estragado >"$ESTADO/dados"; exit 1; }; echo "migrado $AY_VERSAO" >"$ESTADO/dados" ;;
+  *vapid.js*) printf 'VAPID_PUBLIC_KEY=pub\\nVAPID_PRIVATE_KEY=priv\\nVAPID_SUBJECT=x\\n' ;;
   *link-cadastro*) echo "http://localhost:3210/setup#code=abc" ;;
   *link-senha*) echo "http://localhost:3210/reset-password#code=xyz" ;;
   *"up -d postgres server"*) [ "$AY_VERSAO" = "$(cat "$ESTADO/nao-sobe" 2>/dev/null)" ] || echo "$AY_VERSAO" >"$ESTADO/no-ar" ;;
@@ -187,6 +188,7 @@ it('A4: instala em pasta com espaço, protege os segredos e mostra o link de cad
   expect(statSync(join(raiz, 'config/.env.runner')).mode & 0o777).toBe(0o600);
   expect(env()).toMatch(/^SETUP_CODE=[0-9a-f]{48}$/m);
   expect(env()).toMatch(/^COMPOSE_PROFILES=whatsapp$/m);
+  expect(env()).toContain('VAPID_PUBLIC_KEY=pub\n');
   expect(env()).not.toContain('SENHA');
   const runner = readFileSync(join(raiz, 'config/.env.runner'), 'utf8');
   expect(runner).toContain(`RUNNER_DENY_READ=${raiz}/config:${raiz}/copias\n`);

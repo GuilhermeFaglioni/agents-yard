@@ -29,7 +29,9 @@ it('A13: instalador usa código de cadastro e aplicador preserva seed legado', (
     'runner_online',
   );
 
-  for (const path of [installerPath, applyPath]) {
+  expect(apply).toContain('/usr/local/bin/agents-yard');
+  const commandPath = new URL('../../../deploy/agents-yard', import.meta.url);
+  for (const path of [installerPath, applyPath, commandPath]) {
     expect(spawnSync('/bin/bash', ['-n', fileURLToPath(path)]).status).toBe(0);
   }
 });

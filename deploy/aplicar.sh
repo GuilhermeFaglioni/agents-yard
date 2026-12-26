@@ -164,6 +164,7 @@ echo "== no ar: $commit"
 set +e
 bash -n "$VERSAO_DIR/deploy/atualizar" && install -m 755 "$VERSAO_DIR/deploy/atualizar" "$RAIZ/bin/.atualizar" &&
   mv "$RAIZ/bin/.atualizar" "$RAIZ/bin/atualizar"
+install -m 755 "$VERSAO_DIR/deploy/agents-yard" /usr/local/bin/agents-yard
 systemctl enable --now agents-yard-atualizar.timer agents-yard-backup.timer
 ls -1t backups/antes-*.dump 2>/dev/null | tail -n +11 | xargs -r rm -f
 ls -1t releases | grep -vxe "$commit" -e "${anterior:-nenhuma}" | tail -n +2 | while read -r velha; do

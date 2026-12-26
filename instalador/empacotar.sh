@@ -17,7 +17,7 @@ cd "$FONTE"
 comum=$tmp/comum
 mkdir -p "$comum/servidor/apps/web"
 echo "$versao" >"$comum/VERSAO"
-for par in server:index migrar:migrar-cli conta:conta-cli; do
+for par in server:index migrar:migrar-cli conta:conta-cli vapid:push/vapid-cli; do
   bun build --minify --target=bun --outfile="$comum/servidor/${par%%:*}.js" "apps/server/src/${par#*:}.ts" >/dev/null
   # O bun grava em __dirname o caminho das bibliotecas na máquina que gerou.
   FONTE=$FONTE perl -pi -e 's/\Q$ENV{FONTE}\E/\/app/g' "$comum/servidor/${par%%:*}.js"

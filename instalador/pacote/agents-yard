@@ -278,6 +278,13 @@ aplicar() {
   passo 'montando a imagem (a primeira vez demora alguns minutos)'
   # O contexto vai por tar: não depende de o Docker enxergar esta pasta.
   tar -C "$RAIZ/versoes/$nova" -cf - Dockerfile servidor | docker build --quiet --tag "$(imagem "$nova")" - >/dev/null
+  if [ -z "$(conf VAPID_PUBLIC_KEY)" ]; then
+    local chaves
+    chaves=$(docker run --rm "$(imagem "$nova")" bun vapid.js </dev/null | grep -E '^VAPID_(PUBLIC|PRIVATE)_KEY=')
+    definir VAPID_PRIVATE_KEY "$(echo "$chaves" | sed -n 's/^VAPID_PRIVATE_KEY=//p')"
+    definir VAPID_SUBJECT 'mailto:admin@agents.yard'
+    definir VAPID_PUBLIC_KEY "$(echo "$chaves" | sed -n 's/^VAPID_PUBLIC_KEY=//p')"
+  fi
   passo 'subindo o banco'
   compose "$nova" pull --quiet postgres
   if [ -n "$anterior" ]; then
