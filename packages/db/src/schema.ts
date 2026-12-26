@@ -4,6 +4,7 @@ import {
   boolean,
   check,
   customType,
+  doublePrecision,
   foreignKey,
   index,
   integer,
@@ -262,9 +263,21 @@ export const agents = pgTable(
     runBudgetUsd: numeric('run_budget_usd'),
     budgetPausedAt: timestamp('budget_paused_at', { withTimezone: true }),
     budgetPausedScope: text('budget_paused_scope'),
+    /** Passo 15 · 02: `default` segue a org, `machine` usa o login do computador, `provider` usa o id. */
+    modelProviderMode: text('model_provider_mode').notNull().default('default'),
+    modelProviderId: text('model_provider_id'),
     createdAt: createdAt(),
   },
   (table) => [
+    foreignKey({
+      name: 'agents_model_provider_org_fk',
+      columns: [table.modelProviderId, table.orgId],
+      foreignColumns: [modelProviders.id, modelProviders.orgId],
+    }),
+    check(
+      'agents_model_provider_check',
+      sql`${table.modelProviderMode} in ('default', 'machine', 'provider') and (${table.modelProviderMode} = 'provider') = (${table.modelProviderId} is not null)`,
+    ),
     unique('agents_org_handle_unique').on(table.orgId, table.handle),
     foreignKey({
       name: 'agents_owner_member_org_fk',
@@ -386,6 +399,79 @@ export const teamMembers = pgTable(
   },
   (table) => [primaryKey({ columns: [table.teamId, table.agentId] })],
 );
+/** Passo 15 · 02: provedores de IA da org (chave cifrada com `SECRETS_KEY`). */
+export const modelProviders = pgTable(
+  'model_providers',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    kind: text('kind').notNull(),
+    baseUrl: text('base_url'),
+    model: text('model'),
+    keyCiphertext: text('key_ciphertext'),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('model_providers_org_name_unique').on(table.orgId, table.name),
+    unique('model_providers_id_org_unique').on(table.id, table.orgId),
+    check(
+      'model_providers_kind_check',
+      sql`${table.kind} in ('anthropic', 'claude_subscription', 'anthropic_compatible', 'openai_compatible', 'jev')`,
+    ),
+  ],
+);
+
+/** Passo 15 · 02: quem usa cada provedor; sem linha, vale o padrão (computador e ambiente). */
+export const modelSettings = pgTable(
+  'model_settings',
+  {
+    orgId: text('org_id')
+      .primaryKey()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    agentProviderId: text('agent_provider_id'),
+    decisionMode: text('decision_mode').notNull().default('env'),
+    decisionProviderId: text('decision_provider_id'),
+    decisionModel: text('decision_model'),
+    decisionMinConfidence: doublePrecision('decision_min_confidence')
+      .notNull()
+      .default(0.6),
+    decisionTimeoutMs: integer('decision_timeout_ms').notNull().default(4000),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    foreignKey({
+      name: 'model_settings_agent_provider_org_fk',
+      columns: [table.agentProviderId, table.orgId],
+      foreignColumns: [modelProviders.id, modelProviders.orgId],
+    }),
+    foreignKey({
+      name: 'model_settings_decision_provider_org_fk',
+      columns: [table.decisionProviderId, table.orgId],
+      foreignColumns: [modelProviders.id, modelProviders.orgId],
+    }),
+    check(
+      'model_settings_decision_check',
+      sql`${table.decisionMode} in ('env', 'rules', 'provider') and (${table.decisionMode} = 'provider') = (${table.decisionProviderId} is not null)`,
+    ),
+    check(
+      'model_settings_confidence_check',
+      sql`${table.decisionMinConfidence} between 0 and 1`,
+    ),
+    check(
+      'model_settings_timeout_check',
+      sql`${table.decisionTimeoutMs} between 500 and 60000`,
+    ),
+  ],
+);
+
 export const mcpServers = pgTable(
   'mcp_servers',
   {

@@ -37,6 +37,7 @@ import {
 import { roundUsd } from './costs';
 import { approvalDeliveryLine } from './gateway/gateway';
 import { discoverOAuth, refreshOAuthToken } from './mcp-oauth';
+import { resolveAgentProvider, resolveInferenceLayer } from './model-providers';
 import { nextRunHeartbeat } from './run-transition';
 import { buildScreenTurn, formatClock } from './screen';
 import { decryptSecret, encryptSecret } from './secrets';
@@ -1700,10 +1701,11 @@ async function commitTurn({
   // Rede fora da transação: nenhum lock de linha é segurado durante a chamada.
   const conversationInference =
     run.reason === 'conversation' && finalText.trim()
-      ? await inferConversationDecision(db, inference, {
-          runId,
-          replyBody: truncateReply(finalText.trim()),
-        })
+      ? await inferConversationDecision(
+          db,
+          await resolveInferenceLayer(db, run.orgId, inference),
+          { runId, replyBody: truncateReply(finalText.trim()) },
+        )
       : null;
   let closePublisher: (() => Promise<void>) | undefined;
   let cascadePublisher: (() => Promise<void>) | undefined;
@@ -2571,6 +2573,7 @@ export function createRunHandlers({
         trusted: tool.trusted,
       })),
     );
+    const agentProvider = await resolveAgentProvider(db, agent);
     const sessionPromptHash = createHash('sha256')
       .update(
         JSON.stringify({
@@ -2578,6 +2581,7 @@ export function createRunHandlers({
           tools,
           skills,
           connections: promptConnections,
+          ...(agentProvider?.ok ? { provider: agentProvider.identity } : {}),
         }),
       )
       .digest('hex');
@@ -3131,7 +3135,7 @@ export function createRunHandlers({
         id: agent.id,
         handle: agent.handle,
         name: agent.name,
-        model: agent.model,
+        model: agentProvider?.ok ? agentProvider.model : agent.model,
         effort: agent.effort as BrainTurn['agent']['effort'],
       },
       sessionKey: `${agent.id}:${run.channelId ?? `task:${run.taskId}`}`,
@@ -3180,6 +3184,7 @@ export function createRunHandlers({
       ...(Object.keys(env).length ? { env } : {}),
       ...(cliTools.length ? { cliTools } : {}),
       trustedTools,
+      ...(agentProvider?.ok ? { provider: agentProvider.provider } : {}),
       ...(devTeamSettings?.kind === 'dev' &&
       started.rootTaskId &&
       devTeamSettings.repoUrl &&
@@ -3242,7 +3247,14 @@ export function createRunHandlers({
     let sawDone = false;
     let doneSessionId: string | null = null;
     let observedSessionId: string | null = null;
-    let fail: Failure | undefined;
+    let fail: Failure | undefined =
+      agentProvider?.ok === false
+        ? {
+            code: 'provider_rejected',
+            message: 'Model provider key cannot be read',
+            retryable: false,
+          }
+        : undefined;
     let lastHeartbeatAt = now.getTime();
     const publish = async (ev: EngineEvent) => events.publish(ev);
     // Passo 12 · 20 (R1–R5): reserva da run e checagem dos limites antes do turno.

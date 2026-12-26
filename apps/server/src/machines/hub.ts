@@ -206,6 +206,7 @@ const brainErrorCodes = new Set([
   'invalid_repo_url',
   'invalid_git_request',
   'unsafe_git_path',
+  'provider_rejected',
   'unknown',
 ]);
 function validEvent(v: unknown): v is BrainEvent {
@@ -1637,6 +1638,7 @@ export function createMachineHub({
             ...(turn.verifyRoots ? { verifyRoots: turn.verifyRoots } : {}),
             ...(turn.cliTools ? { cliTools: turn.cliTools } : {}),
             ...(turn.trustedTools ? { trustedTools: turn.trustedTools } : {}),
+            ...(turn.provider ? { provider: turn.provider } : {}),
             browser: turn.browser ?? { enabled: false, domains: [] },
             desktop: turn.desktop ?? { enabled: false, apps: [] },
             toolToken,

@@ -1,6 +1,7 @@
 import {
   clamp,
   type InferenceAnswer,
+  InferenceHttpError,
   type InferenceProvider,
   type InferenceQuestion,
   scoreRange,
@@ -35,7 +36,8 @@ function fromJev(q: InferenceQuestion, raw: unknown): InferenceAnswer | null {
       ? (a.probabilities as Record<string, number>)
       : undefined;
   if (q.kind === 'choice') {
-    if (typeof a.choice !== 'string') return null;
+    if (typeof a.choice !== 'string' || !q.options.includes(a.choice))
+      return null;
     return {
       id: q.id,
       choice: a.choice,
@@ -86,8 +88,11 @@ export function createJevProvider(opts: {
             req.questions.map((q) => [q.id, toJevQuestion(q)]),
           ),
         }),
+        ...(req.timeoutMs
+          ? { signal: AbortSignal.timeout(req.timeoutMs) }
+          : {}),
       });
-      if (!res.ok) throw new Error(`jev http ${res.status}`);
+      if (!res.ok) throw await InferenceHttpError.from('jev', res);
       const json = (await res.json()) as { answers?: Record<string, unknown> };
       const answers: InferenceAnswer[] = [];
       for (const q of req.questions) {

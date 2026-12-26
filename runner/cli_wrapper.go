@@ -1004,6 +1004,9 @@ func cliWrapperMain(args []string) {
 }
 func collectTurnSecrets(turn brainTurnWire) []string {
 	values := []string{}
+	if turn.Provider != nil && turn.Provider.Key != "" {
+		values = append(values, turn.Provider.Key)
+	}
 	for _, env := range turn.Env {
 		for _, v := range env {
 			if v != "" {

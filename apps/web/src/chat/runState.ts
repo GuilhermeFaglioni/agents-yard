@@ -23,6 +23,12 @@ const texts: Record<RunErrorCode, Record<Lang, string>> = {
     'pt-BR': 'O limite do plano foi atingido.',
     'en-US': 'The plan limit was reached.',
   },
+  provider_rejected: {
+    'pt-BR':
+      'O provedor de IA recusou o pedido. Confira a chave, o crédito e o modelo em Configurações → Modelos de IA.',
+    'en-US':
+      'The AI provider refused the request. Check the key, credit and model in Settings → AI models.',
+  },
   session_lost: {
     'pt-BR': 'A sessão do agente foi perdida.',
     'en-US': "The agent's session was lost.",

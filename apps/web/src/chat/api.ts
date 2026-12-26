@@ -81,6 +81,9 @@ export type AgentInput = {
   description: string;
   instructions: string;
   model: string | null;
+  /** Passo 15 · 02 (ausente em servidor anterior = segue a organização). */
+  modelProviderMode?: 'default' | 'machine' | 'provider';
+  modelProviderId?: string | null;
   effort: Effort | null;
   /** GUI-27: o servidor aceita no POST; ausente = ferramentas padrão. */
   tools?: ToolName[];

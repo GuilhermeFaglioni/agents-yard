@@ -449,6 +449,13 @@
       "when": 1797801600000,
       "tag": "0069_whatsapp_inbox",
       "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1797802000000,
+      "tag": "0070_model_providers",
+      "breakpoints": true
     }
   ]
 }

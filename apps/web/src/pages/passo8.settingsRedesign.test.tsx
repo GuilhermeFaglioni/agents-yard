@@ -51,11 +51,11 @@ const view = (
   );
 
 describe('navegação lateral agrupada', () => {
-  it('tablist vertical com 7 abas em 3 grupos (Notificações no Pessoal, passo-12/16; Servidor MCP em Conexões, GUI-46) e sem controle segmentado', () => {
+  it('tablist vertical com 8 abas em 3 grupos (Modelos de IA no Workspace, passo-15/02; Notificações no Pessoal, passo-12/16; Servidor MCP em Conexões, GUI-46) e sem controle segmentado', () => {
     const { container } = view();
     const list = screen.getByRole('tablist');
     expect(list.getAttribute('aria-orientation')).toBe('vertical');
-    expect(within(list).getAllByRole('tab')).toHaveLength(7);
+    expect(within(list).getAllByRole('tab')).toHaveLength(8);
     for (const g of [
       'settingsGroupPersonal',
       'settingsGroupWorkspace',

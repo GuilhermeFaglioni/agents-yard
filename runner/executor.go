@@ -48,6 +48,7 @@ type brainTurnWire struct {
 	VerifyRoots     []string                     `json:"verifyRoots,omitempty"`
 	Browser         *browserTurnWire             `json:"browser,omitempty"`
 	Desktop         *desktopTurnWire             `json:"desktop,omitempty"`
+	Provider        *modelProviderWire           `json:"provider,omitempty"`
 }
 
 type mcpServerWire struct {
@@ -292,6 +293,7 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 		event.Output = redactSecretString(event.Output, secretValues)
 		event.Message = redactSecretString(event.Message, secretValues)
 		event.Name = redactSecretString(event.Name, secretValues)
+		event.Model = redactSecretString(event.Model, secretValues)
 		event.Input = redactSecretValue(event.Input, secretValues)
 		return originalEmit(event)
 	}
@@ -488,6 +490,11 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 		return failTurn("unknown", "could not create sandbox settings file", false)
 	}
 	defer os.Remove(sandboxSettingsPath)
+	if turn.Provider != nil {
+		if err := denyProviderEnv(sandboxSettingsPath); err != nil {
+			return failTurn("unknown", "could not protect provider credentials", false)
+		}
+	}
 	if isolated != nil {
 		if err := isolated.grant(systemPath, sandboxSettingsPath); err != nil {
 			return failTurn("unknown", "isolation unavailable: "+err.Error(), false)
@@ -556,7 +563,7 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 	}
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = workDir
-	cmd.Env = append(os.Environ(), "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1")
+	cmd.Env = append(providerEnv(os.Environ(), turn.Provider), "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1")
 	if strings.HasPrefix(turn.CWD, "orgs/") && strings.Contains(turn.CWD, "/teams/") {
 		parts := strings.Split(filepath.ToSlash(turn.CWD), "/")
 		if len(parts) >= 4 && parts[0] == "orgs" && parts[2] == "teams" {
@@ -752,6 +759,9 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 			case "system", "stream_event":
 				if typ == "system" {
 					_ = json.Unmarshal(row["model"], &modelName)
+					if refused := providerRetryRefused(turn.Provider, row); refused != nil {
+						return *refused
+					}
 				}
 				var sid string
 				_ = json.Unmarshal(row["session_id"], &sid)
@@ -803,7 +813,13 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 				}
 				_ = json.Unmarshal(row["usage"], &usage)
 				if errorResult {
-					classified := classifyCLIError(redactSecretString(finalText, secretValues), redactSecretString(stderr.String(), secretValues))
+					message := redactSecretString(finalText, secretValues)
+					details := redactSecretString(stderr.String(), secretValues)
+					if refused := classifyProviderError(turn.Provider, message, details); refused != nil {
+						resultError = refused
+						goto finished
+					}
+					classified := classifyCLIError(message, details)
 					resultError = &classified
 					goto finished
 				}
@@ -811,7 +827,8 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 				if resultModel := stringField(row["model"]); resultModel != "" {
 					model = resultModel
 				}
-				if err := emit(brainEvent{Type: "usage", Source: "plan", Model: model, InputTokens: usage.Input, OutputTokens: usage.Output, CacheReadTokens: usage.Read, CacheWriteTokens: usage.Write, CostUSD: 0, Partial: false}); err != nil {
+				source, cost := providerUsage(turn.Provider, row)
+				if err := emit(brainEvent{Type: "usage", Source: source, Model: model, InputTokens: usage.Input, OutputTokens: usage.Output, CacheReadTokens: usage.Read, CacheWriteTokens: usage.Write, CostUSD: cost, Partial: false}); err != nil {
 					return failTurn("canceled", "event delivery canceled", false)
 				}
 			case "assistant":
@@ -874,6 +891,11 @@ finished:
 	waitErr := waitProcess()
 	if resultError != nil {
 		return *resultError
+	}
+	if !hadResult {
+		if refused := classifyProviderError(turn.Provider, "", redactSecretString(stderr.String(), secretValues)); refused != nil {
+			return *refused
+		}
 	}
 	if waitErr != nil && !hadResult {
 		return failTurn("crashed", "Claude Code exited without a result", true)

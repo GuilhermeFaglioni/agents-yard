@@ -1,6 +1,7 @@
 import i18n from 'i18next';
 import { inboxText } from './inbox';
 import { mcpServer } from './mcpServer';
+import { models } from './models';
 import { passo5 } from './passo5';
 import { passo6 } from './passo6';
 import { passo7 } from './passo7';
@@ -55,6 +56,7 @@ void i18n.init({
         ...passo12palette['pt-BR'],
         ...passo12timeline['pt-BR'],
         ...mcpServer['pt-BR'],
+        ...models['pt-BR'],
         ...passo12presenca['pt-BR'],
         ...passo12conversas['pt-BR'],
         ...passo9routines['pt-BR'],
@@ -359,6 +361,7 @@ void i18n.init({
         ...passo12palette['en-US'],
         ...passo12timeline['en-US'],
         ...mcpServer['en-US'],
+        ...models['en-US'],
         ...passo12presenca['en-US'],
         ...passo12conversas['en-US'],
         ...passo9routines['en-US'],

@@ -4,11 +4,17 @@ import { useTranslation } from 'react-i18next';
 import type { AgentPatch } from '../chat/api';
 import { avatarConfig } from '../chat/avatar';
 import type { AgentDTO, Effort } from '../chat/types';
+import {
+  AgentModelFields,
+  type AgentModelValue,
+  agentModelPatch,
+  agentModelValue,
+} from '../models/AgentModelFields';
+import type { ModelsData } from '../models/api';
 import { AGENT_ERROR_KEY, type AgentServerError } from '../team/agentErrors';
 import {
   DESCRIPTION_MAX,
   EFFORT_OPTIONS,
-  MODEL_OPTIONS,
   validateAgentForm,
 } from '../team/validate';
 import { Button } from '../ui/Button';
@@ -20,12 +26,15 @@ import { Switch } from '../ui/Switch';
  */
 export function AgentConfigForm({
   agent,
+  models,
   serverError,
   onSubmit,
   onEditAvatar,
   onRequestDelete,
 }: {
   agent: AgentDTO;
+  /** Provedores de IA da org; sem eles o campo Provedor não aparece. */
+  models?: ModelsData | undefined;
   serverError?: AgentServerError | null | undefined;
   onSubmit: (input: AgentPatch) => Promise<void>;
   onEditAvatar: () => void;
@@ -41,6 +50,12 @@ export function AgentConfigForm({
     effort: agent.effort ?? '',
   });
   const [v, setV] = useState(initial);
+  /** `null` = não mexeu: acompanha o agente e não vai no salvar. */
+  const [brain, setBrain] = useState<AgentModelValue | null>(null);
+  const saved = agentModelValue(agent);
+  // Salvou (ou voltou ao que era): deixa de ser rascunho e volta a acompanhar o agente.
+  if (brain && brain.provider === saved.provider && brain.model === saved.model)
+    setBrain(null);
   const [shown, setShown] = useState(false);
   const [busy, setBusy] = useState(false);
   const [yoloBusy, setYoloBusy] = useState(false);
@@ -75,7 +90,7 @@ export function AgentConfigForm({
         handle: v.handle,
         description: v.description,
         instructions: v.instructions,
-        model: v.model || null,
+        ...(brain ? agentModelPatch(brain, models) : {}),
         effort: (v.effort || null) as Effort | null,
       });
     } finally {
@@ -149,21 +164,11 @@ export function AgentConfigForm({
           />
         </label>
         <div className="ay-two">
-          <label className="ay-label">
-            {t('agentModel')}
-            <select
-              className="ay-field"
-              value={v.model}
-              onChange={(e) => set('model')(e.target.value)}
-            >
-              <option value="">{t('modelDefault')}</option>
-              {MODEL_OPTIONS.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
-          </label>
+          <AgentModelFields
+            value={brain ?? saved}
+            onChange={setBrain}
+            models={models}
+          />
           <label className="ay-label">
             {t('agentEffort')}
             <select
@@ -194,6 +199,7 @@ export function AgentConfigForm({
           variant="ghost"
           onClick={() => {
             setV(initial());
+            setBrain(null);
             setShown(false);
           }}
         >

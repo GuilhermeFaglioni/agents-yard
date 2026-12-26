@@ -135,6 +135,16 @@ sudo docker logs --tail 100 -f agents-yard-server-1
 sudo /opt/agents-yard/bin/atualizar --forcar   # repete a publicação atual
 ```
 
+## Trocar o provedor de IA
+
+Em **Configurações → Modelos de IA** o dono cadastra provedores (API da Anthropic, outra assinatura do Claude, DeepSeek,
+OpenRouter, Jev ou um endereço compatível) e escolhe quem usa cada um: os agentes e as decisões entre eles. Sem
+cadastro, os agentes seguem com o token do Claude informado na instalação.
+
+- Um provedor na rede local (Ollama, por exemplo) só é aceito com `MCP_ALLOW_PRIVATE_NETWORK=1` em
+  `/etc/agents-yard/app.env`. A opção também libera a rede local para as conexões MCP.
+- O custo dos turnos em provedor compatível não entra em Custos nem nos orçamentos.
+
 ## Cópias
 
 O banco é copiado todo dia às 4h30 (guarda 14) e antes de cada publicação (guarda 10), em `/opt/agents-yard/backups`.

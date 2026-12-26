@@ -19,7 +19,7 @@ export function validateOAuthUrl(value: string): URL {
     throw new Error('OAuth URL scheme is not allowed');
   return url;
 }
-const privateAddress = (address: string): boolean => {
+export const isPrivateAddress = (address: string): boolean => {
   if (
     address === '::1' ||
     address === '::' ||
@@ -34,7 +34,7 @@ const privateAddress = (address: string): boolean => {
   if (address.includes(':'))
     return (
       address.toLowerCase().startsWith('::ffff:') &&
-      privateAddress(address.slice(7))
+      isPrivateAddress(address.slice(7))
     );
   const parts = address.split('.').map(Number);
   if (parts.length !== 4) return true;
@@ -55,8 +55,8 @@ const privateAddress = (address: string): boolean => {
     (a === 198 && (b === 18 || b === 19))
   );
 };
-async function checkedFetch(urlValue: string, init?: RequestInit) {
-  const url = validateOAuthUrl(urlValue);
+/** Recusa destino privado (SSRF) e devolve o endereço conferido; `MCP_ALLOW_PRIVATE_NETWORK=1` libera, para serviços na rede de casa. */
+export async function assertPublicDestination(url: URL) {
   const allowPrivate =
     process.env.MCP_ALLOW_PRIVATE_NETWORK === '1' ||
     process.env.NODE_ENV === 'test';
@@ -66,10 +66,19 @@ async function checkedFetch(urlValue: string, init?: RequestInit) {
       : await lookup(url.hostname, { all: true });
     if (
       !addresses.length ||
-      addresses.some(({ address }) => privateAddress(address))
+      addresses.some(({ address }) => isPrivateAddress(address))
     )
       throw new Error('OAuth destination is not public');
+    // IPv4 primeiro: nem toda rede de casa ou contêiner tem saída IPv6.
+    return (
+      addresses.find(({ address }) => isIP(address) === 4) ?? addresses[0]
+    )?.address;
   }
+  return undefined;
+}
+async function checkedFetch(urlValue: string, init?: RequestInit) {
+  const url = validateOAuthUrl(urlValue);
+  await assertPublicDestination(url);
   return fetch(url, {
     ...init,
     redirect: 'error',

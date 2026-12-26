@@ -13,6 +13,8 @@ export type InferenceLayerOptions = {
   minConfidence?: number;
   minConfidenceById?: Record<string, number>;
   timeoutMs?: number | undefined;
+  /** Falha do primário (a resposta vem das regras). */
+  onError?: ((error: unknown) => void) | undefined;
 };
 
 export type LayerResult = InferenceResult & { fellBack: string[] };
@@ -40,6 +42,8 @@ export function createInferenceLayer(opts: InferenceLayerOptions = {}) {
   const minConfidence = opts.minConfidence ?? 0.6;
   const timeoutMs = opts.timeoutMs ?? 4000;
   return {
+    /** Id do provedor principal; `null` = só regras. */
+    primaryId: opts.primary?.id ?? null,
     async infer(req: InferenceRequest): Promise<LayerResult> {
       const fb = await fallback.infer(req);
       const fbById = new Map(fb.answers.map((a) => [a.id, a]));
@@ -55,7 +59,8 @@ export function createInferenceLayer(opts: InferenceLayerOptions = {}) {
           opts.primary.infer({ ...req, timeoutMs: req.timeoutMs ?? timeoutMs }),
           req.timeoutMs ?? timeoutMs,
         );
-      } catch {
+      } catch (error) {
+        opts.onError?.(error);
         return allFallback();
       }
       const byId = new Map(primary.answers.map((a) => [a.id, a]));

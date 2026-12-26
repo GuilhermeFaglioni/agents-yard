@@ -33,6 +33,7 @@ import {
 } from '../components/TeamPanel';
 import { TemplatePickerModal } from '../components/TemplatePickerModal';
 import { cliToolsKey } from '../connections/cache';
+import { fetchModelsApi, type ModelsApi, modelsKey } from '../models/api';
 import type { TemplateDraft } from '../onboarding/templates';
 import {
   PanelToggle,
@@ -192,6 +193,7 @@ export function AgentsView({
   realtime = NO_REALTIME,
   onMessage,
   onOpenChannel,
+  modelsApi = fetchModelsApi,
 }: {
   api: ChatApi;
   orgId: string;
@@ -210,6 +212,8 @@ export function AgentsView({
   onNewHandled?: () => void;
   /** Tempo real da aba Conversas (conversa entre agentes aberta no painel). */
   realtime?: Realtime;
+  /** Provedores de IA dos formulários do agente (padrão: a API real). */
+  modelsApi?: ModelsApi;
   /** ✉ Mensagem: abre a DM com o agente. */
   onMessage?: ((agentId: string) => void) | undefined;
   onOpenChannel?: ((channelId: string) => void) | undefined;
@@ -250,6 +254,11 @@ export function AgentsView({
     queryKey: teamsKey(orgId),
     queryFn: () => api.teams(orgId),
     enabled: !!orgId,
+  });
+  const models = useQuery({
+    queryKey: modelsKey(orgId),
+    queryFn: () => modelsApi.load(orgId),
+    enabled: !!orgId && isOwner,
   });
   const tasks = useQuery({
     queryKey: tasksKey(orgId, { includeSubtasks: true }),
@@ -730,6 +739,7 @@ export function AgentsView({
             <AgentConfigForm
               key={agent.id}
               agent={agent}
+              models={models.data}
               serverError={agentError}
               onSubmit={saveAgent}
               onEditAvatar={() => setEditingAvatar(true)}
@@ -819,6 +829,7 @@ export function AgentsView({
       {isOwner && creating === 'agent' && (
         <NewAgentModal
           teams={allTeams.map(({ id, name }) => ({ id, name }))}
+          models={models.data}
           onSubmit={createAgent}
           onClose={() => setCreating(null)}
         />

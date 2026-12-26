@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
 import {
   Bell,
+  Boxes,
   Building2,
   ChevronLeft,
   ChevronRight,
@@ -38,6 +39,8 @@ import {
 import { settingsTimezoneErrorKey, timeZoneOptions } from '../lib/timezones';
 import type { McpTokensApi } from '../mcp/api';
 import { McpTokensSection } from '../mcp/McpTokensSection';
+import type { ModelsApi } from '../models/api';
+import { ModelsSection } from '../models/ModelsSection';
 import {
   defaultNotificationsDeps,
   type NotificationsDeps,
@@ -55,6 +58,7 @@ export const SETTINGS_TABS = [
   'notifications',
   'workspace',
   'skills',
+  'models',
   'connectors',
   'mcp',
 ] as const;
@@ -83,6 +87,7 @@ const TAB_LABEL: Record<SettingsTab, string> = {
   notifications: 'settingsNotifications',
   workspace: 'settingsGeneral',
   skills: 'settingsSkills',
+  models: 'settingsModels',
   connectors: 'settingsConnectors',
   mcp: 'mcpTab',
 };
@@ -109,6 +114,7 @@ const GROUPS: {
     items: [
       { id: 'workspace', icon: Building2 },
       { id: 'skills', icon: Sparkles },
+      { id: 'models', icon: Boxes },
     ],
   },
   {
@@ -303,6 +309,7 @@ export function SettingsView({
   onBack,
   push,
   mcpTokens,
+  models,
 }: {
   api: ChatApi;
   orgId: string;
@@ -326,6 +333,8 @@ export function SettingsView({
   push?: NotificationsDeps;
   /** Servidor MCP (GUI-46): API dos tokens (padrão: a real). */
   mcpTokens?: McpTokensApi;
+  /** Modelos de IA (passo 15 · 02): API dos provedores (padrão: a real). */
+  models?: ModelsApi;
 }) {
   const { t } = useTranslation();
   const mobile = useSettingsMobile();
@@ -545,6 +554,13 @@ export function SettingsView({
                   )}
                   {active === 'skills' && (
                     <SkillsSection api={api} orgId={orgId} isOwner={isOwner} />
+                  )}
+                  {active === 'models' && (
+                    <ModelsSection
+                      orgId={orgId}
+                      isOwner={isOwner}
+                      {...(models ? { api: models } : {})}
+                    />
                   )}
                   {active === 'connectors' && (
                     <ConnectorsSection

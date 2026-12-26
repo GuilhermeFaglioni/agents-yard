@@ -1,8 +1,10 @@
 import {
   clamp,
   type InferenceAnswer,
+  InferenceHttpError,
   type InferenceProvider,
   type InferenceQuestion,
+  InvalidResponseError,
   scoreRange,
 } from './types';
 
@@ -129,20 +131,29 @@ async function postJson(
     body: JSON.stringify(body),
     ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
   });
-  if (!res.ok) throw new Error(`llm http ${res.status}`);
+  if (!res.ok) throw await InferenceHttpError.from('llm', res);
   return res.json();
 }
 
 export function createAnthropicComplete(opts: {
   apiKey: string;
+  /** Endereço compatível (sem `/v1`): usa `Authorization: Bearer`, como o Claude Code faz. */
+  baseUrl?: string | undefined;
   model?: string | undefined;
   fetch?: typeof fetch | undefined;
 }): Complete {
   return async (prompt, { timeoutMs }) => {
     const json = await postJson(
       opts.fetch ?? fetch,
-      'https://api.anthropic.com/v1/messages',
-      { 'x-api-key': opts.apiKey, 'anthropic-version': '2023-06-01' },
+      `${opts.baseUrl ?? 'https://api.anthropic.com'}/v1/messages`,
+      {
+        'anthropic-version': '2023-06-01',
+        ...(!opts.baseUrl
+          ? { 'x-api-key': opts.apiKey }
+          : opts.apiKey
+            ? { Authorization: `Bearer ${opts.apiKey}` }
+            : {}),
+      },
       {
         model: opts.model ?? 'claude-haiku-5-5',
         max_tokens: 1024,
@@ -150,9 +161,8 @@ export function createAnthropicComplete(opts: {
       },
       timeoutMs,
     );
-    return (json.content ?? [])
-      .map((b: { text?: string }) => b.text ?? '')
-      .join('');
+    if (!Array.isArray(json.content)) throw new InvalidResponseError();
+    return json.content.map((b: { text?: string }) => b.text ?? '').join('');
   };
 }
 
@@ -174,6 +184,7 @@ export function createOpenAiCompatibleComplete(opts: {
       },
       timeoutMs,
     );
-    return json.choices?.[0]?.message?.content ?? '';
+    if (!Array.isArray(json.choices)) throw new InvalidResponseError();
+    return json.choices[0]?.message?.content ?? '';
   };
 }

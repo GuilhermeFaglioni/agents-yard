@@ -112,6 +112,9 @@ export type AgentDTO = {
   instructions: string;
   tools: ToolName[];
   model: string | null;
+  /** Passo 15 · 02: segue a org, login do computador ou provedor escolhido. */
+  modelProviderMode: 'default' | 'machine' | 'provider';
+  modelProviderId: string | null;
   effort: Effort | null;
   defaultFollowUp: 'live' | 'checkups' | 'result_only';
   defaultFollowUpInterval: 5 | 15 | 30 | 60;

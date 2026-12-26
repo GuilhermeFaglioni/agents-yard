@@ -902,7 +902,7 @@ Próxima: fase "Próximo" (GUI-53, 61, 62) e o resto do backlog que dependia dos
   por conversa, GUI-61) e #37 (caixa de atendimento, GUI-62). Conflitos só aditivos (tipo `WorkflowEngine` e testes
   das rotas de workflow, `workflows.css`, journal do drizzle, este arquivo): ficaram as duas partes.
 - Migrações em ordem no journal: 0061_rehearsal, 0065_workflow_drafts, 0069_whatsapp_inbox (`when` crescente). Livres:
-  0062–0064, 0066–0068, 0070 em diante; a próxima migração nova deve usar 0070.
+  0062–0064, 0066–0068, 0071 em diante; a próxima migração nova deve usar 0071.
 - Lint: commit separado com `biome check --write` só de formatação e imports nos arquivos que já falhavam
   (`app.test.ts`, `realtime/browser.ts`, `ConnectorsSettings.tsx`, `ChannelPage.tsx`, `useTeamRealtime.ts`,
   `ui.test.tsx`, `conversations*.ts`, `gateway.test.ts`, `passo8.settingsConnections.test.tsx`) e a faixa de
@@ -921,6 +921,26 @@ Próxima: fase "Próximo" (GUI-53, 61, 62) e o resto do backlog que dependia dos
 - Verificado numa VM Ubuntu 24.04 com systemd: instalação do zero, atualização com migração, servidor que não sobe,
   migração que falha, banco que volta e interrupção no meio.
 - Não verificado: Windows/WSL2 de verdade, túnel e Access reais, turno com o Claude real no Linux.
+
+## Provedores de IA na tela (passo 15 · 02, 26/12/2026)
+
+- Pedido do dono: configurar pela tela os provedores de IA dos agentes e da camada de decisão (Jev ou outra).
+- Spec `specs/passo-15/02-provedores-de-ia.md`; wireframe em `design/wireframes/08-configuracoes.html`; tela em
+  Configurações → Modelos de IA (`?tab=models`) e campo Provedor no formulário do agente.
+- Precedência: escolha do agente → padrão da organização → login do Claude no computador. Decisão: tela → variáveis
+  `INFERENCE_*`. Agentes seguem no Claude Code, então só usam provedor que fala o protocolo da Anthropic.
+- Migração 0070 e protocolo v12: servidor e runner precisam subir juntos (o `deploy/` já faz isso).
+- O Claude Code repete 401 por minutos; o runner encerra na segunda recusa com `provider_rejected`.
+- Verificado com o Claude Code 2.1.354 real contra uma API falsa: chave e modelo certos, chave fora do alcance do Bash,
+  recusa mostrada na conversa em 1 s, custo zero no compatível. Não verificado: chaves reais de DeepSeek, OpenRouter,
+  Jev e da API da Anthropic, e o sandbox do Linux.
+- Limite conhecido: um comando aprovado para rodar fora do sandbox ainda enxerga a chave do turno.
+- Revisão independente aplicada: conexão presa ao IP conferido (teste e decisão), edição do provedor com trava de linha,
+  chave removida também do nome do modelo, formulário só envia provedor e modelo quando mudam. A proteção do Bash foi
+  conferida à mão com o Claude Code real; não há teste automático dela.
+- Em aberto: `mcp-oauth.ts` confere o DNS, mas ainda conecta pelo nome (mesmo problema corrigido aqui para provedores);
+  `canvas.view.test.tsx` "A8: … Delete no nó selecionado" falha na suíte web completa neste Mac, também na `main`, e
+  passa sozinho.
 
 Próxima: resto do backlog (GUI-47, 48, 57, 58, 59, 63–67). Fora destas fatias e ainda em aberto: ensaio antes de
 publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa, tempo real da caixa para membros.

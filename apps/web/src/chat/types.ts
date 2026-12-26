@@ -5,6 +5,7 @@ export type RunErrorCode =
   | 'cli_missing'
   | 'cli_not_logged_in'
   | 'plan_limit'
+  | 'provider_rejected'
   | 'session_lost'
   | 'timeout'
   | 'crashed'
@@ -135,6 +136,9 @@ export type AgentDTO = {
   description: string;
   instructions: string;
   model: string | null;
+  /** Passo 15 · 02 (ausente em servidor anterior = segue a organização). */
+  modelProviderMode?: 'default' | 'machine' | 'provider';
+  modelProviderId?: string | null;
   effort: Effort | null;
   role: 'agent' | 'workspace_bot';
   /** Passo 7: ferramentas nativas habilitadas. */
