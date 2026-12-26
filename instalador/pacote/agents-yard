@@ -333,11 +333,6 @@ aplicar() {
 
   # Daqui em diante nada desfaz a instalação.
   set +e
-  if [ -n "$(conf WHATSMIAU_API_KEY)" ]; then
-    echo '== ligando o WhatsApp'
-    compose "$nova" up -d --quiet-pull redis whatsmiau >"$RAIZ/registros/whatsapp.log" 2>&1 ||
-      echo "Aviso: o WhatsApp não subiu (detalhes em $RAIZ/registros/whatsapp.log). O resto funciona. Tente de novo com: agents-yard iniciar"
-  fi
   # shellcheck disable=SC2012
   ls -1t "$RAIZ"/copias/*.dump 2>/dev/null | tail -n +6 | while IFS= read -r velha; do rm -f "$velha"; done
   local v
@@ -357,6 +352,11 @@ aplicar() {
   if pendente; then
     echo 'Falta criar a sua conta. Abra este link, que vale só até a conta ser criada:'
     cmd_abrir
+  fi
+  if [ -n "$(conf WHATSMIAU_API_KEY)" ]; then
+    echo '== ligando o WhatsApp (já dá para usar o resto enquanto isso)'
+    compose "$nova" up -d --quiet-pull redis whatsmiau >"$RAIZ/registros/whatsapp.log" 2>&1 ||
+      echo "Aviso: o WhatsApp não subiu (detalhes em $RAIZ/registros/whatsapp.log). O resto funciona. Tente de novo com: agents-yard iniciar"
   fi
 }
 
