@@ -32,7 +32,7 @@ const caps = {
 const hello = (token: string, extra: Record<string, unknown> = {}) => ({
   type: 'hello',
   token,
-  protocolVersion: 11,
+  protocolVersion: 12,
   os: 'darwin',
   arch: 'arm64',
   runnerVersion: 't',
@@ -88,13 +88,13 @@ it('A20: v10 e hello sem capabilities fecham com 1008; v11 com capabilities é a
   expect(socket.closed).toEqual([]);
   expect(socket.sent[0]).toMatchObject({
     type: 'welcome',
-    protocolVersion: 11,
+    protocolVersion: 12,
   });
   const [m] = await db
     .select()
     .from(schema.machines)
     .where(eq(schema.machines.id, 'machine'));
-  expect(m?.protocolVersion).toBe(11);
+  expect(m?.protocolVersion).toBe(12);
   expect(m?.capabilities).toMatchObject({
     browser: { installed: true },
     desktop: { platform: 'darwin', screenRecording: 'denied' },

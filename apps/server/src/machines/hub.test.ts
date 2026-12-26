@@ -726,17 +726,22 @@ describe('MachineHub', () => {
     hub.open(v10);
     await hub.message(v10, JSON.stringify(hello(token, 10)));
     expect(v10.closed[0]?.code).toBe(1008);
+    // Passo 15 · 02, A10: o v11 ignoraria o provedor e gastaria o login do computador.
+    const v11 = new FakeSocket();
+    hub.open(v11);
+    await hub.message(v11, JSON.stringify(hello(token, 11)));
+    expect(v11.closed[0]?.code).toBe(1008);
     const socket1 = new FakeSocket();
     hub.open(socket1);
     await hub.message(socket1, JSON.stringify(hello(token)));
     expect(JSON.parse(socket1.sent[0] ?? 'null')).toEqual({
       type: 'welcome',
-      protocolVersion: 11,
+      protocolVersion: 12,
       machineId: 'machine',
     });
     expect((await db.select().from(schema.machines))[0]).toMatchObject({
       online: true,
-      protocolVersion: 11,
+      protocolVersion: 12,
     });
     now += 1;
     await hub.message(socket1, JSON.stringify({ type: 'ping', ts: 25 }));
@@ -1017,6 +1022,25 @@ describe('MachineHub', () => {
         .find((frame) => frame.type === 'cancel'),
     ).toEqual({ type: 'cancel', id: request.id });
     expect(await iter.next()).toEqual({ value: undefined, done: true });
+  });
+
+  it('A10 (passo 15 · 02): o provedor do turno chega ao runner', async () => {
+    const { db, hub, socket } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    const provider = { kind: 'anthropic' as const, key: 'sk-teste' };
+    const controller = new AbortController();
+    const iterator = hub
+      .request('machine', { ...brainTurn(), provider }, controller.signal)
+      [Symbol.asyncIterator]();
+    const next = iterator.next();
+    const sent = () =>
+      socket.sent
+        .map((value) => JSON.parse(value))
+        .find((frame) => frame.type === 'request');
+    await waitFor(() => Boolean(sent()));
+    expect(sent().turn.provider).toEqual(provider);
+    controller.abort();
+    await next;
   });
 
   it('cancela quando o consumidor abandona o turno e inclui orgId no protocolo v8', async () => {
@@ -1320,7 +1344,7 @@ describe('MachineHub', () => {
   });
 });
 
-function hello(token: string, protocolVersion: number = 11) {
+function hello(token: string, protocolVersion: number = 12) {
   return {
     type: 'hello',
     token,
