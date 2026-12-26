@@ -222,16 +222,21 @@ restaurar() { # restaurar <versão> <cópia>
     compose "$1" exec -T postgres createdb -U agents_yard agents_yard </dev/null &&
     compose "$1" exec -T postgres pg_restore -U agents_yard -d agents_yard --exit-on-error <"$2"
 }
-# Nada se perde numa volta: o banco que vai ser trocado pela cópia fica guardado ao lado dela.
+# Nada se perde numa volta: o banco que vai ser trocado pela cópia fica guardado ao lado dela. Falhou em guardar, não
+# restaura. Sem banco (uma restauração cortada no meio), não há o que guardar.
 guardar_descartado() { # guardar_descartado <versão>
-  local destino
+  local destino existe
+  existe=$(compose "$1" exec -T postgres psql -U agents_yard -d postgres -Atqc \
+    "select count(*) from pg_database where datname = 'agents_yard'" </dev/null) || return 1
+  [ "$existe" != 0 ] || return 0
   destino="$RAIZ/copias/descartado-$(date +%Y%m%d-%H%M%S).dump"
-  if (umask 077 && compose "$1" exec -T postgres pg_dump -U agents_yard -d agents_yard -Fc </dev/null >"$destino.parcial"); then
-    mv "$destino.parcial" "$destino"
-    echo "O banco da versão que falhou ficou guardado em $destino" >&2
-  else
+  (umask 077 && compose "$1" exec -T postgres pg_dump -U agents_yard -d agents_yard -Fc </dev/null >"$destino.parcial") &&
+    mv "$destino.parcial" "$destino" || {
     rm -f "$destino.parcial"
-  fi
+    echo 'Não consegui guardar o banco atual (disco cheio?), então ele não foi restaurado por cima.' >&2
+    return 1
+  }
+  echo "O banco da versão que falhou ficou guardado em $destino" >&2
 }
 # Queda de energia ou interrupção no meio: banco e versão voltam juntos para antes da atualização.
 # estado/em-andamento tem duas linhas: a versão que estava valendo e a cópia do banco dela.
@@ -268,12 +273,10 @@ voltar() {
     compose "$nova" stop server
     if [ -n "$anterior" ]; then
       echo "== voltando para a versão $anterior" >&2
-      [ -z "$copia" ] || guardar_descartado "$anterior"
-      if [ -n "$copia" ] && ! restaurar "$anterior" "$copia"; then
-        erro "O banco não voltou. A cópia está em $copia e o Agents Yard ficou parado."
+      if [ -n "$copia" ] && ! { guardar_descartado "$anterior" && restaurar "$anterior" "$copia"; }; then
+        erro "O banco não voltou. A cópia está em $copia e o Agents Yard ficou parado. Resolva e rode: agents-yard iniciar"
       fi
-      ln -sfn "versoes/$anterior" "$RAIZ/atual"
-      rm -f "$RAIZ/estado/em-andamento"
+      ln -sfn "versoes/$anterior" "$RAIZ/atual" && rm -f "$RAIZ/estado/em-andamento"
       compose "$anterior" up -d postgres server
       no_ar "$anterior" || echo 'A versão anterior também não respondeu. Veja: agents-yard logs' >&2
       servico_iniciar

@@ -50,7 +50,10 @@ colocar() { # colocar <pasta conferida> <versão>
     nome=${velha##*/.antiga-}
     if [ -d "$versoes/$nome" ]; then rm -rf "$velha"; else mv "$velha" "$versoes/$nome"; fi
   done
-  if diff -r "$1" "$versoes/$2" >/dev/null 2>&1; then return; fi
+  if diff -r "$1" "$versoes/$2" >/dev/null 2>&1; then
+    chmod 755 "$versoes/$2"/{agents-yard,runner,runner.sh,instalar.sh}
+    return
+  fi
   rm -rf "$versoes/.nova"
   cp -R "$1" "$versoes/.nova"
   [ ! -d "$versoes/$2" ] || mv "$versoes/$2" "$versoes/.antiga-$2"
