@@ -153,6 +153,18 @@ func TestA5CodexToolRequiresPermissionAndRunsOnlyUpdatedInput(t *testing.T) {
 			}
 		})
 	}
+	canceled, cancelPermission := context.WithCancel(context.Background())
+	cancelPermission()
+	calledAfterCancel := false
+	_, err = invokeCodexTool(canceled, turn, "/work", "Bash", map[string]any{"command": "old"}, func(context.Context, string, string, any, string) (json.RawMessage, error) {
+		return json.RawMessage(`{"behavior":"allow","updatedInput":{"command":"approved"}}`), nil
+	}, func(context.Context, string, any) (map[string]any, error) {
+		calledAfterCancel = true
+		return map[string]any{}, nil
+	})
+	if err == nil || calledAfterCancel {
+		t.Fatalf("A5: canceled permission executed the tool: called=%v err=%v", calledAfterCancel, err)
+	}
 	turn.Tools = []string{"Read"}
 	called := false
 	_, err = invokeCodexTool(context.Background(), turn, "/work", "Bash", map[string]any{"command": "old"}, func(context.Context, string, string, any, string) (json.RawMessage, error) {
@@ -201,6 +213,51 @@ func TestA6CodexFileToolsRejectSymlinkEscapeAndReturnImages(t *testing.T) {
 	encoded, _ := json.Marshal(result)
 	if !strings.Contains(string(encoded), `"type":"image"`) || !strings.Contains(string(encoded), `"mimeType":"image/png"`) {
 		t.Fatalf("A11: Read image should return an MCP image block: %s", encoded)
+	}
+}
+
+func TestA6CodexInstalledSandboxDeniesOutsideFilesAndInheritedSecrets(t *testing.T) {
+	bin := os.Getenv("CODEX_BIN")
+	if bin == "" {
+		bin = "codex"
+	}
+	binary, err := exec.LookPath(bin)
+	if err != nil {
+		t.Skip("Codex is not installed")
+	}
+	root, outside, codexHome := t.TempDir(), t.TempDir(), t.TempDir()
+	commandHome := filepath.Join(root, ".yard-command-home")
+	if err := os.Mkdir(commandHome, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(commandHome, "tmp"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	secretFile := filepath.Join(outside, "secret.txt")
+	writePath := filepath.Join(outside, "write.txt")
+	if err := os.WriteFile(secretFile, []byte("OUTSIDE_SECRET_MARKER"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := codexTurnConfig("http://127.0.0.1:1/mcp", "bridge-secret", binary, []string{root}, []string{root}, []string{outside, codexHome, os.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCodexHomeFile(codexHome, "config.toml", []byte(config)); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RUNNER_TOKEN", "runner-secret-marker")
+	t.Setenv("OPENAI_API_KEY", "provider-secret-marker")
+	command := fmt.Sprintf("cat %q; printf escaped > %q; printf 'runner=%%s provider=%%s codex=%%s\\n' \"${RUNNER_TOKEN-unset}\" \"${OPENAI_API_KEY-unset}\" \"${CODEX_HOME-unset}\"", secretFile, writePath)
+	result, err := runCodexSandboxCommand(context.Background(), map[string]any{"command": command}, root, codexSandboxContext{Binary: binary, Home: codexHome, Profile: "yard", IsolatedHome: commandHome})
+	if err != nil {
+		t.Fatalf("A6: installed Codex sandbox failed: %v", err)
+	}
+	output := toolOutput(result["content"])
+	if strings.Contains(output, "OUTSIDE_SECRET_MARKER") || strings.Contains(output, "runner-secret-marker") || strings.Contains(output, "provider-secret-marker") || strings.Contains(output, codexHome) {
+		t.Fatalf("A6: sandbox exposed an outside file or inherited secret: %q", output)
+	}
+	if _, err := os.Stat(writePath); !os.IsNotExist(err) {
+		t.Fatalf("A6: sandbox wrote outside the turn root: stat=%v", err)
 	}
 }
 
@@ -265,6 +322,17 @@ func TestA8CodexDeviceLoginCompletesExpiresCancelsAndMasksEmail(t *testing.T) {
 					t.Fatalf("A8: login update leaked an email or credential: %+v", update)
 				}
 			}
+			if tc.status == "connected" {
+				authPath := filepath.Join(home, "codex", "org-1", "provider-1", "auth.json")
+				info, err := os.Stat(authPath)
+				if err != nil || info.Mode().Perm() != 0600 {
+					t.Fatalf("A8: credential file must be 0600: info=%v err=%v", info, err)
+				}
+				dirInfo, err := os.Stat(filepath.Dir(authPath))
+				if err != nil || dirInfo.Mode().Perm() != 0700 {
+					t.Fatalf("A8: credential directory must be 0700: info=%v err=%v", dirInfo, err)
+				}
+			}
 		})
 	}
 
@@ -285,6 +353,9 @@ func TestA8CodexDeviceLoginCompletesExpiresCancelsAndMasksEmail(t *testing.T) {
 		return nil
 	}); err != nil || logout.Status != "disconnected" {
 		t.Fatalf("A8: logout failed: update=%+v err=%v", logout, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "codex", "org-1", "provider-1", "auth.json")); !os.IsNotExist(err) {
+		t.Fatalf("A8: logout did not remove the credential file: %v", err)
 	}
 
 	home = t.TempDir()
