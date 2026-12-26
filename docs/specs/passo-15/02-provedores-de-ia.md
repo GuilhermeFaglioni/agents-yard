@@ -30,6 +30,7 @@ checklist de `docs/design/instrucoes-agente-principal.md`.
 - **Precedência da decisão:** o que está na tela (`rules` ou `provider`) → `env` (variáveis do servidor, como antes).
 - **Chave:** cifrada com `SECRETS_KEY`, nunca devolvida, nunca em log. Trocar o endereço exige informar a chave de
   novo: a chave salva nunca é enviada a um endereço diferente do que foi cadastrado com ela.
+  Pela API, trocar a chave de um provedor com endereço exige mandar o endereço junto.
 - **Endereço:** `https`, ou `http` só para endereço local. Quando o servidor chama o endereço (decisão e teste),
   destino privado é recusado sem `MCP_ALLOW_PRIVATE_NETWORK=1`, a mesma regra dos MCPs. Sem redirecionamento.
 - **Protocolo v12.** `turn.provider` muda quem paga o turno. Um runner antigo ignoraria o campo e gastaria o login
