@@ -205,9 +205,8 @@ it('A5: retry conclui cadastro órfão com o mesmo e-mail e a senha nova', async
     }),
   );
   expect(orphan.status).toBe(200);
-  expect(await app.request('/api/setup').then((res) => res.json())).toEqual({
-    pending: true,
-  });
+  const pending = await app.request('/api/setup');
+  expect(await pending.json()).toEqual({ pending: true });
 
   const completed = await app.request('/api/setup', {
     method: 'POST',

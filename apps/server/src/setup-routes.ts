@@ -1,7 +1,8 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Db } from '@agents-yard/db';
-import { isValidTimeZone, schema } from '@agents-yard/db';
-import { eq } from 'drizzle-orm';
+import { isValidTimeZone, newId, schema } from '@agents-yard/db';
+import { hashPassword } from 'better-auth/crypto';
+import { and, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { createAuth } from './auth';
@@ -131,20 +132,77 @@ export function createSetupRoutes(deps: SetupRouteDeps) {
       rateLimit: false,
       disableSignUp: false,
     });
-    const signup = await auth.handler(
-      new Request(`${deps.baseURL}/api/auth/sign-up/email`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          origin: origin ?? '',
-        },
-        body: JSON.stringify({
-          name: parsed.data.name,
-          email: parsed.data.email,
-          password: parsed.data.password,
+    const [existing] = await deps.db
+      .select({ id: schema.user.id })
+      .from(schema.user)
+      .where(eq(schema.user.email, parsed.data.email));
+    let signup: Response;
+    if (existing) {
+      const passwordHash = await hashPassword(parsed.data.password);
+      await deps.db.transaction(async (tx) => {
+        const [credential] = await tx
+          .select({ id: schema.account.id })
+          .from(schema.account)
+          .where(
+            and(
+              eq(schema.account.userId, existing.id),
+              eq(schema.account.providerId, 'credential'),
+            ),
+          );
+        if (credential) {
+          await tx
+            .update(schema.account)
+            .set({ password: passwordHash, updatedAt: new Date() })
+            .where(eq(schema.account.id, credential.id));
+        } else {
+          const now = new Date();
+          await tx.insert(schema.account).values({
+            id: newId(),
+            accountId: existing.id,
+            providerId: 'credential',
+            userId: existing.id,
+            password: passwordHash,
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+        await tx
+          .update(schema.user)
+          .set({ name: parsed.data.name, updatedAt: new Date() })
+          .where(eq(schema.user.id, existing.id));
+        await tx
+          .delete(schema.session)
+          .where(eq(schema.session.userId, existing.id));
+      });
+      signup = await auth.handler(
+        new Request(`${deps.baseURL}/api/auth/sign-in/email`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            origin: origin ?? '',
+          },
+          body: JSON.stringify({
+            email: parsed.data.email,
+            password: parsed.data.password,
+          }),
         }),
-      }),
-    );
+      );
+    } else {
+      signup = await auth.handler(
+        new Request(`${deps.baseURL}/api/auth/sign-up/email`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            origin: origin ?? '',
+          },
+          body: JSON.stringify({
+            name: parsed.data.name,
+            email: parsed.data.email,
+            password: parsed.data.password,
+          }),
+        }),
+      );
+    }
     if (!signup.ok)
       return errorResponse(c, 422, 'invalid', 'Os dados informados são inválidos.');
     const [user] = await deps.db
