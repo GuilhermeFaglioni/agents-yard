@@ -109,7 +109,12 @@ describe('cadastro', () => {
     });
     expect(
       await Promise.all([
-        code(updateModelProvider(f.db, f.orgId, id, { key: KEY })),
+        code(
+          updateModelProvider(f.db, f.orgId, id, {
+            key: KEY,
+            baseUrl: 'https://a.test/v1',
+          }),
+        ),
         code(
           updateModelProvider(f.db, f.orgId, id, {
             baseUrl: 'https://b.test/v1',
@@ -117,6 +122,10 @@ describe('cadastro', () => {
         ),
       ]),
     ).toEqual(['ok', 'key_required']);
+    // Sem o endereço, a chave cairia no que outra edição tivesse gravado.
+    expect(
+      await code(updateModelProvider(f.db, f.orgId, id, { key: KEY })),
+    ).toBe('invalid_url');
   });
 
   it('A3: valida cada tipo, o endereço e a troca de endereço', async () => {

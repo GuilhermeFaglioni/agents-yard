@@ -52,6 +52,10 @@ export function AgentConfigForm({
   const [v, setV] = useState(initial);
   /** `null` = não mexeu: acompanha o agente e não vai no salvar. */
   const [brain, setBrain] = useState<AgentModelValue | null>(null);
+  const saved = agentModelValue(agent);
+  // Salvou (ou voltou ao que era): deixa de ser rascunho e volta a acompanhar o agente.
+  if (brain && brain.provider === saved.provider && brain.model === saved.model)
+    setBrain(null);
   const [shown, setShown] = useState(false);
   const [busy, setBusy] = useState(false);
   const [yoloBusy, setYoloBusy] = useState(false);
@@ -161,7 +165,7 @@ export function AgentConfigForm({
         </label>
         <div className="ay-two">
           <AgentModelFields
-            value={brain ?? agentModelValue(agent)}
+            value={brain ?? saved}
             onChange={setBrain}
             models={models}
           />

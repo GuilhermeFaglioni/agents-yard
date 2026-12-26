@@ -344,6 +344,9 @@ export async function updateModelProvider(
       .for('update');
     if (!row) throw new TeamError(404, 'not_found', 'Provider not found');
     const key = blank(patch.key);
+    // A chave vai junto com o endereço a que pertence: outra edição pode ter trocado o endereço nesse meio-tempo.
+    if (key && RULES[row.kind as ModelProviderKind].custom && !patch.baseUrl)
+      throw new TeamError(400, 'invalid_url', 'A new key requires the address');
     const config = validConfig(
       row.kind as ModelProviderKind,
       {

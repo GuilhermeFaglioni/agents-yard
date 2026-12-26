@@ -105,6 +105,9 @@ func classifyProviderError(provider *modelProviderWire, message, stderr string) 
 	if provider == nil {
 		return nil
 	}
+	if message == "" {
+		message = stderr
+	}
 	text := strings.ToLower(message + "\n" + stderr)
 	for _, mark := range []string{
 		"invalid api key", "credit balance", "api error: 401", "api error: 402", "api error: 403", "authentication_error",

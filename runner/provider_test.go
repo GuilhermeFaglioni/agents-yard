@@ -58,6 +58,7 @@ func runProviderTurn(t *testing.T, provider *modelProviderWire, fixture string) 
 	fake := filepath.Join(base, "claude")
 	script := "#!/bin/sh\ncat >/dev/null\nenv > '" + base + "/env'\n" +
 		"while [ $# -gt 0 ]; do [ \"$1\" = --settings ] && cp \"$2\" '" + base + "/settings'; shift; done\n" +
+		"[ -z \"$FAKE_STDERR\" ] || echo \"$FAKE_STDERR\" >&2\n" +
 		"printf '%s' '" + strings.ReplaceAll(fixture, "'", "'\\''") + "'\n"
 	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
 		t.Fatal(err)
@@ -176,6 +177,12 @@ func TestA9ModelNameAndStderrAreCovered(t *testing.T) {
 `)
 	if usage := events[len(events)-1]; usage.Model != "m-[redacted]" {
 		t.Fatalf("a chave vazou no nome do modelo: %+v", usage)
+	}
+	t.Setenv("FAKE_STDERR", "API Error: 401 authentication_error "+providerKey)
+	result, _, _, _ := runProviderTurn(t, provider, `{"type":"system","session_id":"s1"}
+`)
+	if result.OK || result.Error.Code != "provider_rejected" || strings.Contains(result.Error.Message, providerKey) {
+		t.Fatalf("recusa sem resultado não foi reconhecida: %+v", result)
 	}
 	if refused := classifyProviderError(provider, "error", "API Error: 401 authentication_error"); refused == nil || refused.Error.Code != "provider_rejected" {
 		t.Fatalf("recusa só no stderr não foi reconhecida: %+v", refused)

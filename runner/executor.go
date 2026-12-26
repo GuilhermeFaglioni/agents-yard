@@ -892,6 +892,11 @@ finished:
 	if resultError != nil {
 		return *resultError
 	}
+	if !hadResult {
+		if refused := classifyProviderError(turn.Provider, "", redactSecretString(stderr.String(), secretValues)); refused != nil {
+			return *refused
+		}
+	}
 	if waitErr != nil && !hadResult {
 		return failTurn("crashed", "Claude Code exited without a result", true)
 	}

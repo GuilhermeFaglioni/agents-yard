@@ -447,6 +447,38 @@ describe('Provedor do agente', () => {
     expect(sent).not.toHaveProperty('model');
   });
 
+  it('A13: depois de salvar, a escolha não vai de novo no próximo salvar', async () => {
+    const onSubmit = mock(async (_input: unknown) => {});
+    const form = (agent: Partial<ReturnType<typeof agentFixture>>) => (
+      <Harness>
+        <AgentConfigForm
+          agent={agentFixture(agent)}
+          models={data()}
+          onSubmit={onSubmit}
+          onEditAvatar={() => {}}
+          onRequestDelete={() => {}}
+        />
+      </Harness>
+    );
+    const { rerender } = render(form({ model: null }));
+    type(T('agentProvider'), 'p1');
+    click(T('agentSave'));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0]?.[0]).toHaveProperty('modelProviderId', 'p1');
+    rerender(
+      form({
+        model: null,
+        modelProviderMode: 'provider',
+        modelProviderId: 'p1',
+      }),
+    );
+    // outra aba exclui o provedor
+    rerender(form({ model: null }));
+    click(T('agentSave'));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
+    expect(onSubmit.mock.calls[1]?.[0]).not.toHaveProperty('modelProviderId');
+  });
+
   it('A13: criar agente também escolhe o provedor', async () => {
     const onSubmit = mock(async (_draft: unknown) => {});
     render(
