@@ -1583,3 +1583,46 @@ func TestEffortComesFromTurnAgentAndNilOmitsFlag(t *testing.T) {
 		t.Fatalf("A3: null effort must omit --effort despite CLAUDE_EFFORT, got %q", args)
 	}
 }
+
+// A7 (R7): o `denyRead` do sandbox só vale para o Bash; `Read` e `Grep` precisam da regra de permissão.
+func TestA7MCPHookSettingsFileIsDeniedToReadTool(t *testing.T) {
+	t.Setenv("RUNNER_HOME", t.TempDir())
+	turn := brainTurnWire{
+		Agent:      brainAgentWire{ID: "agent-12345678", Handle: "helper"},
+		McpServers: []mcpServerWire{{Name: "calendar"}},
+	}
+	path, err := createSandboxSettingsFileForTurnWithPrivateDirAndSecret(turn, "org-1", nil, "", "segredo-de-teste")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(path)
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Permissions struct {
+			Deny []string `json:"deny"`
+		} `json:"permissions"`
+		Sandbox struct {
+			Filesystem struct {
+				DenyRead []string `json:"denyRead"`
+			} `json:"filesystem"`
+		} `json:"sandbox"`
+	}
+	if err := json.Unmarshal(contents, &settings); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{path, resolved} {
+		if !slices.Contains(settings.Permissions.Deny, "Read(/"+p+")") {
+			t.Fatalf("A7: Read não foi negado para %s: %v", p, settings.Permissions.Deny)
+		}
+		if !slices.Contains(settings.Sandbox.Filesystem.DenyRead, p) {
+			t.Fatalf("A7: Bash não foi negado para %s", p)
+		}
+	}
+}
