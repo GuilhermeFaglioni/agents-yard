@@ -46,13 +46,17 @@ Windows sem WSL, instalação sem Docker, atualização automática, assinatura 
   qualquer coisa**; lista de uma vez tudo o que falta e sai com 2. Não instala programa nem usa `sudo`.
 - R3 (instalar): baixa por HTTPS, confere o SHA-256, e só então extrai. Soma errada ou ausente para tudo.
 - R4 (instalar): gera os segredos em `config/.env` (0600), monta a imagem, sobe o banco, migra, sobe o servidor,
-  espera `/api/health` com a versão certa, liga o runner e mostra o link de cadastro. Rodar de novo conserta ou
-  atualiza sem trocar segredos nem perder dados.
+  espera `/api/health` com a versão certa, liga o runner e abre o cadastro no navegador. O link com o código só é
+  escrito num terminal, nunca na saída lida por uma ferramenta de IA. Rodar de novo conserta ou atualiza sem trocar
+  segredos nem perder dados, e troca os arquivos da mesma versão pelos conferidos.
 - R5 (runner): espera o cadastro terminar antes de conectar, para o Yardie ficar disponível em segundos.
 - R6 (comando): `status`, `abrir`, `iniciar`, `parar`, `logs`, `atualizar`, `nova-senha`, `endereco`, `navegador`, `whatsapp`,
   `desinstalar`. `desinstalar` preserva os dados; apagar tudo exige `--apagar-dados` e digitar `apagar`.
-- R7 (atualizar): copia o banco antes de migrar; falha em qualquer ponto depois volta a versão e o banco e religa o
-  runner. Guarda as 5 últimas cópias e a versão anterior. Duas execuções ao mesmo tempo: a segunda recusa.
+- R7 (atualizar): copia o banco antes de migrar; falha depois disso e antes de o servidor novo responder volta a
+  versão e o banco e religa o runner. Com o servidor novo no ar não há mais volta, para não apagar o que a pessoa já
+  gravou: se o runner não ligar, avisa e sai com 1. Interrupção (queda de energia) é desfeita na próxima execução,
+  banco e versão juntos. Guarda as 5 últimas cópias e a versão anterior. Duas execuções ao mesmo tempo: a segunda
+  recusa.
 - R8 (`INSTALAR.md`): diz ao agente para conferir a máquina, explicar e pedir permissão antes de instalar programas,
   ler o script antes de rodar, nunca pedir senha ou token no chat, e como testar e resolver as falhas comuns.
 - R9 (web): a tela "O WhatsApp ainda não está ligado" explica como ligar pelo comando.

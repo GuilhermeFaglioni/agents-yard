@@ -59,9 +59,11 @@ tempo por comando, rode em segundo plano e acompanhe.
 
 ## 4. Criar a conta
 
-O instalador termina com um link `http://localhost:…/setup#code=…` e tenta abrir o navegador. Entregue o link à pessoa,
-para **ela** preencher nome, e-mail e senha. Ele deixa de valer quando a conta é criada. Para ver de novo:
-`~/.local/bin/agents-yard abrir`.
+O instalador abre o cadastro no navegador, para **a pessoa** preencher nome, e-mail e senha. Se não abrir, peça para ela
+rodar no terminal dela, fora desta conversa: `~/.local/bin/agents-yard abrir`.
+
+O link do cadastro tem um código que dá direito de criar a conta: não tente obtê-lo nem copie o link para a conversa. Ele
+deixa de valer quando a conta é criada. O mesmo vale para `agents-yard nova-senha`, que é a pessoa quem roda.
 
 ## 5. Conferir
 
@@ -84,6 +86,7 @@ Conte também:
 
 - **"Falhou em: montando a imagem" ou "subindo o banco"**: quase sempre internet ou Docker fechado. Rode de novo.
 - **"Falhou em: subindo o servidor"**: o motivo aparece logo acima. `agents-yard logs` mostra mais.
+- **"os agentes não ligaram"**: a versão nova já está no ar e nada se perdeu. Rode `agents-yard iniciar`.
 - **`Agentes: desconectados`**: veja `agents-yard logs runner`. Se o Claude Code foi instalado ou mudou de lugar depois,
   rode `agents-yard iniciar`.
 - **O agente responde com erro de login**: a pessoa roda `claude`, entra na conta e depois `agents-yard iniciar`.

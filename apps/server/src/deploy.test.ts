@@ -20,7 +20,7 @@ it('A13: instalador usa código de cadastro e aplicador preserva seed legado', (
   expect(apply.slice(seedGuardStart, seedGuardEnd)).toContain('SEED_PASSWORD');
   expect(apply.slice(seedGuardStart, seedGuardEnd)).toContain('seed-cli.ts');
   const machineGuardStart = apply.indexOf(
-    'select count(*) from machines',
+    'if tem_maquina "$commit"',
     seedGuardEnd,
   );
   const machineGuardEnd = apply.indexOf('\nfi', machineGuardStart);

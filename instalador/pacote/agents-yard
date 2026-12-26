@@ -67,11 +67,11 @@ porta_livre() {
 abrir_navegador() {
   [ "${AGENTS_YARD_NAO_ABRIR:-}" != 1 ] || return 0
   if [ "$SO" = mac ]; then
-    open "$1" >/dev/null 2>&1 || true
+    open "$1" >/dev/null 2>&1 9>&- || true
   elif command -v powershell.exe >/dev/null 2>&1; then
-    powershell.exe -NoProfile -Command "Start-Process '$1'" >/dev/null 2>&1 || true
+    powershell.exe -NoProfile -Command "Start-Process '$1'" >/dev/null 2>&1 9>&- || true
   elif [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null 2>&1; then
-    xdg-open "$1" >/dev/null 2>&1 || true
+    xdg-open "$1" >/dev/null 2>&1 9>&- || true
   fi
 }
 
@@ -176,18 +176,16 @@ UNIDADE
 }
 
 # --- instalar e atualizar ----------------------------------------------------------------------------------------
-soltar() { rm -rf "$RAIZ/estado/trava"; }
+# A trava é do sistema (some com o processo) e fica no descritor 9. O instalar.sh trava antes e a repassa aberta.
 travar() {
+  [ "${AGENTS_YARD_TRAVADO:-}" != 1 ] || return 0
   mkdir -p "$RAIZ/estado"
-  if ! mkdir "$RAIZ/estado/trava" 2>/dev/null; then
-    local dono
-    dono=$(cat "$RAIZ/estado/trava/pid" 2>/dev/null || true)
-    if [ -z "$dono" ] || kill -0 "$dono" 2>/dev/null; then
-      erro "Já há uma instalação ou atualização em andamento. Se não houver, apague $RAIZ/estado/trava."
-    fi
-  fi
-  echo $$ >"$RAIZ/estado/trava/pid"
-  trap soltar EXIT
+  exec 9>"$RAIZ/estado/trava"
+  if command -v flock >/dev/null 2>&1; then
+    flock -n 9
+  else
+    perl -MFcntl=:flock -e 'open(my $t, ">&=", 9) or exit 1; flock($t, LOCK_EX | LOCK_NB) or exit 1'
+  fi || erro 'Já há uma instalação ou atualização em andamento. Espere ela terminar e tente de novo.'
 }
 configurar() {
   mkdir -p "$RAIZ/config" "$RAIZ/copias" "$RAIZ/estado"
@@ -224,17 +222,22 @@ restaurar() { # restaurar <versão> <cópia>
     compose "$1" exec -T postgres createdb -U agents_yard agents_yard </dev/null &&
     compose "$1" exec -T postgres pg_restore -U agents_yard -d agents_yard --exit-on-error <"$2"
 }
-# Queda de energia ou interrupção no meio: o banco volta para a cópia feita antes de migrar.
-desfazer_interrompida() { # desfazer_interrompida <versão com que subir o banco>
-  local copia
-  copia=$(cat "$RAIZ/estado/em-andamento" 2>/dev/null || true)
-  [ -n "$copia" ] || return 0
-  [ -s "$copia" ] || erro "A atualização anterior foi interrompida e a cópia $copia sumiu."
-  echo '== desfazendo uma atualização interrompida'
-  compose "$1" stop server
-  compose "$1" up -d --wait postgres
-  restaurar "$1" "$copia"
-  rm -f "$RAIZ/estado/em-andamento"
+# Queda de energia ou interrupção no meio: banco e versão voltam juntos para antes da atualização.
+# estado/em-andamento tem duas linhas: a versão que estava valendo e a cópia do banco dela.
+desfeita=0
+desfazer_interrompida() {
+  local marca=$RAIZ/estado/em-andamento versao dump
+  [ -s "$marca" ] || return 0
+  versao=$(sed -n 1p "$marca")
+  dump=$(sed -n 2p "$marca")
+  [ -s "$dump" ] && [ -n "$versao" ] && [ -d "$RAIZ/versoes/$versao" ] ||
+    erro "A atualização anterior foi interrompida e não dá para desfazer: falta a versão '$versao' ou a cópia '$dump'."
+  echo "== desfazendo uma atualização interrompida (volta para $versao)"
+  compose "$versao" stop server && compose "$versao" up -d --wait postgres && restaurar "$versao" "$dump" ||
+    erro "O banco não voltou. A cópia está em $dump. Confira o Docker e tente de novo."
+  ln -sfn "versoes/$versao" "$RAIZ/atual"
+  rm -f "$marca"
+  desfeita=1
 }
 
 etapa=preparar
@@ -294,10 +297,15 @@ aplicar() {
   passo 'subindo o banco'
   compose "$nova" pull --quiet postgres
   if [ -n "$anterior" ]; then
-    desfazer_interrompida "$anterior"
+    desfazer_interrompida
+    if [ $desfeita = 1 ]; then
+      anterior=$(atual)
+      mexeu=1
+    fi
     compose "$anterior" up -d --wait postgres
     local fim=$((SECONDS + ${AGENTS_YARD_ESPERA_AGENTES:-300})) avisou=0 rodando
-    while rodando=$(sql "$anterior" "select count(*) from agent_runs where status = 'running'") &&
+    # Depois de desfazer, o servidor está parado: não há agente trabalhando para esperar.
+    while [ $desfeita = 0 ] && rodando=$(sql "$anterior" "select count(*) from agent_runs where status = 'running'") &&
       [ "$rodando" -gt 0 ] && [ $SECONDS -lt $fim ]; do
       [ $avisou = 1 ] || echo 'Esperando os agentes terminarem o que estão fazendo (até 5 minutos).'
       avisou=1
@@ -312,7 +320,9 @@ aplicar() {
     (umask 077 && compose "$anterior" exec -T postgres pg_dump -U agents_yard -d agents_yard -Fc </dev/null >"$destino.parcial")
     mv "$destino.parcial" "$destino"
     copia=$destino
-    echo "$copia" >"$RAIZ/estado/em-andamento"
+    printf '%s\n' "$anterior" "$copia" >"$RAIZ/estado/em-andamento.novo"
+    mv "$RAIZ/estado/em-andamento.novo" "$RAIZ/estado/em-andamento"
+    sync
   fi
   mexeu=1
   compose "$nova" up -d --wait postgres
@@ -321,13 +331,14 @@ aplicar() {
   passo 'subindo o servidor'
   compose "$nova" up -d postgres server
   no_ar "$nova"
-  passo 'ligando os agentes'
+  # Ponto sem retorno: a pessoa já pode estar usando a versão nova, e voltar o banco apagaria o que ela gravou.
   ln -sfn "versoes/$nova" "$RAIZ/atual"
-  servico_parar
-  servico_instalar
-  servico_iniciar
   trap - ERR INT TERM
   rm -f "$RAIZ/estado/em-andamento"
+  passo 'ligando os agentes'
+  local ligou=1
+  servico_parar
+  { servico_instalar && servico_iniciar; } || ligou=0
   mkdir -p "$HOME/.local/bin"
   if [ "$(projeto)" = agents-yard ]; then ln -sfn "$RAIZ/atual/agents-yard" "$HOME/.local/bin/agents-yard"; fi
 
@@ -350,7 +361,7 @@ aplicar() {
     *) echo "O comando fica em $HOME/.local/bin/agents-yard (essa pasta não está no seu PATH)." ;;
   esac
   if pendente; then
-    echo 'Falta criar a sua conta. Abra este link, que vale só até a conta ser criada:'
+    echo 'Falta criar a sua conta, no navegador:'
     cmd_abrir
   fi
   if [ -n "$(conf WHATSMIAU_API_KEY)" ]; then
@@ -358,6 +369,8 @@ aplicar() {
     compose "$nova" up -d --quiet-pull redis whatsmiau >"$RAIZ/registros/whatsapp.log" 2>&1 ||
       echo "Aviso: o WhatsApp não subiu (detalhes em $RAIZ/registros/whatsapp.log). O resto funciona. Tente de novo com: agents-yard iniciar"
   fi
+  [ $ligou = 1 ] ||
+    erro "A versão $nova está no ar, mas os agentes não ligaram. Tente: $RAIZ/atual/agents-yard iniciar"
 }
 
 # --- comandos ----------------------------------------------------------------------------------------------------
@@ -365,7 +378,16 @@ exigir_instalado() { [ -n "$(atual)" ] && [ -f "$CONF" ] || erro 'O Agents Yard 
 cmd_abrir() {
   local url
   url=$(conf BETTER_AUTH_URL)
-  if pendente; then url=$(compose "$(atual)" exec -T server bun conta.js link-cadastro </dev/null); fi
+  if pendente; then
+    url=$(compose "$(atual)" exec -T server bun conta.js link-cadastro </dev/null)
+    # O link dá direito de criar a conta: fora de um terminal (ferramenta de IA, registro) ele não é escrito.
+    if [ ! -t 1 ] && [ "${AGENTS_YARD_MOSTRAR_LINK:-}" != 1 ]; then
+      echo 'O cadastro deve abrir no navegador deste computador.'
+      echo "Se não abrir, rode você mesmo, no seu terminal: $RAIZ/atual/agents-yard abrir"
+      abrir_navegador "$url"
+      return
+    fi
+  fi
   echo "$url"
   abrir_navegador "$url"
 }
@@ -394,7 +416,7 @@ cmd_status() {
   fi
 }
 cmd_iniciar() {
-  desfazer_interrompida "$(atual)"
+  desfazer_interrompida
   compose "$(atual)" up -d postgres server
   no_ar "$(atual)" || erro 'O servidor não respondeu. Veja: agents-yard logs'
   servico_parar
@@ -513,7 +535,7 @@ case $comando in
   ajuda | -h | --help) ajuda ;;
   abrir | status | iniciar | parar | logs | atualizar | nova-senha | whatsapp | endereco | navegador | desinstalar)
     exigir_instalado
-    case $comando in iniciar | whatsapp | endereco | desinstalar) travar ;; esac
+    case $comando in iniciar | parar | whatsapp | endereco | desinstalar) travar ;; esac
     "cmd_$(echo "$comando" | tr - _)" "$@"
     ;;
   *)

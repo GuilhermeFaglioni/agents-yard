@@ -28,6 +28,35 @@ versao_menor() { # versao_menor <a> <b>: verdadeiro quando a < b
 soma() { if tem sha256sum; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 baixar() { curl -fsSL --proto '=https,file' --proto-redir '=https' --retry 3 -o "$2" "$BASE/$1"; }
 
+# Uma execução por vez. A trava é do sistema (some com o processo) e segue aberta, no descritor 9, até o fim.
+travar() {
+  mkdir -p "$RAIZ/estado"
+  exec 9>"$RAIZ/estado/trava"
+  if tem flock; then
+    flock -n 9
+  else
+    perl -MFcntl=:flock -e 'open(my $t, ">&=", 9) or exit 1; flock($t, LOCK_EX | LOCK_NB) or exit 1'
+  fi || {
+    echo 'Já há uma instalação ou atualização em andamento. Espere ela terminar e tente de novo.'
+    exit 1
+  }
+}
+# Troca a pasta da versão pelos arquivos conferidos agora, mesmo que ela já exista.
+colocar() { # colocar <pasta conferida> <versão>
+  local versoes=$RAIZ/versoes velha nome
+  # Troca interrompida antes: devolve a pasta que tinha saído do lugar.
+  for velha in "$versoes"/.antiga-*; do
+    [ -d "$velha" ] || continue
+    nome=${velha##*/.antiga-}
+    if [ -d "$versoes/$nome" ]; then rm -rf "$velha"; else mv "$velha" "$versoes/$nome"; fi
+  done
+  rm -rf "$versoes/.nova"
+  cp -R "$1" "$versoes/.nova"
+  [ ! -d "$versoes/$2" ] || mv "$versoes/$2" "$versoes/.antiga-$2"
+  mv "$versoes/.nova" "$versoes/$2"
+  rm -rf "$versoes/.antiga-$2"
+}
+
 conferir_maquina() {
   case $CLAUDE_MINIMO in *[!0-9.]*) echo 'Use o instalar.sh publicado na release, não o do código.'; exit 1 ;; esac
   case $(uname -s) in
@@ -124,12 +153,9 @@ principal() {
   esac
   mkdir -p "$RAIZ/versoes"
   chmod 700 "$RAIZ"
-  if [ ! -d "$RAIZ/versoes/$versao" ]; then
-    rm -rf "$RAIZ/versoes/.nova"
-    cp -R "$tmp/pacote" "$RAIZ/versoes/.nova"
-    mv "$RAIZ/versoes/.nova" "$RAIZ/versoes/$versao"
-  fi
-  "$RAIZ/versoes/$versao/agents-yard" _aplicar "$versao"
+  travar
+  colocar "$tmp/pacote" "$versao"
+  AGENTS_YARD_TRAVADO=1 "$RAIZ/versoes/$versao/agents-yard" _aplicar "$versao"
 }
 
 principal "$@"

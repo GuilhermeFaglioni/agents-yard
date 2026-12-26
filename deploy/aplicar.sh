@@ -39,6 +39,18 @@ runner_online() {
   done
   return 1
 }
+tem_maquina() { # só diz que não há com uma contagem válida igual a zero; na dúvida, o runner é conferido
+  local i n
+  for ((i = 0; i < 5; i++)); do
+    n=$(sql "$1" 'select count(*) from machines' 2>/dev/null || true)
+    case $n in
+      0) return 1 ;;
+      '' | *[!0-9]*) sleep 2 ;;
+      *) return 0 ;;
+    esac
+  done
+  return 0
+}
 restaurar() { # restaurar <commit>: banco igual à cópia
   compose "$1" exec -T postgres dropdb -U agents_yard --force --if-exists agents_yard </dev/null &&
     compose "$1" exec -T postgres createdb -U agents_yard agents_yard </dev/null &&
@@ -146,7 +158,7 @@ mv -T atual.novo atual
 systemctl daemon-reload
 sql "$commit" 'update machines set online = false'
 systemctl restart agents-yard-runner
-if [ "$(sql "$commit" 'select count(*) from machines')" -gt 0 ]; then
+if tem_maquina "$commit"; then
   if ! runner_online "$commit"; then
     journalctl -u agents-yard-runner -n 30 --no-pager >&2 || true
     [ -z "$anterior" ] || ln -sfn "releases/$anterior" atual
