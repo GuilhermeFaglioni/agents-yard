@@ -377,11 +377,16 @@ const pushSend: PushRouteDeps['send'] = async (target, payload, options) =>
   vapid.enabled
     ? sendPush(target, payload, { keys: vapid.keys, ...options })
     : { result: 'error' };
+// A assinatura segura uma conexão (LISTEN): sem soltá-la no desligamento, `pool.end()` nunca termina.
+let pushSubscription: Promise<(() => unknown) | undefined> | undefined;
 if (vapid.enabled) {
   const dispatcher = createPushDispatcher({ db, send: pushSend });
-  void eventBus
+  pushSubscription = eventBus
     .subscribe((reference) => dispatcher.handle(reference))
-    .catch((error) => console.error('push dispatcher subscribe failed', error));
+    .catch((error) => {
+      console.error('push dispatcher subscribe failed', error);
+      return undefined;
+    });
 }
 const whatsappConfig = whatsappDepsFromEnv(env);
 if (whatsappConfig.warning) console.warn(whatsappConfig.warning);
@@ -485,7 +490,14 @@ const runtime = await startServerRuntime({
     await gateway.expireHelps();
   },
   serve: () => Bun.serve({ port: env.PORT, ...composed }),
-  closeBrowser: () => realtime.closeAll(),
+  closeBrowser: async () => {
+    try {
+      await (await pushSubscription)?.();
+    } catch {
+      /* A conexão pode já ter caído; o desligamento segue. */
+    }
+    await realtime.closeAll();
+  },
   closeDatabase: () => pool.end(),
 });
 console.log(`Agents Yard server listening on :${runtime.server.port}`);
