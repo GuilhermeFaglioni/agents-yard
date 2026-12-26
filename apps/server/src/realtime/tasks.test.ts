@@ -161,6 +161,8 @@ it('hydrates task references and sends them only to channel members', async () =
           instructions: '',
           tools: ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash'],
           model: null,
+          modelProviderMode: 'default',
+          modelProviderId: null,
           effort: null,
           defaultFollowUp: 'live',
           defaultFollowUpInterval: 15,

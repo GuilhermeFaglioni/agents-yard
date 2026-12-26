@@ -412,7 +412,12 @@ describe('camada de decisão', () => {
   const ask = {
     state: 's',
     questions: [
-      { id: 'q', kind: 'choice' as const, prompt: 'quem?', options: ['a', 'b'] },
+      {
+        id: 'q',
+        kind: 'choice' as const,
+        prompt: 'quem?',
+        options: ['a', 'b'],
+      },
     ],
   };
   const envLayer = createInferenceLayer({
@@ -429,7 +434,9 @@ describe('camada de decisão', () => {
     const env = await resolveInferenceLayer(f.db, f.orgId, envLayer);
     expect((await env!.infer(ask)).provider).toBe('do-ambiente');
     await updateModelSettings(f.db, f.orgId, { decision: { mode: 'rules' } });
-    expect(await resolveInferenceLayer(f.db, f.orgId, envLayer)).toBeUndefined();
+    expect(
+      await resolveInferenceLayer(f.db, f.orgId, envLayer),
+    ).toBeUndefined();
   });
 
   it('A11: usa o provedor da org; confiança baixa e falha caem nas regras', async () => {
@@ -469,6 +476,8 @@ describe('camada de decisão', () => {
     status = 500;
     expect((await infer()).provider).toBe('rules');
     process.env.SECRETS_KEY = Buffer.alloc(32, 9).toString('base64');
-    expect(await resolveInferenceLayer(f.db, f.orgId, envLayer, net)).toBeUndefined();
+    expect(
+      await resolveInferenceLayer(f.db, f.orgId, envLayer, net),
+    ).toBeUndefined();
   });
 });

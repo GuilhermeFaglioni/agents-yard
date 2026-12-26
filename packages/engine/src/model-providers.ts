@@ -61,7 +61,9 @@ export type ModelProviderInput = {
   baseUrl?: string | null | undefined;
   model?: string | null | undefined;
 };
-export type ModelProviderPatch = Partial<Omit<ModelProviderInput, 'kind'>>;
+export type ModelProviderPatch = Omit<ModelProviderInput, 'name' | 'kind'> & {
+  name?: string | undefined;
+};
 export type DecisionMode = 'env' | 'rules' | 'provider';
 export type ModelSettingsDTO = {
   agentProviderId: string | null;
@@ -75,7 +77,13 @@ export type ModelSettingsDTO = {
 };
 export type ModelSettingsPatch = {
   agentProviderId?: string | null | undefined;
-  decision?: Partial<ModelSettingsDTO['decision']> | undefined;
+  decision?:
+    | {
+        [K in keyof ModelSettingsDTO['decision']]?:
+          | ModelSettingsDTO['decision'][K]
+          | undefined;
+      }
+    | undefined;
 };
 export type ModelProviderTestInput = {
   /** Provedor salvo; os outros campos valem por cima dele (testar antes de salvar). */
@@ -427,7 +435,17 @@ export async function updateModelSettings(
   patch: ModelSettingsPatch,
 ) {
   const current = await loadModelSettings(db, orgId);
-  const decision = { ...current.decision, ...patch.decision };
+  const wanted = patch.decision ?? {};
+  const decision: ModelSettingsDTO['decision'] = {
+    mode: wanted.mode ?? current.decision.mode,
+    providerId:
+      wanted.providerId === undefined
+        ? current.decision.providerId
+        : wanted.providerId,
+    model: wanted.model === undefined ? current.decision.model : wanted.model,
+    minConfidence: wanted.minConfidence ?? current.decision.minConfidence,
+    timeoutMs: wanted.timeoutMs ?? current.decision.timeoutMs,
+  };
   const agentProviderId =
     patch.agentProviderId === undefined
       ? current.agentProviderId

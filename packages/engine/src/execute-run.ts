@@ -37,9 +37,9 @@ import {
 import { roundUsd } from './costs';
 import { approvalDeliveryLine } from './gateway/gateway';
 import { discoverOAuth, refreshOAuthToken } from './mcp-oauth';
+import { resolveAgentProvider, resolveInferenceLayer } from './model-providers';
 import { nextRunHeartbeat } from './run-transition';
 import { buildScreenTurn, formatClock } from './screen';
-import { resolveAgentProvider, resolveInferenceLayer } from './model-providers';
 import { decryptSecret, encryptSecret } from './secrets';
 import {
   blockTaskForRunFailure,

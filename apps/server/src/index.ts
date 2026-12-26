@@ -347,12 +347,13 @@ const engineEvents = createEngineEvents(
   },
   resolveRunOwner,
 );
+const decisionLayer = inferenceLayerFromEnv(process.env);
 const engine = createEngine({
   db,
   queue,
   gateway,
   embedder,
-  inference: inferenceLayerFromEnv(process.env),
+  inference: decisionLayer,
   cleanupDevWorktree: async (orgId, teamId, rootTaskId) => {
     const result = await hub.gitWorktreeRemove(orgId, { teamId, rootTaskId });
     if (!result.ok)
@@ -414,6 +415,7 @@ const app = createApp({
   auth,
   engine: { ...engine, gateway },
   embedder,
+  models: { decisionFromEnv: decisionLayer.primaryId },
   eventBus,
   fileOperation: hub.fileOperation,
   cliCheck: hub.cliCheck,

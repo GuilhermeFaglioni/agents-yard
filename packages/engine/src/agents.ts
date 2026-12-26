@@ -52,7 +52,10 @@ async function providerChoice(
     return {};
   }
   if (input.modelProviderMode !== 'provider')
-    return { modelProviderMode: input.modelProviderMode, modelProviderId: null };
+    return {
+      modelProviderMode: input.modelProviderMode,
+      modelProviderId: null,
+    };
   const row = await assertProviderServes(
     db,
     orgId,

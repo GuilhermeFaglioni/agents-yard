@@ -87,6 +87,10 @@ import {
   mcpSessionFor,
   registerMcpRoutes,
 } from './mcp-server';
+import {
+  type ModelRouteDeps,
+  registerModelProviderRoutes,
+} from './model-provider-routes';
 import { loadMyDay } from './my-day';
 import { type PushRouteDeps, registerPushRoutes } from './push/routes';
 import type { EventBus, EventReference } from './realtime/events';
@@ -483,6 +487,8 @@ const agentCreateInput = z
     description: z.string().max(280).optional(),
     instructions: z.string().max(20_000),
     model: z.string().max(200).nullable().optional(),
+    modelProviderMode: z.enum(['default', 'machine', 'provider']).optional(),
+    modelProviderId: z.string().min(1).nullable().optional(),
     effort: effortInput.nullable().optional(),
     tools: toolsInput.optional(),
     defaultFollowUp: z.enum(['live', 'checkups', 'result_only']).optional(),
@@ -502,6 +508,8 @@ const agentPatchInput = z
     description: z.string().max(280).optional(),
     instructions: z.string().max(20_000).optional(),
     model: z.string().max(200).nullable().optional(),
+    modelProviderMode: z.enum(['default', 'machine', 'provider']).optional(),
+    modelProviderId: z.string().min(1).nullable().optional(),
     effort: effortInput.nullable().optional(),
     avatar: z.unknown().nullable().optional(),
     tools: toolsInput.optional(),
@@ -1033,6 +1041,7 @@ export function createApp({
   whatsapp,
   trustedOrigins,
   embedder,
+  models,
 }: {
   screen?: ScreenRouteDeps;
   /** Notificações push (spec passo-12/16); sem isso as rotas não existem. */
@@ -1054,6 +1063,8 @@ export function createApp({
   trustedOrigins: string[];
   /** Embedder da busca semântica (GUI-31); padrão: hash local. */
   embedder?: Embedder;
+  /** Provedores de IA (passo 15 · 02). */
+  models?: ModelRouteDeps;
 }) {
   const semanticEmbedder = embedder ?? createHashEmbedder();
   const app = new Hono<{
@@ -1724,6 +1735,12 @@ export function createApp({
       );
     return member;
   };
+  registerModelProviderRoutes(app, {
+    db,
+    requireOrg,
+    requireOwner,
+    ...models,
+  });
   const requireAgentManager = async (
     orgId: string,
     userId: string,

@@ -162,9 +162,7 @@ export function createAnthropicComplete(opts: {
       timeoutMs,
     );
     if (!Array.isArray(json.content)) throw new InvalidResponseError();
-    return json.content
-      .map((b: { text?: string }) => b.text ?? '')
-      .join('');
+    return json.content.map((b: { text?: string }) => b.text ?? '').join('');
   };
 }
 

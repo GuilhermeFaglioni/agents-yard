@@ -19,5 +19,6 @@ const (
 	brainErrorInvalidRepoURL         brainErrorCode = "invalid_repo_url"
 	brainErrorInvalidGitRequest      brainErrorCode = "invalid_git_request"
 	brainErrorUnsafeGitPath          brainErrorCode = "unsafe_git_path"
+	brainErrorProviderRejected       brainErrorCode = "provider_rejected"
 	brainErrorUnknown                brainErrorCode = "unknown"
 )

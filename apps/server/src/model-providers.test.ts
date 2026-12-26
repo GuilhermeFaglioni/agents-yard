@@ -153,10 +153,12 @@ it('A3: corpo inválido e regras do cadastro viram 400 e 409 com código', async
 });
 
 it('A5: teste de conexão devolve o motivo sem a chave', async () => {
-  const { owner } = await fixture((async () =>
-    new Response(JSON.stringify({ error: { message: `no ${KEY}` } }), {
-      status: 401,
-    })) as unknown as typeof fetch);
+  const { owner } = await fixture(
+    (async () =>
+      new Response(JSON.stringify({ error: { message: `no ${KEY}` } }), {
+        status: 401,
+      })) as unknown as typeof fetch,
+  );
   const { body, status } = await owner('POST', '/model-providers/test', {
     kind: 'anthropic',
     key: KEY,
