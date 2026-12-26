@@ -43,7 +43,7 @@ export function SetupPage() {
     <main className="ay-login">
       <form
         className="ay-login-card"
-        data-bad={!!error}
+        data-bad={!!error && error !== 'invalid_code'}
         onSubmit={submit}
         aria-label={t('setupTitle')}
       >
@@ -59,6 +59,7 @@ export function SetupPage() {
               autoComplete="off"
               spellCheck={false}
               aria-describedby="setup-code-hint"
+              aria-invalid={error === 'invalid_code' || undefined}
               required
             />
           </label>
@@ -67,6 +68,9 @@ export function SetupPage() {
           <small id="setup-code-hint" className="ay-login-hint">
             {t('setupCodeHint')}
           </small>
+        )}
+        {error === 'invalid_code' && (
+          <FormError>{t('setupError_invalid_code')}</FormError>
         )}
         <label className="ay-label">
           {t('setupName')}
@@ -89,7 +93,9 @@ export function SetupPage() {
           />
         </label>
         <PasswordField name="password" label={t('password')} isNew />
-        {error && <FormError>{t(`setupError_${error}`)}</FormError>}
+        {error && error !== 'invalid_code' && (
+          <FormError>{t(`setupError_${error}`)}</FormError>
+        )}
         <Button type="submit" variant="primary" loading={busy}>
           {t('setupSubmit')}
         </Button>

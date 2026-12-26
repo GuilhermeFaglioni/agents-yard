@@ -1854,8 +1854,12 @@ section.ay-login-card {
   display: grid;
   gap: 16px;
 }
+.ay-login .ay-field[aria-invalid="true"] {
+  border-color: color-mix(in srgb, var(--ay-danger) 50%, transparent);
+}
 .ay-login-hint {
   margin-top: -10px;
+  font-size: var(--ay-text-xs);
   color: var(--ay-fg-muted);
 }
 .ay-login-forgot {
@@ -1872,6 +1876,7 @@ section.ay-login-card {
 }
 /* Campo de senha com "Mostrar" */
 .ay-pass small {
+  font-size: var(--ay-text-xs);
   font-weight: 400;
 }
 .ay-pass-in {
