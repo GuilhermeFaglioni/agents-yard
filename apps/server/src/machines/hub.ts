@@ -75,6 +75,9 @@ export class MachineFileError extends Error {
   }
 }
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+const MCP_CALL_TIMEOUT_MS = 30_000;
+const MCP_ELICITATION_HUB_TIMEOUT_MS = 240_000;
+const MCP_HOOK_AUTHENTICATED_FIELD = '__yard_hook_authenticated';
 const FRAME_MAX_BASE64 = 273068;
 const EVIDENCE_MAX_BYTES = 1024 * 1024;
 const PERMISSION_STATES = ['granted', 'denied', 'unknown'];
@@ -1047,6 +1050,16 @@ export function createMachineHub({
       }
       let timeoutHandle: unknown;
       try {
+        const callInput =
+          frame.input !== null &&
+          typeof frame.input === 'object' &&
+          !Array.isArray(frame.input)
+            ? (frame.input as Record<string, unknown>)
+            : null;
+        const authenticatedElicitation =
+          frame.kind === 'permission' &&
+          frame.name === 'mcp__yard__elicitation' &&
+          callInput?.[MCP_HOOK_AUTHENTICATED_FIELD] === true;
         const timeout = new Promise<McpResult>((resolve) => {
           timeoutHandle = timers.setTimeout(
             () =>
@@ -1059,7 +1072,9 @@ export function createMachineHub({
                   message: 'MCP tool request timed out',
                 },
               }),
-            30_000,
+            authenticatedElicitation
+              ? MCP_ELICITATION_HUB_TIMEOUT_MS
+              : MCP_CALL_TIMEOUT_MS,
           );
         });
         const request = mcpCall

@@ -86,7 +86,10 @@ describe('MachineHub', () => {
             type: string;
             approval?: { id: string; status: string };
           };
-          if (item.type === 'approval.updated' && item.approval?.status === 'pending') {
+          if (
+            item.type === 'approval.updated' &&
+            item.approval?.status === 'pending'
+          ) {
             approvals.push(item.approval);
             resolveApproval(item.approval);
           }
@@ -110,7 +113,9 @@ describe('MachineHub', () => {
     const runnerToken = 'integration-runner-token';
     await fixture.db
       .update(schema.machines)
-      .set({ tokenHash: await Bun.CryptoHasher.hash('sha256', runnerToken, 'hex') })
+      .set({
+        tokenHash: await Bun.CryptoHasher.hash('sha256', runnerToken, 'hex'),
+      })
       .where(eq(schema.machines.id, machine.id));
     const socket = new FakeSocket();
     hub.open(socket);
@@ -126,9 +131,12 @@ describe('MachineHub', () => {
       .request(machine.id, turn, turnController.signal)
       [Symbol.asyncIterator]();
     const turnNext = turnIterator.next();
-    await waitFor(() => socket.sent.some((value) => JSON.parse(value).type === 'request'));
+    await waitFor(() =>
+      socket.sent.some((value) => JSON.parse(value).type === 'request'),
+    );
     const turnRequest = JSON.parse(
-      socket.sent.find((value) => JSON.parse(value).type === 'request') ?? 'null',
+      socket.sent.find((value) => JSON.parse(value).type === 'request') ??
+        'null',
     ) as { id: string };
     const callFrame = (id: string, name: string, input: unknown) => ({
       type: 'mcp.call',
@@ -143,7 +151,9 @@ describe('MachineHub', () => {
     });
     const ordinary = hub.message(
       socket,
-      JSON.stringify(callFrame('ordinary-call', 'mcp__calendar__ordinary_tool', {})),
+      JSON.stringify(
+        callFrame('ordinary-call', 'mcp__calendar__ordinary_tool', {}),
+      ),
     );
     const elicitation = hub.message(
       socket,
@@ -167,13 +177,27 @@ describe('MachineHub', () => {
     await waitFor(() => gatewayWaiter.wake !== null);
     await ordinary;
     const ordinaryResult = socket.sent
-      .map((value) => JSON.parse(value) as { type: string; id?: string; error?: { code?: string } })
-      .find((frame) => frame.type === 'mcp.result' && frame.id === 'ordinary-call');
-    expect(ordinaryResult).toMatchObject({ type: 'mcp.result', error: { code: 'timeout' } });
-    expect(socket.sent.some((value) => {
-      const frame = JSON.parse(value) as { type: string; id?: string };
-      return frame.type === 'mcp.result' && frame.id === 'elicitation-call';
-    })).toBe(false);
+      .map(
+        (value) =>
+          JSON.parse(value) as {
+            type: string;
+            id?: string;
+            error?: { code?: string };
+          },
+      )
+      .find(
+        (frame) => frame.type === 'mcp.result' && frame.id === 'ordinary-call',
+      );
+    expect(ordinaryResult).toMatchObject({
+      type: 'mcp.result',
+      error: { code: 'timeout' },
+    });
+    expect(
+      socket.sent.some((value) => {
+        const frame = JSON.parse(value) as { type: string; id?: string };
+        return frame.type === 'mcp.result' && frame.id === 'elicitation-call';
+      }),
+    ).toBe(false);
     expect(approvals).toHaveLength(1);
 
     fakeNow += 15_000;
@@ -189,8 +213,14 @@ describe('MachineHub', () => {
     wakeAtFortyFive?.();
     await elicitation;
     const elicitationResult = socket.sent
-      .map((value) => JSON.parse(value) as { type: string; id?: string; result?: unknown })
-      .find((frame) => frame.type === 'mcp.result' && frame.id === 'elicitation-call');
+      .map(
+        (value) =>
+          JSON.parse(value) as { type: string; id?: string; result?: unknown },
+      )
+      .find(
+        (frame) =>
+          frame.type === 'mcp.result' && frame.id === 'elicitation-call',
+      );
     expect(elicitationResult?.result).toMatchObject({
       hookSpecificOutput: { action: 'accept', content: {} },
     });

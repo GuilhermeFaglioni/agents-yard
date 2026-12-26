@@ -312,6 +312,14 @@ export type ApprovalDTO = {
   toolName?: string | undefined;
   /** Só em `toolName === 'add_rule'`: o texto exato guardado no pedido (R10); o cartão nunca lê o título. */
   addRule?: { agentId: string; agentName: string; text: string } | undefined;
+  /** Só em confirmações MCP: dados estruturados apresentados fora da mensagem do conector. */
+  mcpElicitation?:
+    | {
+        serverName: string;
+        toolName?: string;
+        field?: { name: string; title?: string; description?: string };
+      }
+    | undefined;
   /** Passo 10: só o dono decide aprovações de desktop; `validity` é a escolha da pessoa. */
   deciderScope?: 'channel' | 'owner' | undefined;
   validity?: '15m' | '1h' | 'run' | null | undefined;

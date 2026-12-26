@@ -114,14 +114,21 @@ it('A6/A7: runner antigo sem marcador não autentica nomes reservados no servido
     turnSeq: 1,
   } as TurnCtx;
   const request = mock(async (..._args: unknown[]) => ({ action: 'accept' }));
-  const result = mock(async (..._args: unknown[]) => ({ additionalContext: '' }));
-  const permission = mock(async (..._args: unknown[]) => ({ behavior: 'allow' }));
+  const result = mock(async (..._args: unknown[]) => ({
+    additionalContext: '',
+  }));
+  const permission = mock(async (..._args: unknown[]) => ({
+    behavior: 'allow',
+  }));
   const gateway = {
     requestMcpElicitation: request,
     mcpElicitationResult: result,
     permission,
   };
-  for (const name of ['mcp__yard__elicitation', 'mcp__yard__elicitation_result']) {
+  for (const name of [
+    'mcp__yard__elicitation',
+    'mcp__yard__elicitation_result',
+  ]) {
     const call: McpCall = {
       type: 'mcp.call',
       id: 'mcp-call-untrusted',

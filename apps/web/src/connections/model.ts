@@ -260,10 +260,17 @@ export function activeWorktrees(
 
 /** O servidor guarda `mcp__<servidor>__<ferramenta>` em `detail`. A ponte interna `yard` não é externa. */
 export function parseMcpApproval(
-  a: Pick<ApprovalDTO, 'detail'> & Partial<Pick<ApprovalDTO, 'toolName'>>,
-): { server: string; tool: string } | null {
+  a: Pick<ApprovalDTO, 'detail'> &
+    Partial<Pick<ApprovalDTO, 'toolName' | 'mcpElicitation'>>,
+): { server: string; tool: string; elicitation: boolean } | null {
+  if (a.mcpElicitation)
+    return {
+      server: a.mcpElicitation.serverName,
+      tool: a.mcpElicitation.toolName ?? '',
+      elicitation: true,
+    };
   const value = a.toolName?.startsWith('mcp__') ? a.toolName : a.detail;
   const m = /^mcp__([A-Za-z0-9][A-Za-z0-9.-]*)__(.+)$/.exec(value);
   if (!m || m[1] === 'yard') return null;
-  return { server: m[1] as string, tool: m[2] as string };
+  return { server: m[1] as string, tool: m[2] as string, elicitation: false };
 }

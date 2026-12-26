@@ -170,7 +170,7 @@ func (manager *turnManager) runSession(queue <-chan requestFrame) {
 }
 
 func (manager *turnManager) callMCP(ctx context.Context, turnID, token, kind, name string, input any, workdir string) (json.RawMessage, error) {
-	return manager.callMCPWithTimeout(ctx, turnID, token, kind, name, input, workdir, 5*time.Minute)
+	return manager.callMCPWithTimeout(ctx, turnID, token, kind, name, input, workdir, mcpRunnerCallTimeout)
 }
 
 func (manager *turnManager) authorizeCLI(ctx context.Context, runID string, turnSeq int, cliToolID string, argv []string, cwd string) (bool, error) {

@@ -303,7 +303,9 @@ describe('A4 · confirmação de elicitation MCP', () => {
     expect(screen.getByText(T('approvalMcpField'))).toBeTruthy();
     expect(screen.getByText('confirm')).toBeTruthy();
     expect(screen.getByText('Delete event')).toBeTruthy();
-    expect(screen.getByText('Sends confirmation to the connector.')).toBeTruthy();
+    expect(
+      screen.getByText('Sends confirmation to the connector.'),
+    ).toBeTruthy();
     expect(screen.getByText(T('approvalMcpBooleanYes'))).toBeTruthy();
   });
 

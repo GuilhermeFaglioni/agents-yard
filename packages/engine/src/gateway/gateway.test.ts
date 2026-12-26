@@ -4,8 +4,8 @@ import { and, desc, eq } from 'drizzle-orm';
 import { addAgentGoal, listAgentGoals } from '../agent-goals';
 import { createEngineFixture } from '../test-utils';
 import {
-  approvalDeliveryLine,
   type ApprovalDTO,
+  approvalDeliveryLine,
   CONVERSATION_MAX_HOPS,
   createToolGateway,
   type TurnCtx,
@@ -1494,14 +1494,22 @@ it('A2/A8: MCP real agents_yard_elicitation não se confunde com a aprovação i
       workdir: '/tmp',
       home: '/tmp',
     });
-    expect(approvals.some((row) => row.toolName === 'mcp__calendar__agents_yard_elicitation')).toBe(true);
+    expect(
+      approvals.some(
+        (row) => row.toolName === 'mcp__calendar__agents_yard_elicitation',
+      ),
+    ).toBe(true);
 
-    const pending = elicit(gateway).requestMcpElicitation(ctx, 'request-distinct-type', {
-      mcp_server_name: 'calendar',
-      message: 'Confirm the connector request?',
-      mode: 'form',
-      requested_schema: { type: 'object', properties: {} },
-    });
+    const pending = elicit(gateway).requestMcpElicitation(
+      ctx,
+      'request-distinct-type',
+      {
+        mcp_server_name: 'calendar',
+        message: 'Confirm the connector request?',
+        mode: 'form',
+        requested_schema: { type: 'object', properties: {} },
+      },
+    );
     const internal = await Promise.race([
       internalPublished,
       pending.then(() => null),
@@ -1593,7 +1601,11 @@ it('A8: PostToolUse sem id consome resultados concorrentes e não atribui recusa
       events: {
         publish(event: never) {
           const item = event as { type: string; approval?: ApprovalDTO };
-          if (item.type === 'approval.updated' && item.approval?.toolName === '__yard_internal_mcp_elicitation__' && item.approval.status === 'pending')
+          if (
+            item.type === 'approval.updated' &&
+            item.approval?.toolName === '__yard_internal_mcp_elicitation__' &&
+            item.approval.status === 'pending'
+          )
             approvals.push(item.approval);
         },
       },
@@ -1623,12 +1635,16 @@ it('A8: PostToolUse sem id consome resultados concorrentes e não atribui recusa
     ).hookSpecificOutput.additionalContext;
     expect(previousTurn).toBeUndefined();
 
-    const second = await elicit(gateway).requestMcpElicitation(ctx, 'request-two', {
-      mcp_server_name: 'calendar',
-      message: 'Confirm second connector action?',
-      mode: 'form',
-      requested_schema: { type: 'object', properties: {} },
-    });
+    const second = await elicit(gateway).requestMcpElicitation(
+      ctx,
+      'request-two',
+      {
+        mcp_server_name: 'calendar',
+        message: 'Confirm second connector action?',
+        mode: 'form',
+        requested_schema: { type: 'object', properties: {} },
+      },
+    );
     expect(hookOutput(second).hookSpecificOutput.action).toBe('cancel');
     await waitForApproval(1);
     const postTool = hookOutput(
@@ -1674,13 +1690,17 @@ it('A8: PostToolUse correlaciona por tool_use_id quando o hook oferece o id', as
         },
       },
     });
-    const denied = elicit(gateway).requestMcpElicitation(ctx, 'request-denied-id', {
-      mcp_server_name: 'calendar',
-      message: 'Confirme a primeira solicitação de teste.',
-      tool_use_id: 'tool-use-denied',
-      mode: 'form',
-      requested_schema: { type: 'object', properties: {} },
-    });
+    const denied = elicit(gateway).requestMcpElicitation(
+      ctx,
+      'request-denied-id',
+      {
+        mcp_server_name: 'calendar',
+        message: 'Confirme a primeira solicitação de teste.',
+        tool_use_id: 'tool-use-denied',
+        mode: 'form',
+        requested_schema: { type: 'object', properties: {} },
+      },
+    );
     const deniedApproval = await waitForApproval(0);
     await gateway.decideApproval({
       orgId: f.orgId,
@@ -1690,13 +1710,17 @@ it('A8: PostToolUse correlaciona por tool_use_id quando o hook oferece o id', as
     });
     expect(hookOutput(await denied).hookSpecificOutput.action).toBe('decline');
 
-    const timedOut = await elicit(gateway).requestMcpElicitation(ctx, 'request-timeout-id', {
-      mcp_server_name: 'calendar',
-      message: 'Confirme a segunda solicitação de teste.',
-      tool_use_id: 'tool-use-timeout',
-      mode: 'form',
-      requested_schema: { type: 'object', properties: {} },
-    });
+    const timedOut = await elicit(gateway).requestMcpElicitation(
+      ctx,
+      'request-timeout-id',
+      {
+        mcp_server_name: 'calendar',
+        message: 'Confirme a segunda solicitação de teste.',
+        tool_use_id: 'tool-use-timeout',
+        mode: 'form',
+        requested_schema: { type: 'object', properties: {} },
+      },
+    );
     expect(hookOutput(timedOut).hookSpecificOutput.action).toBe('cancel');
     await waitForApproval(1);
 

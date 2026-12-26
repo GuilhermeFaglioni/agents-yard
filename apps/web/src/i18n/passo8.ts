@@ -184,6 +184,14 @@ export const passo8 = {
     // aprovação de MCP no chat
     approvalMcpBadge: 'MCP · {{server}}',
     approvalMcpMessage: 'Mensagem do servidor MCP',
+    approvalMcpMessageByConnector: 'Mensagem escrita pelo conector',
+    approvalMcpConnector: 'Conector MCP',
+    approvalMcpTool: 'Ferramenta em execução',
+    approvalMcpField: 'Campo',
+    approvalMcpFieldTitle: 'Título do campo',
+    approvalMcpFieldDescription: 'Descrição do campo',
+    approvalMcpValueSent: 'Valor enviado se aprovada',
+    approvalMcpBooleanYes: 'Sim',
     approvalMcpElicitationDetails:
       'Confirmação separada solicitada pelo servidor MCP; confiar no conector não aprova este pedido.',
     approvalMcpUrlUnsupported:
@@ -429,6 +437,14 @@ export const passo8 = {
     connSummary_none: 'none',
     approvalMcpBadge: 'MCP · {{server}}',
     approvalMcpMessage: 'MCP server message',
+    approvalMcpMessageByConnector: 'Message written by the connector',
+    approvalMcpConnector: 'MCP connector',
+    approvalMcpTool: 'Tool in progress',
+    approvalMcpField: 'Field',
+    approvalMcpFieldTitle: 'Field title',
+    approvalMcpFieldDescription: 'Field description',
+    approvalMcpValueSent: 'Value sent if approved',
+    approvalMcpBooleanYes: 'Yes',
     approvalMcpElicitationDetails:
       'This is a separate confirmation requested by the MCP server. Trusting the connector does not approve it.',
     approvalMcpUrlUnsupported:

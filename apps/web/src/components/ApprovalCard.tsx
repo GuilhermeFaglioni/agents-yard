@@ -62,7 +62,7 @@ export function ApprovalCard({
   const pending = approval.status === 'pending';
   const addRule = parseAddRule(approval);
   const mcp = parseMcpApproval(approval);
-  const mcpElicitation = mcp?.tool === 'agents_yard_elicitation';
+  const mcpElicitation = mcp?.elicitation === true;
   const mcpElicitationReasons: Record<string, string> = {
     yard_mcp_elicitation_url_unsupported: t('approvalMcpUrlUnsupported'),
     yard_mcp_elicitation_schema_unsupported: t('approvalMcpSchemaUnsupported'),
@@ -133,17 +133,53 @@ export function ApprovalCard({
           {approval.detail}
         </p>
       ) : mcp ? (
-        <p className="ay-card-detail mcp">
-          <code>{`${mcp.server} › ${mcp.tool}`}</code>
-          {mcpElicitation && (
+        <>
+          {mcpElicitation ? (
             <>
-              <br />
-              <small>{t('approvalMcpMessage')}</small>
-              <br />
-              <span>{approval.detail}</span>
+              <p className="ay-card-detail mcp">
+                <small>{t('approvalMcpMessageByConnector')}</small>
+                <br />
+                <span>{approval.detail}</span>
+              </p>
+              <dl className="ay-card-context mcp-elicitation-context">
+                <dt>{t('approvalMcpConnector')}</dt>
+                <dd>{mcp.server}</dd>
+                {mcp.tool && (
+                  <>
+                    <dt>{t('approvalMcpTool')}</dt>
+                    <dd>
+                      <code>{mcp.tool}</code>
+                    </dd>
+                  </>
+                )}
+                {approval.mcpElicitation?.field && (
+                  <>
+                    <dt>{t('approvalMcpField')}</dt>
+                    <dd>{approval.mcpElicitation.field.name}</dd>
+                    {approval.mcpElicitation.field.title && (
+                      <>
+                        <dt>{t('approvalMcpFieldTitle')}</dt>
+                        <dd>{approval.mcpElicitation.field.title}</dd>
+                      </>
+                    )}
+                    {approval.mcpElicitation.field.description && (
+                      <>
+                        <dt>{t('approvalMcpFieldDescription')}</dt>
+                        <dd>{approval.mcpElicitation.field.description}</dd>
+                      </>
+                    )}
+                    <dt>{t('approvalMcpValueSent')}</dt>
+                    <dd>{t('approvalMcpBooleanYes')}</dd>
+                  </>
+                )}
+              </dl>
             </>
+          ) : (
+            <p className="ay-card-detail mcp">
+              <code>{`${mcp.server} › ${mcp.tool}`}</code>
+            </p>
           )}
-        </p>
+        </>
       ) : (
         <pre className="ay-card-detail">{approval.detail}</pre>
       )}
