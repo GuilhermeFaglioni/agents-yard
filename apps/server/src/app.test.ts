@@ -148,6 +148,35 @@ it('A3: cadastro cria espaço completo, repassa sessão e permite login', async 
   expect(login.status).toBe(200);
 });
 
+it('A4: cadastros simultâneos deixam um único dono', async () => {
+  const { app, db } = await fixture(undefined, {
+    setupCode: 'install-code-0123456789abcdef01234567',
+    runnerToken: 'runner-token-for-first-access',
+  });
+  const signup = (email: string) =>
+    app.request('/api/setup', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'http://localhost:3000',
+      },
+      body: JSON.stringify({
+        code: 'install-code-0123456789abcdef01234567',
+        name: 'Dona',
+        email,
+        password: 'senha-segura-para-teste',
+      }),
+    });
+  const responses = await Promise.all([
+    signup('dona1@example.com'),
+    signup('dona2@example.com'),
+  ]);
+
+  expect(responses.map(({ status }) => status).sort()).toEqual([201, 409]);
+  expect(await db.select().from(schema.members)).toHaveLength(1);
+  expect(await db.select().from(schema.user)).toHaveLength(1);
+});
+
 async function fixture(
   cliCheck?: (
     machineId: string,
