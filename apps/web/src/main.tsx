@@ -3,6 +3,7 @@ import { RouterProvider } from '@tanstack/react-router';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { I18nextProvider } from 'react-i18next';
+import { createAccountApi } from './account/api';
 import { fetchApi } from './chat/api';
 import { createFakeChat } from './chat/fakes';
 import { wsRealtime } from './chat/realtime';
@@ -43,6 +44,7 @@ const router = createAppRouter({
   },
   api: fake?.api ?? fetchApi,
   realtime: fake?.realtime ?? wsRealtime,
+  ...(fake ? {} : { account: createAccountApi() }),
 });
 applyTheme(readThemePref());
 watchSystemTheme();

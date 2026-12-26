@@ -1847,6 +1847,58 @@ body,
   margin: 0;
 }
 
+section.ay-login-card {
+  width: min(100%, 420px);
+  padding: 32px;
+  border-radius: var(--ay-radius-lg);
+  display: grid;
+  gap: 16px;
+}
+.ay-login-hint {
+  margin-top: -10px;
+  color: var(--ay-fg-muted);
+}
+.ay-login-forgot {
+  font-size: var(--ay-text-sm);
+  color: var(--ay-fg-muted);
+}
+.ay-login-forgot summary {
+  cursor: pointer;
+  width: fit-content;
+  padding: 4px 0;
+}
+.ay-login-forgot p {
+  margin: 4px 0 0;
+}
+/* Campo de senha com "Mostrar" */
+.ay-pass small {
+  font-weight: 400;
+}
+.ay-pass-in {
+  position: relative;
+  display: block;
+}
+.ay-pass-in .ay-field {
+  width: 100%;
+  padding-right: 84px;
+}
+.ay-pass-in button {
+  position: absolute;
+  inset: 0 0 0 auto;
+  min-width: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--ay-radius-md);
+  background: none;
+  color: var(--ay-fg-muted);
+  font: inherit;
+  font-size: var(--ay-text-xs);
+  cursor: pointer;
+}
+.ay-pass-in button:hover {
+  color: var(--ay-fg);
+}
+
 /* ===== Páginas migradas (tarefas/agentes) dentro do shell ===== */
 .ay-tasks,
 .ay-page {
