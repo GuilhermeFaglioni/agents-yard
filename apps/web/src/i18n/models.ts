@@ -19,7 +19,7 @@ export const models = {
     modelsView: 'Ver',
     modelsWho: 'Quem decide',
     modelsRules: 'Só regras (rodízio)',
-    modelsEnv: 'Padrão do servidor ({{name}})',
+    modelsEnv: 'Padrão do servidor: {{name}}',
     modelsMinConfidence: 'Confiança mínima',
     modelsMinConfidenceHint:
       'De 0 a 1. Resposta abaixo disso é ignorada e valem as regras.',
@@ -33,6 +33,7 @@ export const models = {
     modelsColUse: 'Serve para',
     modelsUseAgents: 'agentes',
     modelsUseDecisions: 'decisões',
+    modelsAgentCount_zero: 'nenhum agente',
     modelsAgentCount_one: '{{count}} agente',
     modelsAgentCount_other: '{{count}} agentes',
     modelsNote:
@@ -96,6 +97,8 @@ export const models = {
     modelsDangerBody: 'Remove o cadastro e a chave.',
     modelsDelete: 'Excluir {{name}}',
     modelsDeleteTitle: 'Excluir “{{name}}”?',
+    modelsDeleteBody_zero:
+      'Nenhum agente usa este provedor. Não dá para desfazer.',
     modelsDeleteBody_one:
       '{{count}} agente usa este provedor e volta ao padrão. Não dá para desfazer.',
     modelsDeleteBody_other:
@@ -133,7 +136,7 @@ export const models = {
     modelsView: 'View',
     modelsWho: 'Who decides',
     modelsRules: 'Rules only (round-robin)',
-    modelsEnv: 'Server default ({{name}})',
+    modelsEnv: 'Server default: {{name}}',
     modelsMinConfidence: 'Minimum confidence',
     modelsMinConfidenceHint:
       'From 0 to 1. Answers below it are ignored and the rules apply.',
@@ -147,6 +150,7 @@ export const models = {
     modelsColUse: 'Works for',
     modelsUseAgents: 'agents',
     modelsUseDecisions: 'decisions',
+    modelsAgentCount_zero: 'no agents',
     modelsAgentCount_one: '{{count}} agent',
     modelsAgentCount_other: '{{count}} agents',
     modelsNote:
@@ -211,6 +215,8 @@ export const models = {
     modelsDangerBody: 'Removes the entry and its key.',
     modelsDelete: 'Delete {{name}}',
     modelsDeleteTitle: 'Delete “{{name}}”?',
+    modelsDeleteBody_zero:
+      'No agent uses this provider. This cannot be undone.',
     modelsDeleteBody_one:
       '{{count}} agent uses this provider and goes back to the default. This cannot be undone.',
     modelsDeleteBody_other:

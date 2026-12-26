@@ -33,9 +33,9 @@ it('A1: nome único por org, tipos e modos válidos, provider exige id da mesma 
     await db.execute(
       sql`insert into agents (id, org_id, name, handle, instructions, brain) values ('a1','o1','A','a1x','','claude_code')`,
     );
-    const agent = await db.execute(
+    const agent = (await db.execute(
       sql`select model_provider_mode, model_provider_id from agents`,
-    );
+    )) as { rows: unknown[] };
     expect(agent.rows).toEqual([
       { model_provider_mode: 'default', model_provider_id: null },
     ]);

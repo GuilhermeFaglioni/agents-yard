@@ -122,6 +122,7 @@ describe('Configurações → Modelos de IA', () => {
     expect(rows[0]?.textContent).toContain('2 agentes');
     expect(rows[0]?.textContent).toContain(T('modelsUseDecisions'));
     expect(rows[1]?.textContent).not.toContain(T('modelsUseDecisions'));
+    expect(rows[1]?.textContent).toContain('nenhum agente');
   });
 
   it('A12: vazio explica o login do computador e oferece o primeiro cadastro', async () => {

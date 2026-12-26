@@ -55,7 +55,7 @@ export function AgentModelFields({
   return (
     <>
       {(providers.length > 0 || !inherits) && (
-        <label className="ay-label">
+        <label className="ay-label ay-two-full">
           {t('agentProvider')}
           <select
             className="ay-field"

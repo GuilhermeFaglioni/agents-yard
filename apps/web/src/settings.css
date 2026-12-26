@@ -1321,6 +1321,9 @@ p.ay-set-pushmsg[role="alert"] {
 }
 
 /* ----- Modelos de IA (passo 15 · 02) ----- */
+.ay-two > .ay-two-full {
+  grid-column: 1 / -1;
+}
 .ay-models-test {
   display: flex;
   flex-wrap: wrap;
