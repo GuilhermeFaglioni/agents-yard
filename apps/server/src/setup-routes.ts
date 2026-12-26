@@ -37,6 +37,15 @@ function errorResponse(
 
 export function createSetupRoutes(deps: SetupRouteDeps) {
   const routes = new Hono();
+  let setupTail: Promise<void> = Promise.resolve();
+  const serializeSetup = <T>(run: () => Promise<T>) => {
+    const result = setupTail.then(run, run);
+    setupTail = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  };
 
   const hasMembers = async () => {
     const [member] = await deps.db
@@ -52,7 +61,8 @@ export function createSetupRoutes(deps: SetupRouteDeps) {
     return c.json({ pending: !(await hasMembers()) });
   });
 
-  routes.post('/', async (c) => {
+  routes.post('/', (c) =>
+    serializeSetup(async () => {
     const origin = c.req.header('origin');
     const trustedOrigin = origin
       ? deps.trustedOrigins.some((allowed) => {
@@ -126,7 +136,7 @@ export function createSetupRoutes(deps: SetupRouteDeps) {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          origin,
+          origin: origin ?? '',
         },
         body: JSON.stringify({
           name: parsed.data.name,
@@ -147,12 +157,13 @@ export function createSetupRoutes(deps: SetupRouteDeps) {
       db: deps.db,
       ownerUserId: user.id,
       runnerToken: deps.runnerToken,
-      timezone: parsed.data.timezone,
+      ...(parsed.data.timezone ? { timezone: parsed.data.timezone } : {}),
     });
     for (const cookie of signup.headers.getSetCookie())
       c.header('Set-Cookie', cookie, { append: true });
     return c.json({ ok: true }, 201);
-  });
+    }),
+  );
 
   return routes;
 }
