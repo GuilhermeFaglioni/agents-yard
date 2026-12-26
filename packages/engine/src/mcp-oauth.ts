@@ -222,6 +222,11 @@ export async function createAuthorizationUrl(
   url.searchParams.set('code_challenge_method', 'S256');
   if (scopes?.length) url.searchParams.set('scope', scopes.join(' '));
   if (metadata.resource) url.searchParams.set('resource', metadata.resource);
+  // O Google só devolve refresh token com estes parâmetros próprios; sem ele a conexão morre em uma hora.
+  if (url.hostname === 'accounts.google.com') {
+    url.searchParams.set('access_type', 'offline');
+    url.searchParams.set('prompt', 'consent');
+  }
   return {
     url: url.toString(),
     clientId,

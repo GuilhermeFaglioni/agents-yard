@@ -11,6 +11,7 @@ import { eq } from 'drizzle-orm';
 import { createApp } from './app';
 import { createAuth } from './auth';
 import { createEngineEvents, createMemoryEventBus } from './realtime/events';
+import { decryptSecret } from './secrets';
 import { createTestSession } from './test-auth';
 
 // Passo 12 · 18 (GUI-39): catálogo de conectores por categoria.
@@ -109,7 +110,7 @@ it('instalação de MCP grava nome aceito pelo runner (sem espaço), mantendo o 
   const res = await call(
     'POST',
     '/connectors/catalog/google-calendar-mcp/install',
-    { oauthClient: { clientId: 'cliente-x', clientSecret: 'segredo-x' } },
+    { oauthClient: { clientId: 'cliente-x', clientSecret: ' segredo-x\n' } },
   );
   expect(res.status).toBe(201);
   const dto = (await res.json()) as { id: string };
@@ -118,6 +119,19 @@ it('instalação de MCP grava nome aceito pelo runner (sem espaço), mantendo o 
     .from(schema.mcpServers)
     .where(eq(schema.mcpServers.id, dto.id));
   expect(row?.name).toBe('Google-Agenda');
+  // espaço ou quebra de linha colados junto fazem o Google recusar o cliente
+  expect(
+    decryptSecret<string>(
+      row?.oauthClientSecretCiphertext ?? '',
+      process.env.SECRETS_KEY,
+      {
+        orgId: row?.orgId ?? '',
+        table: 'mcp_servers',
+        recordId: dto.id,
+        field: 'oauth_client_secret_ciphertext',
+      },
+    ),
+  ).toBe('segredo-x');
   expect(row?.name).toMatch(/^[A-Za-z0-9][A-Za-z0-9.-]{0,99}$/);
 });
 it('A6: preset oauth-app exige client ID próprio e preset comum recusa oauthClient', async () => {
@@ -195,5 +209,24 @@ it('A8: a autorização leva os escopos do preset', async () => {
     { clientId: 'meu-cliente' },
     ['scope.a', 'scope.b'],
   );
-  expect(new URL(result.url).searchParams.get('scope')).toBe('scope.a scope.b');
+  const params = new URL(result.url).searchParams;
+  expect(params.get('scope')).toBe('scope.a scope.b');
+  expect(params.has('access_type')).toBe(false);
+});
+
+it('Google: pede acesso prolongado, senão a conexão morre em uma hora', async () => {
+  const result = await createAuthorizationUrl(
+    {
+      issuer: 'https://accounts.google.com',
+      authorizationEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
+      tokenEndpoint: 'https://oauth2.googleapis.com/token',
+    },
+    'http://localhost:3000/api/mcp-oauth/callback',
+    'state',
+    'verifier',
+    { clientId: 'meu-cliente' },
+  );
+  const params = new URL(result.url).searchParams;
+  expect(params.get('access_type')).toBe('offline');
+  expect(params.get('prompt')).toBe('consent');
 });

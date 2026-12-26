@@ -8392,6 +8392,7 @@ describe('server API', () => {
     process.env.WEB_ORIGIN = 'http://localhost:5173';
     let fakePort = 0;
     let exchangeCount = 0;
+    let refuseWith: string | null = null;
     const fake = Bun.serve({
       port: 0,
       fetch: async (request) => {
@@ -8413,6 +8414,8 @@ describe('server API', () => {
             client_secret: 'fake-client-secret',
           });
         if (url.pathname === '/token') {
+          if (refuseWith)
+            return Response.json({ error: refuseWith }, { status: 401 });
           exchangeCount++;
           return Response.json({
             access_token: 'fake-access-secret',
@@ -8507,6 +8510,29 @@ describe('server API', () => {
         (await app.request('/api/mcp-oauth/callback?code=without-state'))
           .status,
       ).toBe(400);
+      for (const [reason, text] of [
+        ['invalid_client', 'segredo do cliente'],
+        ['<img src=x>', 'Tente conectar de novo'],
+      ] as const) {
+        refuseWith = reason;
+        const again = await app.request(
+          `/api/orgs/${orgId}/mcp-servers/${server.id}/connect`,
+          { method: 'POST', headers },
+        );
+        const { authorizationUrl: url } = (await again.json()) as {
+          authorizationUrl: string;
+        };
+        const refused = await app.request(
+          `/api/mcp-oauth/callback?state=${encodeURIComponent(new URL(url).searchParams.get('state') ?? '')}&code=c`,
+        );
+        expect(refused.status).toBe(400);
+        const refusedPage = await refused.text();
+        expect(refusedPage).toContain(text);
+        expect(refusedPage).not.toContain('<img');
+        // com motivo para ler, a página não se fecha sozinha
+        expect(refusedPage).not.toContain('window.close');
+      }
+      refuseWith = null;
       const reconnect = await app.request(
         `/api/orgs/${orgId}/mcp-servers/${server.id}/connect`,
         { method: 'POST', headers },
