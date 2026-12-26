@@ -114,7 +114,24 @@ describe('conferência do arquivo', () => {
     expect(inspectAttachment({ name: 'a', content: photo }).width).toBe(5);
     expect(await type(photo.subarray(0, -2))).toBe('attachment_type');
     expect(await type(photo.subarray(0, -13))).toBe('attachment_type');
+    // FF D9 dentro do cabeçalho dos dados não é o fim
+    expect(
+      await type(
+        Buffer.concat([
+          sampleJpeg(5, 7).subarray(0, -13),
+          Buffer.from([0xff, 0xda, 0, 12, 0xff, 0xd9]),
+        ]),
+      ),
+    ).toBe('attachment_type');
     // nem a revisão anterior do PDF vale pelo fim da atual
+    const update =
+      '\n2 0 obj\n<< >>\nendobj\nxref\n0 1\ntrailer\nstartxref\n9\n';
+    for (let end = 2; end <= update.length; end += 1)
+      expect(
+        await type(
+          Buffer.concat([samplePdf(), Buffer.from(update.slice(0, end))]),
+        ),
+      ).toBe('attachment_type');
     const revised = (tail: string) =>
       Buffer.concat([samplePdf(), Buffer.from(`\n2 0 obj\n<< >>\n${tail}`)]);
     expect(await type(revised('endobj\n'))).toBe('attachment_type');

@@ -72,7 +72,10 @@ function jpegSize(b: Buffer): [number, number] | null {
     )
       size = [b.readUInt16BE(at + 7), b.readUInt16BE(at + 5)];
     if (marker === 0xda)
-      return b.lastIndexOf(Buffer.from([0xff, 0xd9])) > at ? size : null;
+      return b.lastIndexOf(Buffer.from([0xff, 0xd9])) >=
+        at + 2 + b.readUInt16BE(at + 2)
+        ? size
+        : null;
     if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
       at += 2;
       continue;
@@ -158,11 +161,11 @@ function complete(b: Buffer, mediaType: AttachmentMediaType) {
         )
       );
     case 'application/pdf': {
-      // cada revisão termina em startxref e %%EOF; objeto depois do último é revisão cortada
+      // cada revisão termina em startxref e %%EOF; outra revisão começando depois do último está cortada
       const end = b.lastIndexOf('%%EOF');
       return (
         end > b.lastIndexOf('startxref') &&
-        !/\d\s{1,8}obj\b/.test(b.toString('latin1', end))
+        !/^%%EOF\s*(?:\d|xref)/.test(b.toString('latin1', end))
       );
     }
   }
