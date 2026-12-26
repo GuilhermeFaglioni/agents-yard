@@ -293,6 +293,7 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 		event.Output = redactSecretString(event.Output, secretValues)
 		event.Message = redactSecretString(event.Message, secretValues)
 		event.Name = redactSecretString(event.Name, secretValues)
+		event.Model = redactSecretString(event.Model, secretValues)
 		event.Input = redactSecretValue(event.Input, secretValues)
 		return originalEmit(event)
 	}
@@ -813,11 +814,12 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 				_ = json.Unmarshal(row["usage"], &usage)
 				if errorResult {
 					message := redactSecretString(finalText, secretValues)
-					if refused := classifyProviderError(turn.Provider, message); refused != nil {
+					details := redactSecretString(stderr.String(), secretValues)
+					if refused := classifyProviderError(turn.Provider, message, details); refused != nil {
 						resultError = refused
 						goto finished
 					}
-					classified := classifyCLIError(message, redactSecretString(stderr.String(), secretValues))
+					classified := classifyCLIError(message, details)
 					resultError = &classified
 					goto finished
 				}

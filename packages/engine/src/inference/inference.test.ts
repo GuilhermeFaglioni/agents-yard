@@ -39,6 +39,17 @@ describe('rules', () => {
 });
 
 describe('jev', () => {
+  test('escolha fora das opções enviadas é descartada', async () => {
+    const p = createJevProvider({
+      apiKey: 'k',
+      fetch: fakeFetch(
+        { answers: { next: { choice: 'texto do provedor', confidence: 1 } } },
+        [],
+      ),
+    });
+    const { answers } = await p.infer(req);
+    expect(answers.find((a) => a.id === 'next')).toBeUndefined();
+  });
   test('request shape and mapping', async () => {
     const calls: { url: string; init: RequestInit }[] = [];
     const p = createJevProvider({

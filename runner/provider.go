@@ -100,12 +100,12 @@ func providerUsage(provider *modelProviderWire, row map[string]json.RawMessage) 
 }
 
 // classifyProviderError separa a recusa do provedor (chave, crédito, modelo) do login do computador.
-// `message` já chega sem a chave.
-func classifyProviderError(provider *modelProviderWire, message string) *turnResult {
+// `message` e `stderr` já chegam sem a chave.
+func classifyProviderError(provider *modelProviderWire, message, stderr string) *turnResult {
 	if provider == nil {
 		return nil
 	}
-	text := strings.ToLower(message)
+	text := strings.ToLower(message + "\n" + stderr)
 	for _, mark := range []string{
 		"invalid api key", "credit balance", "api error: 401", "api error: 402", "api error: 403", "authentication_error",
 		"permission_error", "invalid bearer token", "oauth token", "not logged in", "please run /login",

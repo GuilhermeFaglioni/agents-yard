@@ -36,7 +36,8 @@ function fromJev(q: InferenceQuestion, raw: unknown): InferenceAnswer | null {
       ? (a.probabilities as Record<string, number>)
       : undefined;
   if (q.kind === 'choice') {
-    if (typeof a.choice !== 'string') return null;
+    if (typeof a.choice !== 'string' || !q.options.includes(a.choice))
+      return null;
     return {
       id: q.id,
       choice: a.choice,

@@ -330,28 +330,41 @@ export async function updateModelProvider(
   id: string,
   patch: ModelProviderPatch,
 ) {
-  const row = await requireRow(db, orgId, id);
-  const key = blank(patch.key);
-  const config = validConfig(
-    row.kind as ModelProviderKind,
-    {
-      baseUrl: patch.baseUrl === undefined ? row.baseUrl : patch.baseUrl,
-      model: patch.model === undefined ? row.model : patch.model,
-    },
-    key !== null || row.keyCiphertext !== null,
-  );
-  assertKeyStaysHome(row, config.baseUrl, key);
-  const name = patch.name?.trim() ?? row.name;
-  await assertNameFree(db, orgId, name, id);
-  await db
-    .update(schema.modelProviders)
-    .set({
-      name,
-      ...config,
-      ...(key ? { keyCiphertext: sealKey(key, orgId, id) } : {}),
-      updatedAt: new Date(),
-    })
-    .where(eq(schema.modelProviders.id, id));
+  // Trava a linha: outra edição não pode trocar a chave ou o endereço entre a conferência e a escrita.
+  await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(schema.modelProviders)
+      .where(
+        and(
+          eq(schema.modelProviders.orgId, orgId),
+          eq(schema.modelProviders.id, id),
+        ),
+      )
+      .for('update');
+    if (!row) throw new TeamError(404, 'not_found', 'Provider not found');
+    const key = blank(patch.key);
+    const config = validConfig(
+      row.kind as ModelProviderKind,
+      {
+        baseUrl: patch.baseUrl === undefined ? row.baseUrl : patch.baseUrl,
+        model: patch.model === undefined ? row.model : patch.model,
+      },
+      key !== null || row.keyCiphertext !== null,
+    );
+    assertKeyStaysHome(row, config.baseUrl, key);
+    const name = patch.name?.trim() ?? row.name;
+    await assertNameFree(tx, orgId, name, id);
+    await tx
+      .update(schema.modelProviders)
+      .set({
+        name,
+        ...config,
+        ...(key ? { keyCiphertext: sealKey(key, orgId, id) } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.modelProviders.id, id));
+  });
   return toDTO(db, orgId, id);
 }
 
@@ -374,7 +387,7 @@ export async function deleteModelProvider(db: Db, orgId: string, id: string) {
   await db.transaction(async (tx) => {
     await tx
       .update(schema.agents)
-      .set({ modelProviderMode: 'default', modelProviderId: null })
+      .set({ modelProviderMode: 'default', modelProviderId: null, model: null })
       .where(
         and(
           eq(schema.agents.orgId, orgId),
@@ -471,11 +484,37 @@ export async function updateModelSettings(
   return loadModelSettings(db, orgId);
 }
 
+/**
+ * Conecta no endereço já conferido, para o DNS não mudar entre a conferência e a conexão. O certificado segue
+ * validado para o nome original.
+ */
+export function pinnedRequest(
+  url: string,
+  address: string,
+  init?: RequestInit,
+): { url: string; init: BunFetchRequestInit } {
+  const target = new URL(url);
+  const headers = new Headers(init?.headers);
+  headers.set('host', target.host);
+  const serverName = target.hostname;
+  target.hostname = address.includes(':') ? `[${address}]` : address;
+  return {
+    url: target.toString(),
+    init: { ...init, headers, tls: { serverName } } as BunFetchRequestInit,
+  };
+}
+
 /** Chamadas do servidor: sem redirecionamento e, com endereço informado, só para destino público. */
 function guardedFetch(config: Config, net: Net): typeof fetch {
   return (async (url: string, init?: RequestInit) => {
-    if (config.baseUrl) await assertPublicDestination(new URL(url));
-    return (net.fetch ?? fetch)(url, { ...init, redirect: 'error' });
+    const address = config.baseUrl
+      ? await assertPublicDestination(new URL(url))
+      : undefined;
+    const target = address ? pinnedRequest(url, address, init) : { url, init };
+    return (net.fetch ?? fetch)(target.url, {
+      ...target.init,
+      redirect: 'error',
+    });
   }) as typeof fetch;
 }
 

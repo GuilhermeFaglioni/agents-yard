@@ -148,6 +148,22 @@ describe('Configurações → Modelos de IA', () => {
     );
   });
 
+  it('A12: falha ao atualizar a lista não apaga o que está sendo editado', async () => {
+    const api = fakeApi();
+    api.saveSettings.mockImplementation(async () => {
+      api.load.mockImplementation(async () => {
+        throw new ApiError(500);
+      });
+      return data().settings;
+    });
+    tab(api);
+    await openRow(0);
+    type(T('modelsName'), 'Em edição');
+    type(T('modelsAgents'), 'p1');
+    expect(await screen.findByText(T('modelsLoadFailed'))).toBeTruthy();
+    expect(field(T('modelsName')).value).toBe('Em edição');
+  });
+
   it('A12: membro lê sem criar, editar, testar nem excluir', async () => {
     tab(fakeApi(), false);
     await openRow(0);
@@ -415,6 +431,20 @@ describe('Provedor do agente', () => {
     click(T('agentDiscard'));
     expect(select.value).toBe('p2');
     expect(model().value).toBe('claude-futuro-9');
+  });
+
+  it('A13: sem mexer no provedor, salvar outra coisa não reenvia a escolha', async () => {
+    const onSubmit = config(data({ providers: [claude] }), {
+      modelProviderMode: 'provider',
+      modelProviderId: 'p1',
+      model: 'deepseek-pro',
+    });
+    expect(screen.getByText(T('agentProviderGone'))).toBeTruthy();
+    click(T('agentSave'));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    const sent = onSubmit.mock.calls[0]?.[0];
+    expect(sent).not.toHaveProperty('modelProviderId');
+    expect(sent).not.toHaveProperty('model');
   });
 
   it('A13: criar agente também escolhe o provedor', async () => {

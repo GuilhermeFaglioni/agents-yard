@@ -48,6 +48,7 @@ export function AgentModelFields({
   const own = providers.find((p) => p.id === value.provider);
   const inherits = value.provider === 'default';
   const active = inherits ? byDefault : own;
+  const gone = !!models && !own && !inherits && value.provider !== 'machine';
   const free = active?.kind === 'anthropic_compatible';
   const fromProvider = free && inherits;
   const options: string[] = [...MODEL_OPTIONS];
@@ -73,7 +74,13 @@ export function AgentModelFields({
                 {p.name}
               </option>
             ))}
+            {gone && <option value={value.provider} disabled />}
           </select>
+          {gone && (
+            <small className="ay-hint-inline" role="status">
+              {t('agentProviderGone')}
+            </small>
+          )}
         </label>
       )}
       <label className="ay-label" htmlFor={`${uid}-model`}>

@@ -169,6 +169,19 @@ func TestA9ProviderRefusalIsClassified(t *testing.T) {
 	}
 }
 
+func TestA9ModelNameAndStderrAreCovered(t *testing.T) {
+	provider := &modelProviderWire{Kind: "anthropic_compatible", Key: providerKey, BaseURL: "https://x.test", Model: "m1"}
+	_, events, _, _ := runProviderTurn(t, provider, `{"type":"system","session_id":"s1"}
+{"type":"result","subtype":"success","is_error":false,"result":"oi","model":"m-`+providerKey+`","session_id":"s1"}
+`)
+	if usage := events[len(events)-1]; usage.Model != "m-[redacted]" {
+		t.Fatalf("a chave vazou no nome do modelo: %+v", usage)
+	}
+	if refused := classifyProviderError(provider, "error", "API Error: 401 authentication_error"); refused == nil || refused.Error.Code != "provider_rejected" {
+		t.Fatalf("recusa só no stderr não foi reconhecida: %+v", refused)
+	}
+}
+
 // O Claude Code repete 401 até dez vezes, por minutos: o turno falha na segunda recusa, sem esperar.
 func TestA9ProviderRefusalDoesNotWaitForRetries(t *testing.T) {
 	retry := func(attempt, status string) string {

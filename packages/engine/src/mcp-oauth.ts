@@ -55,7 +55,7 @@ export const isPrivateAddress = (address: string): boolean => {
     (a === 198 && (b === 18 || b === 19))
   );
 };
-/** Recusa destino privado (SSRF); `MCP_ALLOW_PRIVATE_NETWORK=1` libera, para serviços na rede de casa. */
+/** Recusa destino privado (SSRF) e devolve o endereço conferido; `MCP_ALLOW_PRIVATE_NETWORK=1` libera, para serviços na rede de casa. */
 export async function assertPublicDestination(url: URL) {
   const allowPrivate =
     process.env.MCP_ALLOW_PRIVATE_NETWORK === '1' ||
@@ -69,7 +69,12 @@ export async function assertPublicDestination(url: URL) {
       addresses.some(({ address }) => isPrivateAddress(address))
     )
       throw new Error('OAuth destination is not public');
+    // IPv4 primeiro: nem toda rede de casa ou contêiner tem saída IPv6.
+    return (
+      addresses.find(({ address }) => isIP(address) === 4) ?? addresses[0]
+    )?.address;
   }
+  return undefined;
 }
 async function checkedFetch(urlValue: string, init?: RequestInit) {
   const url = validateOAuthUrl(urlValue);

@@ -806,7 +806,7 @@ export function ModelsSection({
     void qc.invalidateQueries({ queryKey: modelsKey(orgId) });
     void qc.invalidateQueries({ queryKey: agentsKey(orgId) });
   };
-  const data = query.isError ? undefined : query.data;
+  const { data } = query;
   const editing = data?.providers.find((p) => p.id === open);
   const newButton = (
     <Button variant="primary" onClick={() => setOpen('new')}>
@@ -823,13 +823,15 @@ export function ModelsSection({
         action={isOwner && !!data?.providers.length && newButton}
       />
       {!isOwner && <OwnerStrip text={t('modelsOwnerOnly')} />}
-      {query.isError ? (
+      {/* Com dados já na tela, a falha aparece acima e o que está aberto continua aberto. */}
+      {query.isError && (
         <ErrorBar
           text={t('modelsLoadFailed')}
           onRetry={() => void query.refetch()}
         />
-      ) : !data ? (
-        <ListSkeleton />
+      )}
+      {!data ? (
+        !query.isError && <ListSkeleton />
       ) : (
         <>
           <Usage

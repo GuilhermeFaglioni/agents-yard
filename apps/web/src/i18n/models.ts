@@ -115,6 +115,7 @@ export const models = {
     agentProviderDefault: 'Padrão da organização ({{name}})',
     agentProviderModelHint:
       'O modelo vem do provedor padrão. Escolha um provedor para mudar.',
+    agentProviderGone: 'Este provedor foi excluído. Escolha outro.',
   },
   'en-US': {
     settingsModels: 'AI models',
@@ -232,5 +233,6 @@ export const models = {
     agentProviderDefault: 'Organization default ({{name}})',
     agentProviderModelHint:
       'The model comes from the default provider. Pick a provider to change it.',
+    agentProviderGone: 'This provider was deleted. Pick another one.',
   },
 };

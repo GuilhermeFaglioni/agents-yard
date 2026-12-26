@@ -50,9 +50,8 @@ export function AgentConfigForm({
     effort: agent.effort ?? '',
   });
   const [v, setV] = useState(initial);
-  const [brain, setBrain] = useState<AgentModelValue>(() =>
-    agentModelValue(agent),
-  );
+  /** `null` = não mexeu: acompanha o agente e não vai no salvar. */
+  const [brain, setBrain] = useState<AgentModelValue | null>(null);
   const [shown, setShown] = useState(false);
   const [busy, setBusy] = useState(false);
   const [yoloBusy, setYoloBusy] = useState(false);
@@ -87,7 +86,7 @@ export function AgentConfigForm({
         handle: v.handle,
         description: v.description,
         instructions: v.instructions,
-        ...agentModelPatch(brain, models),
+        ...(brain ? agentModelPatch(brain, models) : {}),
         effort: (v.effort || null) as Effort | null,
       });
     } finally {
@@ -161,7 +160,11 @@ export function AgentConfigForm({
           />
         </label>
         <div className="ay-two">
-          <AgentModelFields value={brain} onChange={setBrain} models={models} />
+          <AgentModelFields
+            value={brain ?? agentModelValue(agent)}
+            onChange={setBrain}
+            models={models}
+          />
           <label className="ay-label">
             {t('agentEffort')}
             <select
@@ -192,7 +195,7 @@ export function AgentConfigForm({
           variant="ghost"
           onClick={() => {
             setV(initial());
-            setBrain(agentModelValue(agent));
+            setBrain(null);
             setShown(false);
           }}
         >

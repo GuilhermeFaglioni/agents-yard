@@ -935,6 +935,12 @@ Próxima: fase "Próximo" (GUI-53, 61, 62) e o resto do backlog que dependia dos
   recusa mostrada na conversa em 1 s, custo zero no compatível. Não verificado: chaves reais de DeepSeek, OpenRouter,
   Jev e da API da Anthropic, e o sandbox do Linux.
 - Limite conhecido: um comando aprovado para rodar fora do sandbox ainda enxerga a chave do turno.
+- Revisão independente aplicada: conexão presa ao IP conferido (teste e decisão), edição do provedor com trava de linha,
+  chave removida também do nome do modelo, formulário só envia provedor e modelo quando mudam. A proteção do Bash foi
+  conferida à mão com o Claude Code real; não há teste automático dela.
+- Em aberto: `mcp-oauth.ts` confere o DNS, mas ainda conecta pelo nome (mesmo problema corrigido aqui para provedores);
+  `canvas.view.test.tsx` "A8: … Delete no nó selecionado" falha na suíte web completa neste Mac, também na `main`, e
+  passa sozinho.
 
 Próxima: resto do backlog (GUI-47, 48, 57, 58, 59, 63–67). Fora destas fatias e ainda em aberto: ensaio antes de
 publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa, tempo real da caixa para membros.

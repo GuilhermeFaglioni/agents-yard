@@ -7,6 +7,7 @@ import {
   deleteModelProvider,
   listModelProviders,
   loadModelSettings,
+  pinnedRequest,
   resolveInferenceLayer,
   testModelProvider,
   updateModelProvider,
@@ -60,6 +61,22 @@ const deepseek = (name = 'DeepSeek') =>
     model: 'deepseek-flash[1m]',
   });
 
+describe('destino', () => {
+  it('A8: a conexão vai para o endereço conferido e o certificado continua valendo para o nome', () => {
+    const init = { method: 'POST', headers: { 'x-api-key': 'k' } };
+    const https = pinnedRequest('https://x.test:8443/v1/a', '203.1.1.1', init);
+    expect(https.url).toBe('https://203.1.1.1:8443/v1/a');
+    expect(https.init.tls).toEqual({ serverName: 'x.test' });
+    expect(https.init.method).toBe('POST');
+    const headers = new Headers(https.init.headers);
+    expect(headers.get('host')).toBe('x.test:8443');
+    expect(headers.get('x-api-key')).toBe('k');
+    expect(pinnedRequest('https://x.test/a', '2606:4700::1').url).toBe(
+      'https://[2606:4700::1]/a',
+    );
+  });
+});
+
 describe('cadastro', () => {
   it('A2: guarda a chave cifrada e nunca a devolve', async () => {
     const created = await anthropic();
@@ -81,6 +98,25 @@ describe('cadastro', () => {
         updateModelProvider(f.db, f.otherOrgId, created.id, { name: 'X' }),
       ),
     ).toBe('not_found');
+  });
+
+  it('A3: trocas simultâneas não juntam a chave nova ao endereço trocado', async () => {
+    const { id } = await createModelProvider(f.db, f.orgId, {
+      name: 'Local',
+      kind: 'openai_compatible',
+      baseUrl: 'https://a.test/v1',
+      model: 'm',
+    });
+    expect(
+      await Promise.all([
+        code(updateModelProvider(f.db, f.orgId, id, { key: KEY })),
+        code(
+          updateModelProvider(f.db, f.orgId, id, {
+            baseUrl: 'https://b.test/v1',
+          }),
+        ),
+      ]),
+    ).toEqual(['ok', 'key_required']);
   });
 
   it('A3: valida cada tipo, o endereço e a troca de endereço', async () => {
@@ -156,6 +192,7 @@ describe('cadastro', () => {
       modelProviderId: p.id,
     });
     expect((await listModelProviders(f.db, f.orgId))[0]?.agentCount).toBe(2);
+    await f.db.update(schema.agents).set({ model: 'deepseek-pro' });
     await deleteModelProvider(f.db, f.orgId, p.id);
     expect(await loadModelSettings(f.db, f.orgId)).toMatchObject({
       agentProviderId: null,
@@ -164,6 +201,8 @@ describe('cadastro', () => {
     expect(await f.engine.loadAgent(f.orgId, f.yardieId)).toMatchObject({
       modelProviderMode: 'default',
       modelProviderId: null,
+      // nome que só o provedor excluído conhece
+      model: null,
     });
   });
 
