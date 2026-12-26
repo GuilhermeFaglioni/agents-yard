@@ -105,11 +105,9 @@ export async function runContaCli(
 }
 
 if (import.meta.main) {
-  const [{ db, pool }, { env, trustedOriginsFor }] = await Promise.all([
-    import('@agents-yard/db'),
-    import('./env'),
-  ]);
+  const { db, pool } = await import('@agents-yard/db');
   try {
+    const { env, trustedOriginsFor } = await import('./env');
     const trustedOrigins = trustedOriginsFor({
       BETTER_AUTH_URL: env.BETTER_AUTH_URL,
       WEB_ORIGIN: Bun.env.WEB_ORIGIN,
