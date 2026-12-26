@@ -1048,6 +1048,33 @@ describe('MachineHub', () => {
     await next;
   });
 
+  it('A6 (passo 15 · 03): os anexos do turno chegam ao runner', async () => {
+    const { db, hub, socket } = await connectedHub();
+    cleanup.push(() => db.$client.close());
+    const attachments = [
+      {
+        id: 'a1',
+        name: 'a.png',
+        mediaType: 'image/png' as const,
+        contentBase64: 'eA==',
+        inline: true,
+      },
+    ];
+    const controller = new AbortController();
+    const next = hub
+      .request('machine', { ...brainTurn(), attachments }, controller.signal)
+      [Symbol.asyncIterator]()
+      .next();
+    const sent = () =>
+      socket.sent
+        .map((value) => JSON.parse(value))
+        .find((frame) => frame.type === 'request');
+    await waitFor(() => Boolean(sent()));
+    expect(sent().turn.attachments).toEqual(attachments);
+    controller.abort();
+    await next;
+  });
+
   it('cancela quando o consumidor abandona o turno e inclui orgId no protocolo v8', async () => {
     const { db, hub, socket } = await connectedHub();
     cleanup.push(() => db.$client.close());

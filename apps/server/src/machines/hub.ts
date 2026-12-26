@@ -1641,6 +1641,7 @@ export function createMachineHub({
             ...(turn.cliTools ? { cliTools: turn.cliTools } : {}),
             ...(turn.trustedTools ? { trustedTools: turn.trustedTools } : {}),
             ...(turn.provider ? { provider: turn.provider } : {}),
+            ...(turn.attachments ? { attachments: turn.attachments } : {}),
             browser: turn.browser ?? { enabled: false, domains: [] },
             desktop: turn.desktop ?? { enabled: false, apps: [] },
             toolToken,
