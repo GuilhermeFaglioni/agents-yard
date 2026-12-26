@@ -89,7 +89,7 @@ it('A13: protocol carries rules, skills, follow-up, and filesystem frames', asyn
     cwd: '/work',
     home: '/runner/home',
   };
-  expect(PROTOCOL_VERSION).toBe(12);
+  expect(PROTOCOL_VERSION).toBe(13);
   expect(event.type).toBe('session');
   expect(done.type).toBe('done');
   expect(brainError.type).toBe('error');
@@ -140,8 +140,8 @@ it('A13: protocol carries rules, skills, follow-up, and filesystem frames', asyn
     };
   };
   expect(schema.title).toBe('Agents Yard runner protocol v11');
-  expect(schema.$defs.hello.properties.protocolVersion.const).toBe(12);
-  expect(schema.$defs.welcome.properties.protocolVersion.const).toBe(12);
+  expect(schema.$defs.hello.properties.protocolVersion.const).toBe(13);
+  expect(schema.$defs.welcome.properties.protocolVersion.const).toBe(13);
   expect(schema.$defs.fsList.properties.orgId.type).toBe('string');
   expect(schema.$defs.fsList.required).toContain('orgId');
   expect(schema.$defs.cliAuthorize.properties.home.type).toBe('string');
@@ -174,7 +174,7 @@ it('A13: protocol carries rules, skills, follow-up, and filesystem frames', asyn
 });
 
 it('A20: protocolo v11 exige hello.capabilities e carrega os frames de tela', async () => {
-  expect(PROTOCOL_VERSION).toBe(12);
+  expect(PROTOCOL_VERSION).toBe(13);
   const schema = JSON.parse(
     await readFile(
       new URL('../schema/frames.schema.json', import.meta.url),
@@ -183,8 +183,8 @@ it('A20: protocolo v11 exige hello.capabilities e carrega os frames de tela', as
   );
   const defs = schema.$defs;
   expect(defs.hello.required).toContain('capabilities');
-  expect(defs.hello.properties.protocolVersion.const).toBe(12);
-  expect(defs.welcome.properties.protocolVersion.const).toBe(12);
+  expect(defs.hello.properties.protocolVersion.const).toBe(13);
+  expect(defs.welcome.properties.protocolVersion.const).toBe(13);
   for (const name of [
     'screenStarted',
     'screenFrame',

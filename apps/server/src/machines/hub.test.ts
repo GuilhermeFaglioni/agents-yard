@@ -731,17 +731,22 @@ describe('MachineHub', () => {
     hub.open(v11);
     await hub.message(v11, JSON.stringify(hello(token, 11)));
     expect(v11.closed[0]?.code).toBe(1008);
+    // Passo 15 · 03, A9: o v12 não conhece os anexos do turno.
+    const v12 = new FakeSocket();
+    hub.open(v12);
+    await hub.message(v12, JSON.stringify(hello(token, 12)));
+    expect(v12.closed[0]?.code).toBe(1008);
     const socket1 = new FakeSocket();
     hub.open(socket1);
     await hub.message(socket1, JSON.stringify(hello(token)));
     expect(JSON.parse(socket1.sent[0] ?? 'null')).toEqual({
       type: 'welcome',
-      protocolVersion: 12,
+      protocolVersion: 13,
       machineId: 'machine',
     });
     expect((await db.select().from(schema.machines))[0]).toMatchObject({
       online: true,
-      protocolVersion: 12,
+      protocolVersion: 13,
     });
     now += 1;
     await hub.message(socket1, JSON.stringify({ type: 'ping', ts: 25 }));
@@ -1344,7 +1349,7 @@ describe('MachineHub', () => {
   });
 });
 
-function hello(token: string, protocolVersion: number = 12) {
+function hello(token: string, protocolVersion: number = 13) {
   return {
     type: 'hello',
     token,

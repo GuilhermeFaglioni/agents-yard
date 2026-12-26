@@ -63,7 +63,7 @@ de mensagem enviada.
   tamanho declarado, e `icon.svg` não é citado.
 - A2: mensagem com uma imagem e um PDF volta com `attachments` na ordem enviada, sem conteúdo; mensagem só com anexo é
   aceita; sem texto e sem anexo é recusada.
-- A3: tipo não aceito, conteúdo que não bate com o nome, imagem acima de 2000 px, arquivo grande demais, mais de 5 e
+- A3: tipo não aceito (conferido pelo conteúdo), imagem acima de 2000 px, arquivo grande demais, mais de 5 e
   soma acima de 15 MB são recusados com código próprio e nada é gravado.
 - A4: repetir o mesmo `clientId` não duplica mensagem nem anexos.
 - A5: quem não é do canal, outro canal, outra organização e id inexistente não baixam o arquivo.
