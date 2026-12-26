@@ -1,7 +1,11 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Db } from '@agents-yard/db';
-import { schema } from '@agents-yard/db';
+import { isValidTimeZone, schema } from '@agents-yard/db';
+import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
+import { z } from 'zod';
+import { createAuth } from './auth';
+import { createOwnerWorkspace } from './workspace';
 
 export type SetupRouteDeps = {
   db: Db;
@@ -11,6 +15,16 @@ export type SetupRouteDeps = {
   secret?: string;
   trustedOrigins: string[];
 };
+
+const setupInput = z
+  .object({
+    code: z.string(),
+    name: z.string().trim().min(1),
+    email: z.string().email(),
+    password: z.string().min(8).max(128),
+    timezone: z.string().refine(isValidTimeZone).optional(),
+  })
+  .strict();
 
 function errorResponse(
   c: { json: (body: unknown, status: number) => Response },
@@ -39,6 +53,23 @@ export function createSetupRoutes(deps: SetupRouteDeps) {
   });
 
   routes.post('/', async (c) => {
+    const origin = c.req.header('origin');
+    const trustedOrigin = origin
+      ? deps.trustedOrigins.some((allowed) => {
+          try {
+            return new URL(allowed).origin === new URL(origin).origin;
+          } catch {
+            return false;
+          }
+        })
+      : false;
+    if (!trustedOrigin)
+      return errorResponse(
+        c,
+        403,
+        'forbidden',
+        'A origem desta solicitação não é confiável.',
+      );
     if (!deps.setupCode)
       return errorResponse(
         c,
@@ -69,12 +100,58 @@ export function createSetupRoutes(deps: SetupRouteDeps) {
         'invalid_code',
         'O código de instalação é inválido.',
       );
-    return errorResponse(
-      c,
-      403,
-      'invalid_code',
-      'O código de instalação é inválido.',
+    const parsed = setupInput.safeParse(body);
+    if (!parsed.success)
+      return errorResponse(c, 422, 'invalid', 'Os dados informados são inválidos.');
+    if (!deps.runnerToken)
+      return errorResponse(
+        c,
+        503,
+        'runner_token_missing',
+        'A instalação ainda não está pronta para cadastrar a conta.',
+      );
+    if (!deps.baseURL || !deps.secret)
+      return errorResponse(c, 500, 'setup_unavailable', 'Cadastro indisponível.');
+
+    const auth = createAuth({
+      db: deps.db,
+      secret: deps.secret,
+      baseURL: deps.baseURL,
+      trustedOrigins: deps.trustedOrigins,
+      rateLimit: false,
+      disableSignUp: false,
+    });
+    const signup = await auth.handler(
+      new Request(`${deps.baseURL}/api/auth/sign-up/email`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin,
+        },
+        body: JSON.stringify({
+          name: parsed.data.name,
+          email: parsed.data.email,
+          password: parsed.data.password,
+        }),
+      }),
     );
+    if (!signup.ok)
+      return errorResponse(c, 422, 'invalid', 'Os dados informados são inválidos.');
+    const [user] = await deps.db
+      .select({ id: schema.user.id })
+      .from(schema.user)
+      .where(eq(schema.user.email, parsed.data.email));
+    if (!user)
+      return errorResponse(c, 500, 'setup_failed', 'Não foi possível concluir o cadastro.');
+    await createOwnerWorkspace({
+      db: deps.db,
+      ownerUserId: user.id,
+      runnerToken: deps.runnerToken,
+      timezone: parsed.data.timezone,
+    });
+    for (const cookie of signup.headers.getSetCookie())
+      c.header('Set-Cookie', cookie, { append: true });
+    return c.json({ ok: true }, 201);
   });
 
   return routes;
