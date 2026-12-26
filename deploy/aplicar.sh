@@ -130,8 +130,8 @@ rc=0
 compose "$commit" run --rm -T --no-deps --workdir /app/packages/db server bun run migrate </dev/null || rc=$?
 [ "$(migracoes "$commit")" = "$antes" ] || migrou=1
 [ "$rc" = 0 ]
-if [ -z "$anterior" ]; then
-  # O seed escreve a senha na saída; ela já está em app.env.
+if [ -z "$anterior" ] && grep -qE '^SEED_PASSWORD=.+$' "$APP_ENV"; then
+  # Compatibilidade com instalações antigas preparadas com seed.
   compose "$commit" run --rm -T --no-deps server bun apps/server/src/seed-cli.ts </dev/null >/dev/null
 fi
 
@@ -146,10 +146,14 @@ mv -T atual.novo atual
 systemctl daemon-reload
 sql "$commit" 'update machines set online = false'
 systemctl restart agents-yard-runner
-if ! runner_online "$commit"; then
-  journalctl -u agents-yard-runner -n 30 --no-pager >&2 || true
-  [ -z "$anterior" ] || ln -sfn "releases/$anterior" atual
-  false
+if [ "$(sql "$commit" 'select count(*) from machines')" -gt 0 ]; then
+  if ! runner_online "$commit"; then
+    journalctl -u agents-yard-runner -n 30 --no-pager >&2 || true
+    [ -z "$anterior" ] || ln -sfn "releases/$anterior" atual
+    false
+  fi
+else
+  echo 'Sem máquina cadastrada; o runner entra depois do primeiro cadastro.'
 fi
 
 trap - ERR

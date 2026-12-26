@@ -119,7 +119,7 @@ if (import.meta.main) {
       secret: env.BETTER_AUTH_SECRET,
       baseURL: env.BETTER_AUTH_URL,
       trustedOrigins,
-      ...(Bun.env.SETUP_CODE ? { setupCode: Bun.env.SETUP_CODE } : {}),
+      ...(env.SETUP_CODE ? { setupCode: env.SETUP_CODE } : {}),
     });
     console.log(result.output);
     process.exitCode = result.exitCode;

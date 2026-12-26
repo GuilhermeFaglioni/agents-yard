@@ -1,6 +1,7 @@
 import { expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const installerPath = new URL('../../../deploy/instalar.sh', import.meta.url);
 const applyPath = new URL('../../../deploy/aplicar.sh', import.meta.url);
@@ -13,10 +14,24 @@ it('A13: instalador usa código de cadastro e aplicador preserva seed legado', (
   expect(installer).not.toContain('perguntar NOME');
   expect(installer).toContain('SETUP_CODE');
   expect(installer).toContain('/setup#code=');
-  expect(apply).toMatch(/if grep -qE .*SEED_PASSWORD.*; then[\s\S]*seed-cli\.ts/);
-  expect(apply).toContain('select count(*) from machines');
+  const seedGuardStart = apply.indexOf(
+    'if [ -z "$anterior" ] && grep -qE',
+  );
+  const seedGuardEnd = apply.indexOf('\nfi', seedGuardStart);
+  expect(seedGuardStart).toBeGreaterThanOrEqual(0);
+  expect(apply.slice(seedGuardStart, seedGuardEnd)).toContain('SEED_PASSWORD');
+  expect(apply.slice(seedGuardStart, seedGuardEnd)).toContain('seed-cli.ts');
+  const machineGuardStart = apply.indexOf(
+    'select count(*) from machines',
+    seedGuardEnd,
+  );
+  const machineGuardEnd = apply.indexOf('\nfi', machineGuardStart);
+  expect(machineGuardStart).toBeGreaterThan(seedGuardEnd);
+  expect(apply.slice(machineGuardStart, machineGuardEnd)).toContain(
+    'runner_online',
+  );
 
   for (const path of [installerPath, applyPath]) {
-    expect(spawnSync('bash', ['-n', path.pathname]).status).toBe(0);
+    expect(spawnSync('/bin/bash', ['-n', fileURLToPath(path)]).status).toBe(0);
   }
 });

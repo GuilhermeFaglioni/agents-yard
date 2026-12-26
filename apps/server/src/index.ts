@@ -440,6 +440,12 @@ const app = createApp({
       .filter(Boolean),
     send: pushSend,
   },
+  setup: {
+    ...(env.SETUP_CODE ? { setupCode: env.SETUP_CODE } : {}),
+    ...(env.RUNNER_TOKEN ? { runnerToken: env.RUNNER_TOKEN } : {}),
+    baseURL: env.BETTER_AUTH_URL,
+    secret: env.BETTER_AUTH_SECRET,
+  },
   ...(whatsappConfig.deps ? { whatsapp: whatsappConfig.deps } : {}),
   trustedOrigins,
 });
