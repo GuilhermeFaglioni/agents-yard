@@ -4,13 +4,18 @@ import { useTranslation } from 'react-i18next';
 import type { AgentInput } from '../chat/api';
 import type { Effort } from '../chat/types';
 import {
+  AgentModelFields,
+  type AgentModelValue,
+  agentModelPatch,
+} from '../models/AgentModelFields';
+import type { ModelsData } from '../models/api';
+import {
   AGENT_ERROR_KEY,
   type AgentServerError,
   saveErrorOf,
 } from '../team/agentErrors';
 import {
   EFFORT_OPTIONS,
-  MODEL_OPTIONS,
   suggestHandle,
   validateAgentForm,
 } from '../team/validate';
@@ -34,10 +39,12 @@ const STEPS = ['identity', 'look', 'brain'] as const;
  */
 export function NewAgentModal({
   teams,
+  models,
   onSubmit,
   onClose,
 }: {
   teams: { id: string; name: string }[];
+  models?: ModelsData | undefined;
   onSubmit: (draft: NewAgentDraft) => Promise<void>;
   onClose: () => void;
 }) {
@@ -53,6 +60,10 @@ export function NewAgentModal({
     model: '',
     effort: '',
     teamId: '',
+  });
+  const [brain, setBrain] = useState<AgentModelValue>({
+    provider: 'default',
+    model: '',
   });
   const [handleEdited, setHandleEdited] = useState(false);
   const [avatar, setAvatar] = useState<AvatarConfig>(() =>
@@ -102,7 +113,7 @@ export function NewAgentModal({
           handle: v.handle,
           description: v.description,
           instructions: v.instructions,
-          model: v.model || null,
+          ...agentModelPatch(brain, models),
           effort: (v.effort || null) as Effort | null,
         },
         avatar,
@@ -191,21 +202,11 @@ export function NewAgentModal({
       {step === 2 && (
         <div className="ay-stp">
           <div className="ay-two">
-            <label className="ay-label">
-              {t('agentModel')}
-              <select
-                className="ay-field"
-                value={v.model}
-                onChange={(e) => set('model', e.target.value)}
-              >
-                <option value="">{t('modelDefault')}</option>
-                {MODEL_OPTIONS.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <AgentModelFields
+              value={brain}
+              onChange={setBrain}
+              models={models}
+            />
             <label className="ay-label">
               {t('agentEffort')}
               <select

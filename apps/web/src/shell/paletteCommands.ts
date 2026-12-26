@@ -8,6 +8,7 @@ const SETTINGS: [tab: string, label: string][] = [
   ['account', 'settingsAccount'],
   ['workspace', 'settingsGeneral'],
   ['skills', 'settingsSkills'],
+  ['models', 'settingsModels'],
   ['connectors', 'settingsConnectors'],
 ];
 

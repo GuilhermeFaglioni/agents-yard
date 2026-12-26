@@ -1319,3 +1319,23 @@ p.ay-set-pushmsg[role="alert"] {
     flex-wrap: wrap;
   }
 }
+
+/* ----- Modelos de IA (passo 15 · 02) ----- */
+.ay-models-test {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.ay-models-test > span {
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--ay-text-sm);
+}
+.ay-models-test .ok {
+  color: var(--ay-ok);
+}
+.ay-models-test .bad {
+  color: var(--ay-danger);
+}
