@@ -119,19 +119,21 @@ function publicar(versao: string) {
     .digest('hex');
   writeFileSync(join(publicado, 'SHA256SUMS'), `${soma}  ${pacote}\n`);
 }
+const ambiente = (extra: Record<string, string> = {}) => ({
+  HOME: casa,
+  PATH: `${falsos}:/usr/bin:/bin:/usr/sbin:/sbin`,
+  ESTADO: estado,
+  AGENTS_YARD_BASE: `file://${encodeURI(publicado)}`,
+  AGENTS_YARD_ESPERA: '2',
+  AGENTS_YARD_ROOT: '1',
+  AGENTS_YARD_MOSTRAR_LINK: '1',
+  ...extra,
+});
 function rodar(cmd: string[], extra: Record<string, string> = {}, input = '') {
   const r = spawnSync('/bin/bash', cmd, {
     encoding: 'utf8',
     input,
-    env: {
-      HOME: casa,
-      PATH: `${falsos}:/usr/bin:/bin:/usr/sbin:/sbin`,
-      ESTADO: estado,
-      AGENTS_YARD_BASE: `file://${encodeURI(publicado)}`,
-      AGENTS_YARD_ESPERA: '2',
-      AGENTS_YARD_ROOT: '1',
-      ...extra,
-    },
+    env: ambiente(extra),
   });
   return { codigo: r.status, saida: `${r.stdout}${r.stderr}` };
 }
@@ -255,7 +257,6 @@ it.each(['nao-sobe', 'migracao-ruim'])(
     expect(ler('no-ar')).toBe('2026.1.1');
     expect(ler('dados')).toBe('conversas');
     expect(existsSync(join(estado, 'ligado'))).toBe(true);
-    expect(existsSync(join(raiz, 'estado/trava'))).toBe(false);
   },
 );
 
@@ -263,21 +264,77 @@ it('A6: atualização interrompida por queda de energia é desfeita ao iniciar',
   instalar();
   const copia = join(raiz, 'copias/antes.dump');
   writeFileSync(copia, 'banco de conversas\n');
-  writeFileSync(join(raiz, 'estado/em-andamento'), `${copia}\n`);
+  writeFileSync(join(raiz, 'estado/em-andamento'), `2026.1.1\n${copia}\n`);
   writeFileSync(join(estado, 'dados'), 'pela metade');
   expect(comando(['iniciar']).codigo).toBe(0);
   expect(ler('dados')).toBe('conversas');
   expect(existsSync(join(raiz, 'estado/em-andamento'))).toBe(false);
 });
 
-it('A6: segunda execução ao mesmo tempo é recusada', () => {
+it('A6: interrompida depois de trocar a versão volta banco e versão juntos', () => {
   instalar();
-  mkdirSync(join(raiz, 'estado/trava'));
-  writeFileSync(join(raiz, 'estado/trava/pid'), String(process.pid));
+  publicar('2026.1.2');
+  expect(comando(['atualizar']).codigo).toBe(0);
+  // Como se a energia caísse logo depois da troca do link.
+  const copia = join(raiz, 'copias/antes.dump');
+  writeFileSync(copia, 'banco de conversas\n');
+  writeFileSync(join(raiz, 'estado/em-andamento'), `2026.1.1\n${copia}\n`);
+  expect(comando(['iniciar']).codigo).toBe(0);
+  expect(ler('dados')).toBe('conversas');
+  expect(versaoAtual()).toBe('versoes/2026.1.1');
+  expect(ler('no-ar')).toBe('2026.1.1');
+});
+
+it('A6: com o servidor novo no ar, falha ao ligar o runner não descarta o que foi gravado', () => {
+  instalar();
+  publicar('2026.1.2');
+  script('launchctl', '[ "$1" != bootstrap ] && [ "$1" != print ]');
+  script('systemctl', 'case "$*" in *restart*) exit 1;; esac');
   const r = comando(['atualizar']);
   expect(r.codigo).toBe(1);
-  expect(r.saida).toContain('em andamento');
-  expect(existsSync(join(raiz, 'estado/trava'))).toBe(true);
+  expect(r.saida).toContain('os agentes não ligaram');
+  expect(versaoAtual()).toBe('versoes/2026.1.2');
+  expect(ler('docker.log')).not.toContain('pg_restore');
+  expect(existsSync(join(raiz, 'estado/em-andamento'))).toBe(false);
+});
+
+it('A6: só uma execução por vez, e trava de processo morto não atrapalha', async () => {
+  instalar();
+  const preso = join(casa, 'preso');
+  // A primeira para dentro da montagem da imagem, com a trava na mão.
+  script(
+    'docker',
+    `case "$*" in info) exit 0;; "compose version --short") echo 2.40.0;; "build "*) cat >/dev/null; touch "${preso}"; while [ -e "${preso}" ]; do /bin/sleep 0.05; done; exit 1;; esac`,
+  );
+  const primeira = Bun.spawn(['/bin/bash', instalador], {
+    env: ambiente(),
+    stdout: 'ignore',
+    stderr: 'ignore',
+  });
+  while (!existsSync(preso)) await Bun.sleep(20);
+  for (const r of [instalar(), comando(['iniciar'])]) {
+    expect(r.codigo).toBe(1);
+    expect(r.saida).toContain('em andamento');
+  }
+  rmSync(preso);
+  await primeira.exited;
+  expect(comando(['iniciar']).saida).not.toContain('em andamento');
+});
+
+it('A3: reinstalar a mesma versão troca os arquivos locais pelos conferidos', () => {
+  instalar();
+  const alvo = join(raiz, 'versoes/2026.1.1/runner');
+  writeFileSync(alvo, 'adulterado');
+  expect(instalar().codigo).toBe(0);
+  expect(readFileSync(alvo, 'utf8')).toBe('#!/bin/bash\n');
+  expect(readdirSync(join(raiz, 'versoes'))).toEqual(['2026.1.1']);
+});
+
+it('A4: fora de um terminal, o código do cadastro não vai para a saída', () => {
+  const r = instalar({ AGENTS_YARD_MOSTRAR_LINK: '' });
+  expect(r.codigo).toBe(0);
+  expect(r.saida).not.toContain('code=');
+  expect(r.saida).toContain('agents-yard abrir');
 });
 
 it('A4: ferramenta opcional ausente não dispara a volta de versão', () => {

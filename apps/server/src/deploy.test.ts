@@ -35,3 +35,22 @@ it('A13: instalador usa código de cadastro e aplicador preserva seed legado', (
     expect(spawnSync('/bin/bash', ['-n', fileURLToPath(path)]).status).toBe(0);
   }
 });
+
+it.each([
+  ['return 1', 0],
+  ['echo', 0],
+  ['echo 1', 0],
+  ['echo 0', 1],
+])(
+  'A13: contagem de máquinas "%s" só dispensa o runner se for zero de verdade',
+  (sql, code) => {
+    const start = apply.indexOf('tem_maquina() {');
+    expect(start).toBeGreaterThan(0);
+    const body = apply.slice(start, apply.indexOf('\n}', start) + 2);
+    const run = spawnSync('/bin/bash', [
+      '-c',
+      `sleep() { :; }; sql() { ${sql}; }; ${body}; tem_maquina x`,
+    ]);
+    expect(run.status).toBe(code);
+  },
+);
