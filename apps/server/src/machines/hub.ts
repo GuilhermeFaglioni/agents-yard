@@ -131,6 +131,7 @@ const END_REASONS = [
   'error',
 ];
 const PROVIDER_MESSAGES = [
+  'codex_missing',
   'code_expired',
   'start_failed',
   'credential_failed',
@@ -566,24 +567,13 @@ export function createMachineHub({
     const key = providerKey(request.providerId, request.machineId);
     return withProviderWrite(key, async () => {
       if (providerGeneration.get(key) !== request.generation) return false;
-      const [existing] = await db
-        .select({ status: schema.modelProviderLogins.status })
-        .from(schema.modelProviderLogins)
-        .where(
-          and(
-            eq(schema.modelProviderLogins.providerId, request.providerId),
-            eq(schema.modelProviderLogins.machineId, request.machineId),
-            eq(schema.modelProviderLogins.orgId, request.orgId),
-          ),
-        );
+      // Consulta ou saída que falhou não diz nada sobre a conta: o estado guardado continua valendo.
       if (
-        request.kind === 'status' &&
-        update.status !== 'connected' &&
-        update.message !== 'account_unavailable' &&
-        existing?.status === 'connected'
+        request.kind !== 'login' &&
+        update.status === 'failed' &&
+        update.message !== 'account_unavailable'
       )
         return false;
-      if (providerGeneration.get(key) !== request.generation) return false;
       await db
         .insert(schema.modelProviderLogins)
         .values({
@@ -1032,7 +1022,11 @@ export function createMachineHub({
       update.status === 'failed' &&
       !request.initialSettled;
     if (failedStart) {
-      finishProviderRequest(request, { ok: false, code: 'start_failed' });
+      finishProviderRequest(request, {
+        ok: false,
+        code:
+          update.message === 'codex_missing' ? 'codex_missing' : 'start_failed',
+      });
       return;
     }
     if (request.kind === 'logout' && update.status !== 'disconnected') {
