@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Instalar o Agents Yard</title>
-<meta name="description" content="Cole uma frase na sua IA e instale o Agents Yard no seu computador.">
-<meta property="og:title" content="Instalar o Agents Yard">
-<meta property="og:description" content="Cole uma frase na sua IA e instale o Agents Yard no seu computador.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 34'%3E%3Crect width='34' height='34' rx='8' fill='%23fbd530'/%3E%3Cpath d='M9 8l8 10 8-10M17 18v9' fill='none' stroke='%232a2100' stroke-width='4.500'/%3E%3C/svg%3E">
+<title>Instalar o alpha do Agents Yard</title>
+<meta name="description" content="Cole uma frase no Claude Code e instale a versão alpha no seu computador.">
+<meta property="og:title" content="Instalar o alpha do Agents Yard">
+<meta property="og:description" content="Cole uma frase no Claude Code e instale a versão alpha no seu computador.">
+<link rel="icon" type="image/png" href="logo.png">
 <style>
 @font-face { font-family: "Atkinson Hyperlegible Next"; font-weight: 200 800; font-display: swap; src: url(fonte.woff2) format("woff2"); }
 :root { --paper: #f4f7fb; --surface: #fcfeff; --ink: #111b28; --muted: #4a5666; --enamel: #0b264a; --enamel-ink: #edf2f8; --cobalt: #1f57d3; --signal: #fbd530; --on-signal: #2a2100; --line: #d3dce7; --gut: clamp(20px, 5vw, 80px); }
@@ -21,7 +21,10 @@ button { font: inherit; cursor: pointer; }
 :focus-visible { outline: 3px solid var(--cobalt); outline-offset: 3px; }
 .nav { display: flex; align-items: center; gap: 12px; padding: 14px var(--gut); }
 .brand { display: flex; align-items: center; gap: 10px; margin-right: auto; color: inherit; font-weight: 700; font-size: 1.125rem; text-decoration: none; }
-.brand i { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; background: var(--signal); color: var(--on-signal); font-style: normal; font-weight: 800; }
+.brand img { width: 40px; height: 40px; border-radius: 10px; display: block; }
+.brand em { padding: 1px 9px; border-radius: 99px; background: var(--enamel); color: var(--enamel-ink); font-size: 0.8125rem; font-style: normal; }
+.alpha { display: grid; gap: 6px; padding: 18px 20px; border-radius: 14px; background: #f6ecd8; border: 1px solid #d9b777; }
+.alpha p { text-wrap: pretty; }
 .lang { min-height: 44px; min-width: 44px; border: 0; border-radius: 8px; background: none; color: inherit; font-weight: 700; }
 .lang:hover { background: rgb(120 140 170 / 0.18); }
 main { max-width: 760px; margin: 0 auto; padding: clamp(32px, 7vw, 80px) 20px 96px; display: grid; gap: 56px; }
@@ -39,11 +42,15 @@ ul { padding-left: 1.2em; display: grid; gap: 8px; }
 </style>
 </head>
 <body>
-<header class="nav"><a class="brand" href="/"><i aria-hidden="true">Y</i><span>Agents Yard</span></a><button class="lang" type="button" aria-label="Read in English">EN</button></header>
+<header class="nav"><a class="brand" href="/"><img src="logo.png" alt="" width="40" height="40"><span>Agents Yard</span><em>Alpha</em></a><button class="lang" type="button" aria-label="Read in English">EN</button></header>
 <main>
 <div>
-<h1 data-en="Your AI installs it for you.">A sua IA instala para você.</h1>
+<h1 data-en="Install the alpha with your AI.">Instale o alpha com a sua IA.</h1>
 <p class="lead" data-en="Paste one sentence into Claude Code. It checks your computer, explains each step and asks before installing anything.">Cole uma frase no Claude Code. Ele confere o computador, explica cada etapa e pergunta antes de instalar qualquer programa.</p>
+</div>
+<div class="alpha">
+<h2 data-en="This is a test version">Esta é uma versão de teste</h2>
+<p data-en="You can use it today, but it may fail, change without notice or stop working after an update. Keep a copy of anything important and check what you approve. The installer has had little testing on Windows so far.">Já dá para usar, mas ela pode falhar, mudar sem aviso ou parar depois de uma atualização. Mantenha cópia do que importa e confira o que aprova. No Windows, o instalador ainda foi pouco testado.</p>
 </div>
 <section>
 <h2 data-en="1. Have this ready">1. Tenha isto pronto</h2>
@@ -57,7 +64,7 @@ ul { padding-left: 1.2em; display: grid; gap: 8px; }
 <section>
 <h2 data-en="2. Paste this into Claude Code">2. Cole isto no Claude Code</h2>
 <div class="copia">
-<pre data-en="Install Agents Yard on my computer following the instructions at https://agentsyard.faglionidev.com/instalar/INSTALAR.txt">Instale o Agents Yard no meu computador seguindo as instruções de https://agentsyard.faglionidev.com/instalar/INSTALAR.txt</pre>
+<pre data-en="Install the Agents Yard alpha on my computer following the instructions at https://agentsyard.faglionidev.com/instalar/INSTALAR.txt">Instale o alpha do Agents Yard no meu computador seguindo as instruções de https://agentsyard.faglionidev.com/instalar/INSTALAR.txt</pre>
 <button class="btn" type="button" data-copiar data-en="Copy sentence">Copiar frase</button>
 </div>
 <p class="nota" data-en="The first time takes 3 to 15 minutes, depending on your internet.">A primeira vez leva de 3 a 15 minutos, conforme a internet.</p>
@@ -74,7 +81,7 @@ ul { padding-left: 1.2em; display: grid; gap: 8px; }
 bash instalar-agents-yard.sh</pre>
 <button class="btn" type="button" data-copiar data-en="Copy commands">Copiar comandos</button>
 </div>
-<p class="nota" data-en="Free to use, including at work. Resale and redistribution are not allowed: see the &lt;a href=&quot;LICENCA.txt&quot;&gt;license&lt;/a&gt; (in Portuguese).">Uso liberado, inclusive no trabalho. Revenda e redistribuição não são permitidas: veja a <a href="LICENCA.txt">licença</a>.</p>
+<p class="nota" data-en="The alpha is free to use, including at work. You pay for Claude through your own account. Resale and redistribution are not allowed: see the &lt;a href=&quot;LICENCA.txt&quot;&gt;license&lt;/a&gt; (in Portuguese).">O alpha é gratuito, inclusive no trabalho. O uso do Claude é pago por você, na sua conta. Revenda e redistribuição não são permitidas: veja a <a href="LICENCA.txt">licença</a>.</p>
 </section>
 <p class="sr" role="status" style="position:absolute;clip-path:inset(50%)"></p>
 </main>
