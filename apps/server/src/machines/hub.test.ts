@@ -97,12 +97,20 @@ describe('MachineHub', () => {
       },
     });
     const timers = new ManualTimers();
+    let activeCall: (() => boolean) | undefined;
     const hub = createMachineHub({
       db: fixture.db,
       timers,
-      mcpCall: async (call) => {
+      mcpCall: async (call, _turn, isActive) => {
         if (call.name === 'mcp__yard__elicitation') {
-          const result = await dispatchMcpPermission(gateway, ctx, call);
+          activeCall = isActive;
+          const result = await dispatchMcpPermission(
+            gateway,
+            ctx,
+            call,
+            undefined,
+            isActive,
+          );
           return { type: 'mcp.result', id: call.id, ok: true, result };
         }
         return new Promise(() => {});
@@ -158,8 +166,7 @@ describe('MachineHub', () => {
     const elicitation = hub.message(
       socket,
       JSON.stringify(
-        callFrame('elicitation-call', 'mcp__yard__elicitation', {
-          __yard_hook_authenticated: true,
+        callFrame(`hook:${turnRequest.id}-2`, 'mcp__yard__elicitation', {
           mcp_server_name: 'calendar',
           message: 'Confirm this connector request?',
           mode: 'form',
@@ -195,7 +202,9 @@ describe('MachineHub', () => {
     expect(
       socket.sent.some((value) => {
         const frame = JSON.parse(value) as { type: string; id?: string };
-        return frame.type === 'mcp.result' && frame.id === 'elicitation-call';
+        return (
+          frame.type === 'mcp.result' && frame.id === `hook:${turnRequest.id}-2`
+        );
       }),
     ).toBe(false);
     expect(approvals).toHaveLength(1);
@@ -219,12 +228,17 @@ describe('MachineHub', () => {
       )
       .find(
         (frame) =>
-          frame.type === 'mcp.result' && frame.id === 'elicitation-call',
+          frame.type === 'mcp.result' &&
+          frame.id === `hook:${turnRequest.id}-2`,
       );
     expect(elicitationResult?.result).toMatchObject({
       hookSpecificOutput: { action: 'accept', content: {} },
     });
     expect(fakeNow - start).toBe(45_000);
+    // A10: a queda do runner encerra a chamada, e o gateway fica sabendo.
+    expect(activeCall?.()).toBe(true);
+    hub.close(socket);
+    expect(activeCall?.()).toBe(false);
     turnController.abort();
     await turnNext;
   });

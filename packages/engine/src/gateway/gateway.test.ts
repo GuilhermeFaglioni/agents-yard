@@ -93,6 +93,7 @@ type McpElicitationGateway = {
     ctx: TurnCtx,
     requestId: string,
     input: unknown,
+    isActive?: () => boolean,
   ): Promise<unknown>;
   mcpElicitationResult(ctx: TurnCtx, input: unknown): Promise<unknown>;
 };
@@ -251,6 +252,7 @@ it('A3: explicit denial returns decline; timeout and unsupported URL return canc
     const pending = elicit(gateway).requestMcpElicitation(ctx, 'request-deny', {
       mcp_server_name: 'calendar',
       message: 'Delete the selected event?',
+      tool_use_id: 'uso-1',
       mode: 'form',
       requested_schema: { type: 'object', properties: {} },
     });
@@ -266,6 +268,7 @@ it('A3: explicit denial returns decline; timeout and unsupported URL return canc
       await elicit(gateway).mcpElicitationResult(ctx, {
         hook_event_name: 'PostToolUse',
         tool_name: 'mcp__calendar__delete_event',
+        tool_use_id: 'uso-1',
       }),
     ).hookSpecificOutput.additionalContext;
     expect(deniedContext).toContain('explicitly denied');
@@ -274,6 +277,7 @@ it('A3: explicit denial returns decline; timeout and unsupported URL return canc
       await elicit(gateway).requestMcpElicitation(ctx, 'request-timeout', {
         mcp_server_name: 'calendar',
         message: 'A second confirmation?',
+        tool_use_id: 'uso-2',
         mode: 'form',
         requested_schema: { type: 'object', properties: {} },
       }),
@@ -282,6 +286,7 @@ it('A3: explicit denial returns decline; timeout and unsupported URL return canc
     const postResult = await elicit(gateway).mcpElicitationResult(ctx, {
       tool_name: 'mcp__calendar__delete_event',
       hook_event_name: 'PostToolUse',
+      tool_use_id: 'uso-2',
     });
     const timeoutContext =
       hookOutput(postResult).hookSpecificOutput.additionalContext;
@@ -1422,6 +1427,131 @@ it('A3: a canceled run expires the pending MCP confirmation and returns cancel',
       status: 'expired',
       reason: 'yard_mcp_elicitation_not_received',
     });
+  } finally {
+    await f.close();
+  }
+});
+
+it('A10: cartão cuja chamada acabou (queda do runner ou reinício) não pode mais ser aprovado', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    ctx.mcpServers = [{ id: 'calendar-id', name: 'calendar' }];
+    const ask = async (
+      gateway: ReturnType<typeof createToolGateway>,
+      id: string,
+      isActive: () => boolean,
+    ) =>
+      elicit(gateway).requestMcpElicitation(
+        ctx,
+        id,
+        {
+          mcp_server_name: 'calendar',
+          message: 'Confirmar esta ação?',
+          mode: 'form',
+          requested_schema: { type: 'object', properties: {} },
+        },
+        isActive,
+      );
+    const status = async (id: string) =>
+      (
+        await f.db
+          .select()
+          .from(schema.approvals)
+          .where(eq(schema.approvals.id, id))
+      )[0]?.status;
+
+    // A conexão cai com a execução ainda `running`, e a pessoa clica antes de o laço perceber.
+    let resolveApproval!: (approval: ApprovalDTO) => void;
+    const published = new Promise<ApprovalDTO>((resolve) => {
+      resolveApproval = resolve;
+    });
+    let wake!: () => void;
+    let active = true;
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: publishApprovalEvents(resolveApproval),
+      mcpElicitationWait: () =>
+        new Promise<void>((resolve) => {
+          wake = resolve;
+        }),
+    });
+    const pending = ask(gateway, 'queda', () => active);
+    const approval = await published;
+    while (!wake) await Bun.sleep(1);
+    active = false;
+    await expect(
+      gateway.decideApproval({
+        orgId: f.orgId,
+        approvalId: approval.id,
+        memberId: f.memberId,
+        decision: 'approve',
+      }),
+    ).rejects.toThrow();
+    expect(await status(approval.id)).toBe('expired');
+    wake();
+    expect(hookOutput(await pending).hookSpecificOutput.action).toBe('cancel');
+
+    // Servidor reiniciado: o cartão ficou `pending` no banco, mas nenhuma chamada espera por ele.
+    await f.db
+      .update(schema.approvals)
+      .set({ status: 'pending', reason: null, systemReason: null })
+      .where(eq(schema.approvals.id, approval.id));
+    await expect(
+      gateway.decideApproval({
+        orgId: f.orgId,
+        approvalId: approval.id,
+        memberId: f.memberId,
+        decision: 'approve',
+      }),
+    ).rejects.toThrow();
+    expect(await status(approval.id)).toBe('expired');
+  } finally {
+    await f.close();
+  }
+});
+
+it('A8: sem id, a negativa de uma chamada não é afirmada para outra do mesmo conector', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    ctx.mcpServers = [{ id: 'calendar-id', name: 'calendar' }];
+    let resolveApproval!: (approval: ApprovalDTO) => void;
+    const published = new Promise<ApprovalDTO>((resolve) => {
+      resolveApproval = resolve;
+    });
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: publishApprovalEvents(resolveApproval),
+    });
+    const pending = elicit(gateway).requestMcpElicitation(ctx, 'negada', {
+      mcp_server_name: 'calendar',
+      message: 'Confirmar esta ação?',
+      mode: 'form',
+      requested_schema: { type: 'object', properties: {} },
+    });
+    const approval = await published;
+    await gateway.decideApproval({
+      orgId: f.orgId,
+      approvalId: approval.id,
+      memberId: f.memberId,
+      decision: 'deny',
+    });
+    await pending;
+    // Duas chamadas terminam: não se sabe de qual delas é a negativa, então as duas recebem o aviso condicional.
+    for (const tool of ['list_events', 'delete_event']) {
+      const context = hookOutput(
+        await elicit(gateway).mcpElicitationResult(ctx, {
+          hook_event_name: 'PostToolUse',
+          tool_name: `mcp__calendar__${tool}`,
+          tool_use_id: `uso-${tool}`,
+        }),
+      ).hookSpecificOutput.additionalContext;
+      expect(context).toStartWith('Only if this tool result says');
+      expect(context).toContain('denied');
+    }
   } finally {
     await f.close();
   }

@@ -299,3 +299,18 @@ func TestA1RegisteredMCPServersAreMergedWithYardBridge(t *testing.T) {
 		t.Fatalf("MCP config permissions are not 0600: %v %v", info, err)
 	}
 }
+
+// A6/A7 (R7, R11): o servidor reconhece o hook autenticado pelo id do quadro, que o agente não controla.
+func TestA7AuthenticatedHookCallIDIsNotModelControlled(t *testing.T) {
+	if id := mcpCallID("turn-1", "permission", "mcp__yard__elicitation", 7); id != "hook:turn-1-7" {
+		t.Fatalf("A7: id do hook: %q", id)
+	}
+	if id := mcpCallID("turn-1", "permission", "mcp__yard__elicitation_result", 8); id != "hook:turn-1-8" {
+		t.Fatalf("A7: id do resultado: %q", id)
+	}
+	for _, call := range [][2]string{{"permission", "Bash"}, {"call", "mcp__yard__elicitation"}, {"list", ""}} {
+		if id := mcpCallID("turn-1", call[0], call[1], 9); id != "turn-1-9" {
+			t.Fatalf("A7: chamada comum recebeu id de hook: %q", id)
+		}
+	}
+}

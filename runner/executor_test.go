@@ -737,9 +737,6 @@ func TestA7McpHookSecretIsTurnScopedAndRequiredForReservedNames(t *testing.T) {
 	if _, exists := forwardedInput["yard_hook_secret"]; exists {
 		t.Fatal("A7: segredo do hook foi encaminhado ao servidor")
 	}
-	if forwardedInput["__yard_hook_authenticated"] != true {
-		t.Fatal("A7: chamada autenticada não recebeu marcador local")
-	}
 	for _, reserved := range []string{"mcp__yard__elicitation", "mcp__yard__elicitation_result"} {
 		if _, err := authorizeMcpHookCall("permission", reserved, map[string]any{}, first); err == nil {
 			t.Errorf("A7: %s sem segredo deveria ser recusada", reserved)

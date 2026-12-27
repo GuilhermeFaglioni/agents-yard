@@ -33,22 +33,31 @@ it('A1: the existing mcp.call permission frame routes Elicitation to the bridge 
   };
   const call: McpCall = {
     type: 'mcp.call',
-    id: 'mcp-call-7',
+    id: 'hook:turn-1-7',
     turnId: 'turn-1',
     toolToken: 'token',
     kind: 'permission',
     name: 'mcp__yard__elicitation',
     input: {
       mcp_server_name: 'calendar',
-      __yard_hook_authenticated: true,
     },
     workdir: '/tmp',
     home: '/tmp',
   };
-  const dispatched = await dispatchMcpPermission(gateway as never, ctx, call);
-  expect(request).toHaveBeenCalledWith(ctx, 'mcp-call-7', {
-    mcp_server_name: 'calendar',
-  });
+  const isActive = () => true;
+  const dispatched = await dispatchMcpPermission(
+    gateway as never,
+    ctx,
+    call,
+    undefined,
+    isActive,
+  );
+  expect(request).toHaveBeenCalledWith(
+    ctx,
+    'hook:turn-1-7',
+    { mcp_server_name: 'calendar' },
+    isActive,
+  );
   expect(dispatched).toEqual(hookReply);
   expect(result).not.toHaveBeenCalled();
   expect(permission).not.toHaveBeenCalled();
@@ -83,14 +92,13 @@ it('A1: the PostToolUse sentinel also travels through mcp.call kind permission',
   };
   const call: McpCall = {
     type: 'mcp.call',
-    id: 'mcp-call-8',
+    id: 'hook:turn-1-8',
     turnId: 'turn-1',
     toolToken: 'token',
     kind: 'permission',
     name: 'mcp__yard__elicitation_result',
     input: {
       tool_name: 'mcp__calendar__delete_event',
-      __yard_hook_authenticated: true,
     },
     workdir: '/tmp',
     home: '/tmp',
@@ -104,7 +112,7 @@ it('A1: the PostToolUse sentinel also travels through mcp.call kind permission',
   expect(permission).not.toHaveBeenCalled();
 });
 
-it('A6/A7: runner antigo sem marcador não autentica nomes reservados no servidor novo', async () => {
+it('A6/A7: runner antigo não autentica nomes reservados no servidor novo', async () => {
   const ctx = {
     orgId: 'org-1',
     runId: 'run-1',
@@ -131,12 +139,13 @@ it('A6/A7: runner antigo sem marcador não autentica nomes reservados no servido
   ]) {
     const call: McpCall = {
       type: 'mcp.call',
-      id: 'mcp-call-untrusted',
+      id: 'turn-1-9',
       turnId: 'turn-1',
       toolToken: 'token',
       kind: 'permission',
       name,
-      input: { mcp_server_name: 'calendar' },
+      // O agente escolhe o conteúdo, mas não o id do quadro, que o runner antigo monta como `<turno>-<n>`.
+      input: { mcp_server_name: 'calendar', __yard_hook_authenticated: true },
       workdir: '/tmp',
       home: '/tmp',
     };
