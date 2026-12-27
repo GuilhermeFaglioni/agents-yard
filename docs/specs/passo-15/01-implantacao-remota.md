@@ -22,7 +22,9 @@ publica versões novas só com `git push`, sem abrir o notebook.
 
 - R1. `GET /api/health` devolve `version` (de `APP_VERSION`) e `deploy` (arquivo de `DEPLOY_STATE_FILE`), sem expor
   texto livre: só commit, resultado, etapa e horário. Sem as variáveis, responde como antes.
-- R2. O seed aceita `SEED_EMAIL` e `SEED_NAME`; sem eles usa os valores de desenvolvimento.
+- R2. O seed aceita `SEED_EMAIL` e `SEED_NAME`; sem eles usa os valores de desenvolvimento. Na implantação remota,
+  só roda quando `SEED_PASSWORD` já existe em instalações preparadas antes do primeiro acesso; instalações novas usam
+  o cadastro no navegador.
 - R3. O manifesto do PWA é pedido com credenciais, para funcionar atrás do Cloudflare Access.
 - R4. Falha na publicação deixa a versão anterior no ar, com os dados de antes.
 - R5. Queda de energia no meio da publicação: ao ligar, a publicação recomeça usando a cópia já feita.

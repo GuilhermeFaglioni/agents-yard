@@ -7,7 +7,7 @@ export const whatsapp = {
     whatsappUnconfiguredTitle:
       'O WhatsApp ainda não está ligado neste servidor',
     whatsappUnconfiguredBody:
-      'Defina WHATSMIAU_API_KEY no .env e suba o perfil whatsapp do Docker Compose. Depois volte aqui para parear o número.',
+      'No computador onde o Agents Yard está instalado, rode “agents-yard whatsapp ligar” e volte aqui para parear o número. Em instalação feita pelo código, defina WHATSMIAU_API_KEY e COMPOSE_PROFILES=whatsapp no arquivo de configuração.',
     whatsappLogout: 'Desconectar',
     whatsappPairTitle: 'Parear o seu número',
     whatsappPairLead:
@@ -126,7 +126,7 @@ export const whatsapp = {
     whatsappLoadFailed: 'Could not load WhatsApp.',
     whatsappUnconfiguredTitle: 'WhatsApp is not set up on this server yet',
     whatsappUnconfiguredBody:
-      'Set WHATSMIAU_API_KEY in .env and start the whatsapp Docker Compose profile. Then come back here to pair your number.',
+      'On the computer where Agents Yard is installed, run “agents-yard whatsapp ligar” and come back here to pair your number. If you installed from source, set WHATSMIAU_API_KEY and COMPOSE_PROFILES=whatsapp in the configuration file.',
     whatsappLogout: 'Disconnect',
     whatsappPairTitle: 'Pair your number',
     whatsappPairLead:

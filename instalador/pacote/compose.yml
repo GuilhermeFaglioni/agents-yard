@@ -1,0 +1,75 @@
+# Serviços do Agents Yard instalado. Quem usa é o comando `agents-yard`; os valores vêm de config/.env.
+services:
+  postgres:
+    image: pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: agents_yard
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: agents_yard
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      # Por TCP: durante a primeira inicialização o Postgres só atende pelo soquete local.
+      test:
+        ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U agents_yard -d agents_yard"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+  server:
+    image: ${AY_IMAGEM:?}
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 60s
+    env_file:
+      - ../../config/.env
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DATABASE_URL: postgres://agents_yard:${POSTGRES_PASSWORD:?}@postgres:5432/agents_yard
+      APP_VERSION: ${AY_VERSAO:?}
+      DATA_DIR: /data
+      WHATSMIAU_URL: ${WHATSMIAU_API_KEY:+http://whatsmiau:8081}
+      WHATSAPP_WEBHOOK_BASE_URL: http://server:3000
+      WHATSAPP_MEDIA_DIR: /data/whatsapp-media
+    volumes:
+      - app_data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # Só neste computador.
+    ports:
+      - "127.0.0.1:${PORTA:?}:3000"
+  # WhatsApp local: imagem oficial do whatsmiau (Elastic License 2.0), sem porta publicada.
+  whatsmiau:
+    profiles: ["whatsapp"]
+    image: impedr029/whatsmiau@sha256:6f90c16308dc670fe16b99b853d50ec5ef6c2a4e953e2e462f707c1309a3f3cd
+    platform: linux/amd64
+    restart: unless-stopped
+    environment:
+      PORT: "8081"
+      API_KEY: ${WHATSMIAU_API_KEY:-}
+      REDIS_URL: redis:6379
+      DIALECT_DB: sqlite3
+      DB_URL: file:/app/data/whatsmiau.db?_foreign_keys=on
+    volumes:
+      - whatsmiau_data:/app/data
+    networks: [default, whatsapp]
+    depends_on: [redis]
+  redis:
+    profiles: ["whatsapp"]
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    networks: [whatsapp]
+networks:
+  whatsapp:
+    internal: true
+volumes:
+  postgres_data:
+  app_data:
+  whatsmiau_data:
+  redis_data:

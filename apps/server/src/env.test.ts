@@ -20,6 +20,18 @@ it('R10: runner token and seed password are optional while worker concurrency de
   expect(parsed.SEED_PASSWORD).toBeUndefined();
 });
 
+it('R3: SETUP_CODE vazio fica ausente e exige pelo menos 24 caracteres', () => {
+  const base = {
+    DATABASE_URL: 'postgres://user:pass@localhost:5432/yard',
+    BETTER_AUTH_SECRET: 'test-secret-that-is-at-least-32-characters-long',
+  };
+  expect(parseEnv({ ...base, SETUP_CODE: '' }).SETUP_CODE).toBeUndefined();
+  expect(parseEnv({ ...base, SETUP_CODE: 'x'.repeat(24) }).SETUP_CODE).toBe(
+    'x'.repeat(24),
+  );
+  expect(() => parseEnv({ ...base, SETUP_CODE: 'x'.repeat(23) })).toThrow();
+});
+
 it('A3: WEB_ORIGIN entra nas origens confiáveis, sem repetir, com BETTER_AUTH_URL e localhost:5173', () => {
   expect(
     trustedOriginsFor({

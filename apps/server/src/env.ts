@@ -10,6 +10,7 @@ const envSchema = z.object({
   BETTER_AUTH_SECRET: z.string().min(32),
   BETTER_AUTH_URL: z.string().url().default('http://localhost:3000'),
   RUNNER_TOKEN: z.string().min(1).optional(),
+  SETUP_CODE: z.preprocess(emptyToUndefined, z.string().min(24).optional()),
   WORKER_CONCURRENCY: z.coerce.number().int().positive().default(4),
   SEED_PASSWORD: z.string().min(1).optional(),
   DATA_DIR: z.string().min(1).default('./data'),

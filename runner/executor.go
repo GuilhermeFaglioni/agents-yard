@@ -1237,6 +1237,24 @@ func createSandboxSettingsFileModeForTurn(orgID, agentID string, verify bool, wr
 	return createSandboxSettingsFileModeForTurnAndPrivateDir(orgID, agentID, verify, wrapper, "", allowWritePaths...)
 }
 
+// extraDenyRead lê RUNNER_DENY_READ (caminhos absolutos separados por ":"): segredos e cópias da instalação.
+func extraDenyRead() ([]string, error) {
+	var paths []string
+	for _, path := range filepath.SplitList(os.Getenv("RUNNER_DENY_READ")) {
+		if path == "" {
+			continue
+		}
+		if !filepath.IsAbs(path) || hasGlobMeta(path) {
+			return nil, fmt.Errorf("sandbox: caminho inválido em RUNNER_DENY_READ")
+		}
+		paths = append(paths, path)
+		if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != path {
+			paths = append(paths, resolved)
+		}
+	}
+	return paths, nil
+}
+
 func createSandboxSettingsFileModeForTurnAndPrivateDir(orgID, agentID string, verify bool, wrapper *cliWrapperServer, privateTurnDir string, allowWritePaths ...string) (string, error) {
 	return createSandboxSettingsFileModeForTurnAndPrivateDirWithMcp(orgID, agentID, verify, wrapper, privateTurnDir, nil, "", allowWritePaths...)
 }
@@ -1282,6 +1300,11 @@ func createSandboxSettingsFileModeForTurnAndPrivateDirWithMcp(orgID, agentID str
 		}
 	}
 	denyRead = expanded
+	extra, err := extraDenyRead()
+	if err != nil {
+		return "", err
+	}
+	denyRead = append(denyRead, extra...)
 	if orgID != "" {
 		orgsRoot := filepath.Join(runnerHome, "orgs")
 		orgs, err := os.ReadDir(orgsRoot)

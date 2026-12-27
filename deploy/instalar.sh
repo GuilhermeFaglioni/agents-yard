@@ -40,25 +40,24 @@ echo '== configuração'
 umask 077
 if [ ! -f "$ETC/app.env" ]; then
   perguntar DOMINIO 'Endereço da plataforma, sem https (ex.: yard.seudominio.com)'
-  perguntar EMAIL 'Seu e-mail de login na plataforma'
-  perguntar NOME 'Seu nome'
-  [[ $DOMINIO =~ ^[A-Za-z0-9.-]+$ && $EMAIL == *@* ]] || { echo 'Endereço ou e-mail inválido.'; exit 1; }
+  [[ $DOMINIO =~ ^[A-Za-z0-9.-]+$ ]] || { echo 'Endereço inválido.'; exit 1; }
   cat >"$ETC/app.env.novo" <<CONF
 NODE_ENV=production
 PORT=3000
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
 BETTER_AUTH_SECRET=$(openssl rand -hex 32)
 BETTER_AUTH_URL=https://$DOMINIO
+SETUP_CODE=$(openssl rand -hex 32)
 SECRETS_KEY=$(openssl rand -base64 32)
 RUNNER_TOKEN=$(openssl rand -hex 32)
-SEED_EMAIL=$EMAIL
-SEED_NAME="${NOME//[\"\$\\]/}"
-SEED_PASSWORD=$(openssl rand -hex 12)
-SEED_TIMEZONE=America/Sao_Paulo
 WORKER_CONCURRENCY=2
 TRUSTED_PROXY=172.30.77.1
 CONF
   mv "$ETC/app.env.novo" "$ETC/app.env"
+fi
+if ! grep -qE '^SETUP_CODE=.{24,}$' "$ETC/app.env"; then
+  sed -i '/^SETUP_CODE=/d' "$ETC/app.env"
+  echo "SETUP_CODE=$(openssl rand -hex 32)" >>"$ETC/app.env"
 fi
 if [ ! -f "$ETC/runner.env" ]; then
   perguntar CLAUDE_TOKEN 'Token do Claude (no Mac: claude setup-token)' oculto
@@ -119,12 +118,15 @@ if ! grep -q '^VAPID_PUBLIC_KEY=' "$ETC/app.env"; then
   echo '== notificações no celular'
   versao=$(basename "$(readlink "$RAIZ/atual")")
   source "$RAIZ/atual/deploy/comum.sh"
-  email=$(sed -n 's/^SEED_EMAIL=//p' "$ETC/app.env")
+  dominio=$(sed -n 's/^BETTER_AUTH_URL=//p' "$ETC/app.env" | head -n1)
+  dominio=${dominio#*://}
+  dominio=${dominio%%/*}
   chaves=$(compose "$versao" run --rm -T --no-deps server bun apps/server/src/push/vapid-cli.ts </dev/null | grep -E '^VAPID_(PUBLIC|PRIVATE)_KEY=')
-  printf '%s\nVAPID_SUBJECT=mailto:%s\n' "$chaves" "$email" >>"$ETC/app.env"
+  printf '%s\nVAPID_SUBJECT=mailto:admin@%s\n' "$chaves" "$dominio" >>"$ETC/app.env"
   compose "$versao" up -d --wait server
 fi
 echo
 echo "Pronto: $(sed -n 's/^BETTER_AUTH_URL=//p' "$ETC/app.env")"
-echo "Login:  $(sed -n 's/^SEED_EMAIL=//p' "$ETC/app.env")"
-echo "Senha:  sudo grep SEED_PASSWORD $ETC/app.env"
+setup_url=$(sed -n 's/^BETTER_AUTH_URL=//p' "$ETC/app.env" | head -n1)
+setup_code=$(sed -n 's/^SETUP_CODE=//p' "$ETC/app.env" | tail -n1)
+echo "Cadastro: ${setup_url%/}/setup#code=$setup_code"

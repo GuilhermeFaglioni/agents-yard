@@ -106,6 +106,7 @@ import {
   searchOrg,
 } from './search';
 import { decryptSecret, encryptSecret, secretNames } from './secrets';
+import { createSetupRoutes, type SetupRouteDeps } from './setup-routes';
 import { importSkillDirectory, importSkillZip } from './skills/import';
 import {
   registerWhatsappRoutes,
@@ -1048,6 +1049,7 @@ export function createApp({
   screen,
   push,
   whatsapp,
+  setup,
   trustedOrigins,
   embedder,
   models,
@@ -1057,6 +1059,8 @@ export function createApp({
   push?: PushRouteDeps;
   /** WhatsApp local (GUI-50); sem isso as rotas respondem `unconfigured`. */
   whatsapp?: WhatsappRouteDeps;
+  /** Primeiro acesso (passo 15 · 05). */
+  setup?: Omit<SetupRouteDeps, 'db' | 'trustedOrigins'>;
   db: Db;
   auth: Auth;
   engine: Engine;
@@ -1561,6 +1565,7 @@ export function createApp({
     ),
   );
   app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw));
+  app.route('/api/setup', createSetupRoutes({ db, trustedOrigins, ...setup }));
   app.use('/api/*', async (c, next) => {
     if (
       c.req.path === '/api/health' ||

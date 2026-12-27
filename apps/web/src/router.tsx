@@ -7,6 +7,9 @@ import {
   redirect,
 } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
+import type { AccountApi } from './account/api';
+import { ResetPasswordPage } from './account/ResetPasswordPage';
+import { SetupPage } from './account/SetupPage';
 import type { ChatApi } from './chat/api';
 import type { Realtime } from './chat/realtime';
 import { CostsPage } from './costs/CostsPage';
@@ -39,6 +42,17 @@ export type RouterContext = {
   signIn: (email: string, password: string) => Promise<boolean>;
   api: ChatApi;
   realtime: Realtime;
+  /** Primeiro acesso e senha (passo 15 · 05); sem ela o app segue direto para o login. */
+  account?: AccountApi;
+};
+
+/** Instalação sem dono ainda? Consulta que falha conta como não: a pessoa cai no login. */
+const setupPending = async (context: RouterContext) => {
+  try {
+    return (await context.account?.setupPending()) ?? false;
+  } catch {
+    return false;
+  }
 };
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({
@@ -48,7 +62,25 @@ const rootRoute = createRootRouteWithContext<RouterContext>()({
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/login',
+  beforeLoad: async ({ context }) => {
+    if (await setupPending(context)) throw redirect({ to: '/setup' });
+  },
   component: LoginPage,
+});
+
+const setupRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/setup',
+  beforeLoad: async ({ context }) => {
+    if (!(await setupPending(context))) throw redirect({ to: '/login' });
+  },
+  component: SetupPage,
+});
+
+const resetPasswordRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/reset-password',
+  component: ResetPasswordPage,
 });
 
 const appRoute = createRoute({
@@ -213,6 +245,8 @@ const filesRoute = createRoute({
 
 export const routeTree = rootRoute.addChildren([
   loginRoute,
+  setupRoute,
+  resetPasswordRoute,
   appRoute.addChildren([
     indexRoute,
     myDayRoute,

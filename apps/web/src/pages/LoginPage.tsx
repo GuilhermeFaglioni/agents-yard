@@ -1,7 +1,7 @@
 import { useRouter } from '@tanstack/react-router';
-import { TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { FormError, PasswordField } from '../account/parts';
 import { attemptSignIn } from '../lib/login';
 import { Button } from '../ui/Button';
 import { Logo } from '../ui/Logo';
@@ -51,24 +51,15 @@ export function LoginPage() {
             required
           />
         </label>
-        <label className="ay-label">
-          {t('password')}
-          <input
-            className="ay-field"
-            type="password"
-            name="password"
-            autoComplete="current-password"
-            required
-          />
-        </label>
-        {error && (
-          <p className="ay-login-err" role="alert">
-            <TriangleAlert size={14} aria-hidden="true" /> {t('loginError')}
-          </p>
-        )}
+        <PasswordField name="password" label={t('password')} />
+        {error && <FormError>{t('loginError')}</FormError>}
         <Button type="submit" variant="primary" loading={busy}>
           {busy ? t('loginSubmitting') : t('submit')}
         </Button>
+        <details className="ay-login-forgot">
+          <summary>{t('forgotTitle')}</summary>
+          <p>{t('forgotBody')}</p>
+        </details>
       </form>
     </main>
   );

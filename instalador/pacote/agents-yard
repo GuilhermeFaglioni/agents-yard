@@ -1,0 +1,568 @@
+#!/usr/bin/env bash
+# Comando do Agents Yard instalado. Rode `agents-yard ajuda`. Compatível com o bash 3.2 do macOS.
+set -Eeuo pipefail
+
+arquivo=${BASH_SOURCE[0]}
+while [ -L "$arquivo" ]; do
+  destino=$(readlink "$arquivo")
+  case $destino in
+    /*) arquivo=$destino ;;
+    *) arquivo=$(dirname "$arquivo")/$destino ;;
+  esac
+done
+AQUI=$(cd "$(dirname "$arquivo")" && pwd -P)
+RAIZ=$(dirname "$(dirname "$AQUI")")
+CONF=$RAIZ/config/.env
+case $(uname -s) in Darwin) SO=mac ;; *) SO=linux ;; esac
+# Terminal sem sessão de login (comum em ferramentas de IA): o systemd do usuário fica neste endereço.
+if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
+  XDG_RUNTIME_DIR=/run/user/$(id -u)
+  export XDG_RUNTIME_DIR
+fi
+
+erro() {
+  echo "$*" >&2
+  exit 1
+}
+conf() { sed -n "s/^$1=//p" "$CONF" 2>/dev/null | head -1; }
+definir() { # definir <nome> <valor>: troca ou acrescenta em config/.env
+  local novo=$CONF.novo
+  (umask 077 && { grep -v "^$1=" "$CONF" || true; echo "$1=$2"; } >"$novo")
+  mv "$novo" "$CONF"
+}
+atual() { if [ -L "$RAIZ/atual" ]; then basename "$(readlink "$RAIZ/atual")"; fi; }
+projeto() { conf AGENTS_YARD_PROJETO; }
+imagem() { echo "$(projeto):$1"; }
+local_url() { echo "http://localhost:$(conf PORTA)"; }
+
+compose() { # compose <versão> <argumentos do docker compose>
+  local versao=$1
+  shift
+  AY_VERSAO=$versao AY_IMAGEM=$(imagem "$versao") \
+    COMPOSE_PROGRESS=${COMPOSE_PROGRESS:-quiet} docker compose --project-name "$(projeto)" --env-file "$CONF" \
+    -f "$RAIZ/versoes/$versao/compose.yml" "$@"
+}
+sql() { compose "$1" exec -T postgres psql -U agents_yard -d agents_yard -Atqc "$2" </dev/null; }
+no_ar() { # espera a versão responder
+  local i
+  for ((i = 0; i < ${AGENTS_YARD_ESPERA:-120}; i++)); do
+    case $(curl -fsS -m 3 "http://127.0.0.1:$(conf PORTA)/api/health" 2>/dev/null || true) in
+      *"\"version\":\"$1\""*) return 0 ;;
+    esac
+    sleep 1
+  done
+  return 1
+}
+pendente() { curl -fsS -m 3 "http://127.0.0.1:$(conf PORTA)/api/setup" 2>/dev/null | grep -q '"pending":true'; }
+porta_livre() {
+  local p
+  for ((p = 3210; p < 3300; p++)); do
+    (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null || {
+      echo "$p"
+      return
+    }
+  done
+  return 1
+}
+abrir_navegador() {
+  [ "${AGENTS_YARD_NAO_ABRIR:-}" != 1 ] || return 0
+  if [ "$SO" = mac ]; then
+    open "$1" >/dev/null 2>&1 9>&- || true
+  elif command -v powershell.exe >/dev/null 2>&1; then
+    powershell.exe -NoProfile -Command "Start-Process '$1'" >/dev/null 2>&1 9>&- || true
+  elif [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$1" >/dev/null 2>&1 9>&- || true
+  fi
+}
+
+# --- serviço do runner -------------------------------------------------------------------------------------------
+servico() { echo "$(projeto)-runner"; }
+plist() { echo "$HOME/Library/LaunchAgents/dev.agentsyard.$(servico).plist"; }
+unidade() { echo "$HOME/.config/systemd/user/$(servico).service"; }
+servico_parar() {
+  if [ "$SO" = mac ]; then
+    local d i
+    for d in gui user; do launchctl bootout "$d/$(id -u)/dev.agentsyard.$(servico)" >/dev/null 2>&1 || true; done
+    # O launchctl devolve antes de o processo sair.
+    for ((i = 0; i < 40; i++)); do
+      servico_ativo || return 0
+      sleep 0.5
+    done
+  else
+    systemctl --user stop "$(servico)" >/dev/null 2>&1 || true
+  fi
+}
+servico_ativo() {
+  if [ "$SO" = mac ]; then
+    launchctl print "gui/$(id -u)/dev.agentsyard.$(servico)" >/dev/null 2>&1 ||
+      launchctl print "user/$(id -u)/dev.agentsyard.$(servico)" >/dev/null 2>&1
+  else
+    systemctl --user is-active --quiet "$(servico)"
+  fi
+}
+servico_iniciar() {
+  local i
+  if [ "$SO" = mac ]; then
+    for ((i = 0; i < 10; i++)); do
+      launchctl bootstrap "gui/$(id -u)" "$(plist)" >/dev/null 2>&1 && return 0
+      sleep 1
+    done
+    launchctl bootstrap "user/$(id -u)" "$(plist)"
+  else
+    systemctl --user daemon-reload
+    systemctl --user enable "$(servico)" >/dev/null 2>&1
+    systemctl --user restart "$(servico)"
+  fi
+}
+servico_instalar() {
+  local claude caminho p
+  claude=$(command -v claude || true)
+  [ -n "$claude" ] || claude=$(sed -n 's/^CLAUDE_BIN=//p' "$RAIZ/config/.env.runner" 2>/dev/null || true)
+  caminho=$HOME/.local/bin
+  for p in claude node git; do
+    p=$(command -v "$p" 2>/dev/null) && case $p in /*) caminho=$caminho:$(dirname "$p") ;; esac
+  done
+  caminho=$caminho:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+  mkdir -p "$RAIZ/agentes" "$RAIZ/registros"
+  chmod 700 "$RAIZ/agentes"
+  (
+    umask 077
+    cat >"$RAIZ/config/.env.runner" <<CONFIG
+PORTA=$(conf PORTA)
+RUNNER_URL=ws://127.0.0.1:$(conf PORTA)/api/runner
+RUNNER_TOKEN=$(conf RUNNER_TOKEN)
+RUNNER_HOME=$RAIZ/agentes
+RUNNER_DENY_READ=$RAIZ/config:$RAIZ/copias
+CLAUDE_BIN=$claude
+PATH=$caminho
+CONFIG
+  )
+  if [ "$SO" = mac ]; then
+    mkdir -p "$(dirname "$(plist)")"
+    local raiz_xml
+    raiz_xml=$(printf '%s' "$RAIZ" | sed 's/&/\&amp;/g;s/</\&lt;/g;s/>/\&gt;/g')
+    cat >"$(plist)" <<XML
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>dev.agentsyard.$(servico)</string>
+<key>ProgramArguments</key><array><string>/bin/bash</string><string>$raiz_xml/atual/runner.sh</string></array>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><true/>
+<key>ThrottleInterval</key><integer>5</integer>
+<key>StandardOutPath</key><string>$raiz_xml/registros/runner.log</string>
+<key>StandardErrorPath</key><string>$raiz_xml/registros/runner.log</string>
+</dict></plist>
+XML
+  else
+    mkdir -p "$(dirname "$(unidade)")"
+    cat >"$(unidade)" <<UNIDADE
+[Unit]
+Description=Agents Yard: runner dos agentes
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/bin/bash "${RAIZ//%/%%}/atual/runner.sh"
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+UNIDADE
+    # Sem isto o runner só roda enquanto a pessoa está com sessão aberta.
+    [ -e "/var/lib/systemd/linger/$(id -un)" ] || loginctl enable-linger "$(id -un)" >/dev/null 2>&1 ||
+      echo 'Aviso: os agentes só vão funcionar com a sua sessão aberta. Para mudar: sudo loginctl enable-linger "$USER"'
+  fi
+}
+
+# --- instalar e atualizar ----------------------------------------------------------------------------------------
+# A trava é do sistema (some com o processo) e fica no descritor 9. O instalar.sh trava antes e a repassa aberta.
+travar() {
+  [ "${AGENTS_YARD_TRAVADO:-}" != 1 ] || return 0
+  mkdir -p "$RAIZ/estado"
+  exec 9>"$RAIZ/estado/trava"
+  if command -v flock >/dev/null 2>&1; then
+    flock -n 9
+  else
+    perl -MFcntl=:flock -e 'open(my $t, ">&=", 9) or exit 1; flock($t, LOCK_EX | LOCK_NB) or exit 1'
+  fi || erro 'Já há uma instalação ou atualização em andamento. Espere ela terminar e tente de novo.'
+}
+configurar() {
+  mkdir -p "$RAIZ/config" "$RAIZ/copias" "$RAIZ/estado"
+  chmod 700 "$RAIZ/config" "$RAIZ/copias"
+  [ ! -f "$CONF" ] || return 0
+  local porta nome=${AGENTS_YARD_PROJETO:-agents-yard}
+  # Volume de uma instalação antiga tem outra senha de banco: melhor parar do que falhar no meio.
+  if docker volume inspect "${nome}_postgres_data" >/dev/null 2>&1; then
+    erro "Há dados de outra instalação no Docker (volume ${nome}_postgres_data), mas não a configuração dela em
+$RAIZ/config. Restaure essa pasta, ou instale separado com AGENTS_YARD_PROJETO=outro-nome."
+  fi
+  porta=$(porta_livre) || erro 'Nenhuma porta livre entre 3210 e 3299.'
+  (
+    umask 077
+    {
+      echo "AGENTS_YARD_PROJETO=$nome"
+      echo "PORTA=$porta"
+      echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+      echo "BETTER_AUTH_SECRET=$(openssl rand -hex 32)"
+      echo "BETTER_AUTH_URL=http://localhost:$porta"
+      echo "SECRETS_KEY=$(openssl rand -base64 32)"
+      echo "RUNNER_TOKEN=$(openssl rand -hex 32)"
+      echo "SETUP_CODE=$(openssl rand -hex 24)"
+      if [ "${AGENTS_YARD_SEM_WHATSAPP:-}" != 1 ]; then
+        echo "WHATSMIAU_API_KEY=$(openssl rand -hex 32)"
+        echo 'COMPOSE_PROFILES=whatsapp'
+      fi
+    } >"$CONF.novo"
+  )
+  mv "$CONF.novo" "$CONF"
+}
+restaurar() { # restaurar <versão> <cópia>
+  compose "$1" exec -T postgres dropdb -U agents_yard --force --if-exists agents_yard </dev/null &&
+    compose "$1" exec -T postgres createdb -U agents_yard agents_yard </dev/null &&
+    compose "$1" exec -T postgres pg_restore -U agents_yard -d agents_yard --exit-on-error <"$2"
+}
+# Nada se perde numa volta: o banco que vai ser trocado pela cópia fica guardado ao lado dela. Falhou em guardar, não
+# restaura. Sem banco (uma restauração cortada no meio), não há o que guardar.
+guardar_descartado() { # guardar_descartado <versão>
+  local destino existe
+  existe=$(compose "$1" exec -T postgres psql -U agents_yard -d postgres -Atqc \
+    "select count(*) from pg_database where datname = 'agents_yard'" </dev/null) || return 1
+  [ "$existe" != 0 ] || return 0
+  destino="$RAIZ/copias/descartado-$(date +%Y%m%d-%H%M%S).dump"
+  (umask 077 && compose "$1" exec -T postgres pg_dump -U agents_yard -d agents_yard -Fc </dev/null >"$destino.parcial") &&
+    mv "$destino.parcial" "$destino" || {
+    rm -f "$destino.parcial"
+    echo 'Não consegui guardar o banco atual (disco cheio?), então ele não foi restaurado por cima.' >&2
+    return 1
+  }
+  echo "O banco da versão que falhou ficou guardado em $destino" >&2
+}
+# Queda de energia ou interrupção no meio: banco e versão voltam juntos para antes da atualização.
+# estado/em-andamento tem duas linhas: a versão que estava valendo e a cópia do banco dela.
+desfeita=0
+desfazer_interrompida() {
+  local marca=$RAIZ/estado/em-andamento versao dump
+  [ -s "$marca" ] || return 0
+  versao=$(sed -n 1p "$marca")
+  dump=$(sed -n 2p "$marca")
+  [ -s "$dump" ] && [ -n "$versao" ] && [ -d "$RAIZ/versoes/$versao" ] ||
+    erro "A atualização anterior foi interrompida e não dá para desfazer: falta a versão '$versao' ou a cópia '$dump'."
+  echo "== desfazendo uma atualização interrompida (volta para $versao)"
+  compose "$versao" stop server && compose "$versao" up -d --wait postgres && guardar_descartado "$versao" &&
+    restaurar "$versao" "$dump" ||
+    erro "O banco não voltou. A cópia está em $dump. Confira o Docker e tente de novo."
+  ln -sfn "versoes/$versao" "$RAIZ/atual"
+  rm -f "$marca"
+  desfeita=1
+}
+
+etapa=preparar
+mexeu=0
+copia=
+nova=
+anterior=
+voltar() {
+  # O trap é herdado por $(…) e (…): lá dentro só repassa a falha; quem desfaz é o processo principal.
+  [ "$BASH_SUBSHELL" = 0 ] || exit 1
+  trap - ERR INT TERM
+  set +e
+  echo "Falhou em: $etapa" >&2
+  if [ "$mexeu" = 1 ]; then
+    compose "$nova" logs --tail 40 server >&2
+    compose "$nova" stop server
+    if [ -n "$anterior" ]; then
+      echo "== voltando para a versão $anterior" >&2
+      if [ -n "$copia" ] && ! { guardar_descartado "$anterior" && restaurar "$anterior" "$copia"; }; then
+        erro "O banco não voltou. A cópia está em $copia e o Agents Yard ficou parado. Resolva e rode: agents-yard iniciar"
+      fi
+      ln -sfn "versoes/$anterior" "$RAIZ/atual" && rm -f "$RAIZ/estado/em-andamento"
+      compose "$anterior" up -d postgres server
+      no_ar "$anterior" || echo 'A versão anterior também não respondeu. Veja: agents-yard logs' >&2
+      servico_iniciar
+    fi
+  fi
+  if [ -z "$anterior" ]; then
+    echo 'A instalação não terminou. Corrija o problema acima e rode o instalador de novo.' >&2
+  else
+    echo "A versão $anterior continua valendo, com os dados de antes." >&2
+  fi
+  exit 1
+}
+passo() {
+  etapa=$1
+  echo "== $1"
+}
+aplicar() {
+  nova=$1
+  travar
+  configurar
+  anterior=$(atual)
+  trap voltar ERR INT TERM
+
+  passo 'montando a imagem (a primeira vez demora alguns minutos)'
+  # O contexto vai por tar: não depende de o Docker enxergar esta pasta.
+  tar -C "$RAIZ/versoes/$nova" -cf - Dockerfile servidor | docker build --quiet --tag "$(imagem "$nova")" - >/dev/null
+  if [ -z "$(conf VAPID_PUBLIC_KEY)" ]; then
+    local chaves
+    chaves=$(docker run --rm "$(imagem "$nova")" bun vapid.js </dev/null | grep -E '^VAPID_(PUBLIC|PRIVATE)_KEY=')
+    definir VAPID_PRIVATE_KEY "$(echo "$chaves" | sed -n 's/^VAPID_PRIVATE_KEY=//p')"
+    definir VAPID_SUBJECT 'mailto:admin@agents.yard'
+    definir VAPID_PUBLIC_KEY "$(echo "$chaves" | sed -n 's/^VAPID_PUBLIC_KEY=//p')"
+  fi
+  passo 'subindo o banco'
+  compose "$nova" pull --quiet postgres
+  if [ -n "$anterior" ]; then
+    desfazer_interrompida
+    if [ $desfeita = 1 ]; then
+      anterior=$(atual)
+      mexeu=1
+    fi
+    compose "$anterior" up -d --wait postgres
+    local fim=$((SECONDS + ${AGENTS_YARD_ESPERA_AGENTES:-300})) avisou=0 rodando
+    # Depois de desfazer, o servidor está parado: não há agente trabalhando para esperar.
+    while [ $desfeita = 0 ] && rodando=$(sql "$anterior" "select count(*) from agent_runs where status = 'running'") &&
+      [ "$rodando" -gt 0 ] && [ $SECONDS -lt $fim ]; do
+      [ $avisou = 1 ] || echo 'Esperando os agentes terminarem o que estão fazendo (até 5 minutos).'
+      avisou=1
+      sleep 3
+    done
+    passo 'copiando o banco'
+    mexeu=1
+    servico_parar
+    compose "$anterior" stop server
+    local destino
+    destino="$RAIZ/copias/antes-de-$nova-$(date +%Y%m%d-%H%M%S).dump"
+    (umask 077 && compose "$anterior" exec -T postgres pg_dump -U agents_yard -d agents_yard -Fc </dev/null >"$destino.parcial")
+    mv "$destino.parcial" "$destino"
+    copia=$destino
+    printf '%s\n' "$anterior" "$copia" >"$RAIZ/estado/em-andamento.novo"
+    mv "$RAIZ/estado/em-andamento.novo" "$RAIZ/estado/em-andamento"
+    sync
+  fi
+  mexeu=1
+  compose "$nova" up -d --wait postgres
+  passo 'preparando os dados'
+  compose "$nova" run --rm -T --no-deps server bun migrar.js </dev/null
+  passo 'subindo o servidor'
+  compose "$nova" up -d postgres server
+  no_ar "$nova"
+  # Ponto sem retorno: a pessoa já pode estar usando a versão nova, e voltar o banco apagaria o que ela gravou.
+  ln -sfn "versoes/$nova" "$RAIZ/atual"
+  trap - ERR INT TERM
+  rm -f "$RAIZ/estado/em-andamento"
+  passo 'ligando os agentes'
+  # Daqui em diante nada desfaz a instalação.
+  set +e
+  # Fora de `if` e de `||`, senão o bash ignora o `set -e` e uma falha no meio passaria por sucesso.
+  (
+    set -e
+    servico_parar
+    servico_instalar
+    servico_iniciar
+  )
+  local ligou=$?
+  mkdir -p "$HOME/.local/bin"
+  if [ "$(projeto)" = agents-yard ]; then ln -sfn "$RAIZ/atual/agents-yard" "$HOME/.local/bin/agents-yard"; fi
+
+  local v
+  for v in antes-de descartado; do
+    # shellcheck disable=SC2012
+    ls -1t "$RAIZ/copias/$v"-*.dump 2>/dev/null | tail -n +6 | while IFS= read -r velha; do rm -f "$velha"; done
+  done
+  for v in "$RAIZ"/versoes/*; do
+    v=$(basename "$v")
+    [ "$v" = "$nova" ] || [ "$v" = "$anterior" ] || {
+      rm -rf "$RAIZ/versoes/${v:?}"
+      docker image rm "$(imagem "$v")" >/dev/null 2>&1
+    }
+  done
+  echo
+  echo "Agents Yard $nova no ar em $(conf BETTER_AUTH_URL)"
+  case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) echo "O comando fica em $HOME/.local/bin/agents-yard (essa pasta não está no seu PATH)." ;;
+  esac
+  if pendente; then
+    echo 'Falta criar a sua conta, no navegador:'
+    cmd_abrir
+  fi
+  if [ -n "$(conf WHATSMIAU_API_KEY)" ]; then
+    echo '== ligando o WhatsApp (já dá para usar o resto enquanto isso)'
+    compose "$nova" up -d --quiet-pull redis whatsmiau >"$RAIZ/registros/whatsapp.log" 2>&1 ||
+      echo "Aviso: o WhatsApp não subiu (detalhes em $RAIZ/registros/whatsapp.log). O resto funciona. Tente de novo com: agents-yard iniciar"
+  fi
+  [ "$ligou" = 0 ] ||
+    erro "A versão $nova está no ar, mas os agentes não ligaram. Tente: $RAIZ/atual/agents-yard iniciar"
+}
+
+# --- comandos ----------------------------------------------------------------------------------------------------
+exigir_instalado() { [ -n "$(atual)" ] && [ -f "$CONF" ] || erro 'O Agents Yard ainda não terminou de instalar. Rode o instalador de novo.'; }
+cmd_abrir() {
+  local url
+  url=$(conf BETTER_AUTH_URL)
+  if pendente; then
+    url=$(compose "$(atual)" exec -T server bun conta.js link-cadastro </dev/null)
+    # O link dá direito de criar a conta: fora de um terminal (ferramenta de IA, registro) ele não é escrito.
+    if [ ! -t 1 ] && [ "${AGENTS_YARD_MOSTRAR_LINK:-}" != 1 ]; then
+      echo 'O cadastro deve abrir no navegador deste computador.'
+      echo "Se não abrir, rode você mesmo, no seu terminal: $RAIZ/atual/agents-yard abrir"
+      abrir_navegador "$url"
+      return
+    fi
+  fi
+  echo "$url"
+  abrir_navegador "$url"
+}
+cmd_status() {
+  local v online
+  v=$(atual)
+  echo "Versão:   $v"
+  echo "Endereço: $(conf BETTER_AUTH_URL)"
+  if ! AGENTS_YARD_ESPERA=1 no_ar "$v"; then
+    echo 'Servidor: parado (agents-yard iniciar)'
+    return 1
+  fi
+  echo 'Servidor: no ar'
+  if pendente; then
+    echo 'Conta:    falta criar (agents-yard abrir)'
+    return 0
+  fi
+  online=$(sql "$v" 'select count(*) from machines where online' 2>/dev/null || echo 0)
+  if [ "$online" -gt 0 ]; then echo 'Agentes:  conectados'; else echo 'Agentes:  desconectados (agents-yard logs runner)'; fi
+  if [ -z "$(conf WHATSMIAU_API_KEY)" ]; then
+    echo 'WhatsApp: desligado'
+  elif [ -n "$(compose "$v" ps -q --status running whatsmiau 2>/dev/null)" ]; then
+    echo 'WhatsApp: ligado (o pareamento é na tela WhatsApp)'
+  else
+    echo 'WhatsApp: não subiu (agents-yard iniciar)'
+  fi
+}
+cmd_iniciar() {
+  desfazer_interrompida
+  compose "$(atual)" up -d postgres server
+  no_ar "$(atual)" || erro 'O servidor não respondeu. Veja: agents-yard logs'
+  servico_parar
+  servico_instalar
+  servico_iniciar
+  if [ -n "$(conf WHATSMIAU_API_KEY)" ]; then
+    compose "$(atual)" up -d --quiet-pull redis whatsmiau || echo 'Aviso: o WhatsApp não subiu. O resto funciona.'
+  fi
+  echo "No ar em $(conf BETTER_AUTH_URL)"
+}
+cmd_parar() {
+  servico_parar
+  compose "$(atual)" stop
+  echo 'Parado. Para voltar: agents-yard iniciar'
+}
+cmd_logs() {
+  case ${1:-server} in
+    runner)
+      if [ "$SO" = mac ]; then tail -n 100 "$RAIZ/registros/runner.log"; else journalctl --user -u "$(servico)" -n 100 --no-pager; fi
+      ;;
+    server | postgres | whatsmiau | redis) compose "$(atual)" logs --tail 100 "${1:-server}" ;;
+    *) erro 'Use: agents-yard logs [server|runner|postgres|whatsmiau]' ;;
+  esac
+}
+cmd_atualizar() { AGENTS_YARD_DIR=$RAIZ /bin/bash "$RAIZ/atual/instalar.sh"; }
+cmd_nova_senha() { compose "$(atual)" exec -T server bun conta.js link-senha ${1+"$1"} </dev/null; }
+cmd_whatsapp() {
+  case ${1:-} in
+    ligar)
+      [ -n "$(conf WHATSMIAU_API_KEY)" ] || definir WHATSMIAU_API_KEY "$(openssl rand -hex 32)"
+      definir COMPOSE_PROFILES whatsapp
+      ;;
+    desligar)
+      compose "$(atual)" stop whatsmiau redis || true
+      definir WHATSMIAU_API_KEY ''
+      definir COMPOSE_PROFILES ''
+      ;;
+    *) erro 'Use: agents-yard whatsapp ligar | desligar' ;;
+  esac
+  cmd_iniciar
+}
+cmd_endereco() {
+  local url=${1:-}
+  case $url in
+    local) url=$(local_url) ;;
+    https://*) url=${url%/} ;;
+    *) erro 'Use: agents-yard endereco https://seu-endereco.com   (ou: agents-yard endereco local)' ;;
+  esac
+  case ${url#*://} in *[!A-Za-z0-9.:-]* | '') erro 'Endereço inválido: use só https:// e o domínio, sem caminho.' ;; esac
+  if pendente; then erro 'Crie a sua conta antes de publicar o endereço (agents-yard abrir).'; fi
+  definir BETTER_AUTH_URL "$url"
+  cmd_iniciar
+  [ "$url" = "$(local_url)" ] || echo "Aponte o seu túnel para $(local_url). A partir de agora, entre só por $url."
+}
+cmd_navegador() {
+  set -a
+  # O instalador do navegador usa a pasta do runner.
+  RUNNER_HOME=$RAIZ/agentes
+  set +a
+  "$RAIZ/atual/runner" browser-install
+}
+cmd_desinstalar() {
+  local apagar=${1:-} v nome resposta
+  case $apagar in '' | --apagar-dados) ;; *) erro 'Use: agents-yard desinstalar [--apagar-dados]' ;; esac
+  v=$(atual)
+  nome=$(projeto)
+  if [ -n "$apagar" ]; then
+    echo "Isto apaga para sempre as conversas, as contas e os arquivos dos agentes em $RAIZ."
+    printf 'Digite "apagar" para confirmar: '
+    read -r resposta || resposta=
+    [ "$resposta" = apagar ] || erro 'Nada foi apagado.'
+  fi
+  servico_parar
+  if [ "$SO" = mac ]; then
+    rm -f "$(plist)"
+  else
+    systemctl --user disable "$(servico)" >/dev/null 2>&1 || true
+    rm -f "$(unidade)"
+    systemctl --user daemon-reload || true
+  fi
+  if [ "$(readlink "$HOME/.local/bin/agents-yard" 2>/dev/null)" = "$RAIZ/atual/agents-yard" ]; then
+    rm -f "$HOME/.local/bin/agents-yard"
+  fi
+  if [ -z "$apagar" ]; then
+    COMPOSE_PROFILES=whatsapp compose "$v" down
+    echo "Removido. Os dados continuam em $RAIZ e nos volumes ${nome}_* do Docker; instalar de novo os reaproveita."
+    return
+  fi
+  COMPOSE_PROFILES=whatsapp compose "$v" down --volumes
+  docker images --format '{{.Repository}}:{{.Tag}}' "$nome" | while IFS= read -r v; do docker image rm "$v" >/dev/null 2>&1 || true; done
+  rm -rf "${RAIZ:?}/versoes" "$RAIZ/atual" "$RAIZ/config" "$RAIZ/copias" "$RAIZ/estado" "$RAIZ/registros" "$RAIZ/agentes"
+  rmdir "$RAIZ" 2>/dev/null || echo "Sobraram arquivos que não são do Agents Yard em $RAIZ."
+  echo 'Agents Yard e dados apagados.'
+}
+ajuda() {
+  cat <<'TEXTO'
+Uso: agents-yard <comando>
+
+  abrir                  abre no navegador (ou o cadastro, se ainda não há conta)
+  status                 mostra o que está no ar
+  iniciar | parar        liga ou desliga tudo
+  atualizar              instala a versão nova, com cópia do banco e volta automática
+  nova-senha [e-mail]    gera um link para escolher outra senha
+  whatsapp ligar | desligar
+  navegador              instala o navegador que os agentes usam
+  endereco <https://…>   usa um endereço próprio da internet ("local" desfaz)
+  logs [runner]          mostra os registros
+  desinstalar            remove e mantém os dados (--apagar-dados apaga tudo)
+TEXTO
+}
+
+comando=${1:-ajuda}
+[ $# -eq 0 ] || shift
+case $comando in
+  _aplicar) aplicar "$1" ;;
+  ajuda | -h | --help) ajuda ;;
+  abrir | status | iniciar | parar | logs | atualizar | nova-senha | whatsapp | endereco | navegador | desinstalar)
+    exigir_instalado
+    case $comando in iniciar | parar | whatsapp | endereco | desinstalar) travar ;; esac
+    "cmd_$(echo "$comando" | tr - _)" "$@"
+    ;;
+  *)
+    ajuda
+    exit 1
+    ;;
+esac

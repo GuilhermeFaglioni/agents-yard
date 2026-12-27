@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Comando do servidor instalado pelo código (deploy/instalar.sh). O do instalador público é outro.
+set -euo pipefail
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+RAIZ=/opt/agents-yard
+VERSAO_DIR=$(readlink -f "$RAIZ/atual")
+source "$VERSAO_DIR/deploy/comum.sh"
+conta() { compose "$(basename "$VERSAO_DIR")" exec -T server bun apps/server/src/conta-cli.ts "$@" </dev/null; }
+case ${1:-} in
+  nova-senha) conta link-senha ${2+"$2"} ;;
+  abrir) conta link-cadastro 2>/dev/null || sed -n 's/^BETTER_AUTH_URL=//p' "$APP_ENV" ;;
+  *) echo 'Uso: agents-yard nova-senha [e-mail] | abrir' >&2; exit 1 ;;
+esac
