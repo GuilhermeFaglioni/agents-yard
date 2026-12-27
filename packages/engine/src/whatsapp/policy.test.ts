@@ -50,8 +50,27 @@ describe('whatsappSendPolicy', () => {
     ).toEqual({ decision: 'deny', code: 'rate_limited' });
   });
 
-  it('A4: primeiro contato, grupo e assunto sensível sempre pedem aprovação', () => {
-    expect(whatsappSendPolicy({ ...base, hasPriorOutgoing: false })).toEqual({
+  it('A10: no automático a primeira resposta sai direto; assunto sensível continua pedindo', () => {
+    const first = { ...base, hasPriorOutgoing: false };
+    expect(whatsappSendPolicy(first)).toEqual({ decision: 'allow' });
+    expect(
+      whatsappSendPolicy({ ...first, text: 'Te mando o pix' }),
+    ).toMatchObject({ decision: 'ask', code: 'sensitive' });
+    // automático, mas de outro agente: não foi este que o dono liberou
+    expect(whatsappSendPolicy({ ...first, agentId: 'a2' })).toMatchObject({
+      decision: 'ask',
+      code: 'first_contact',
+    });
+  });
+
+  it('A4: primeiro contato, grupo e assunto sensível pedem aprovação', () => {
+    expect(
+      whatsappSendPolicy({
+        ...base,
+        conversation: { ...base.conversation, agentAccess: 'approval' },
+        hasPriorOutgoing: false,
+      }),
+    ).toEqual({
       decision: 'ask',
       code: 'first_contact',
       risk: 'high',

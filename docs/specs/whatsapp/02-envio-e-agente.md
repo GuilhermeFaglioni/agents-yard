@@ -79,13 +79,15 @@ conversa liberada: `whatsapp_send_text` (`conversationId` ou `contact`, `text`),
 1. conversa fora da lista → recusa `not_allowed`;
 2. acima do limite → recusa `rate_limited`;
 3. grupo → aprovação;
-4. contato sem nenhuma mensagem nossa → aprovação, risco alto (`first_contact`);
+4. contato sem nenhuma mensagem nossa → aprovação, risco alto (`first_contact`), menos quando a conversa é deste
+   agente com acesso automático: o dono já liberou esse contato (27/12/2026);
 5. assunto sensível (dinheiro, pagamento, Pix, senha, contrato, saúde, jurídico, endereço, dados
    pessoais) → aprovação, risco alto (`sensitive`);
 6. acesso `approval`, ou conversa que não é deste agente → aprovação;
 7. senão, envio direto.
 
-A aprovação usa o cartão existente, decidido só pelo dono da org (`decider_scope = owner`).
+A aprovação usa o cartão existente, decidido só pelo dono da org (`decider_scope = owner`). Aprovado, quem envia é a
+fila: a retomada diz isso ao agente, e repetir o mesmo envio na mesma execução não gera outro envio nem outro pedido.
 
 **R11 — Dúvida vira pergunta.** As instruções da tarefa mandam o agente usar `ask_user` quando
 estiver em dúvida ou o assunto for sensível, em vez de responder ao contato.
@@ -110,4 +112,6 @@ Eu, agentes) e o acesso dos agentes (Bloqueado, Com aprovação, Automático), c
   janela; numa conversa que não é de agente, nenhuma.
 - **A7** (R7): assumir a conversa cancela os envios pendentes do agente e nenhuma tarefa nova nasce.
 - **A8** (R12): a tela envia, agenda, cancela e troca dono e acesso.
+- **A10** (R10): no automático, a primeira resposta a um contato sai sem aprovação; assunto sensível continua pedindo.
+- **A11** (R10): depois da aprovação, a retomada manda não reenviar, e repetir o envio na mesma execução não duplica.
 - **A9** (R5): envio agendado só sai depois da hora marcada.
