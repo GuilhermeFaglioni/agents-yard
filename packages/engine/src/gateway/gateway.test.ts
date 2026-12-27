@@ -234,6 +234,142 @@ it('A2: boolean MCP elicitation returns true only after explicit approval', asyn
   }
 });
 
+// Formato publicado em developers.google.com/workspace/guides/mcp-elicitation.
+const googleChoice = (options: Array<[string, string]>) =>
+  JSON.stringify({
+    type: 'object',
+    required: ['approval_choice'],
+    properties: {
+      approval_choice: {
+        type: 'string',
+        title: 'Allow Agents Yard to use delete_event?',
+        enum: options.map(([value]) => value),
+        enumNames: options.map(([, label]) => label),
+      },
+    },
+  });
+const ONCE: [string, string] = ['ALLOW_ONCE', 'Allow once'];
+const ALWAYS: [string, string] = [
+  'ALLOW_TOOL_ALWAYS',
+  'Always allow this tool',
+];
+const DENY: [string, string] = ['DENY_ONCE', "Don't allow"];
+
+for (const [name, schemaText, decision, expected] of [
+  ['exclusão', googleChoice([ONCE, DENY]), 'approve', 'accept'],
+  ['com "sempre"', googleChoice([ALWAYS, ONCE, DENY]), 'approve', 'accept'],
+  [
+    'oneOf',
+    JSON.stringify({
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        approval_choice: {
+          type: 'string',
+          title: 'Allow Agents Yard to use delete_event?',
+          oneOf: [
+            { const: 'ALLOW_ONCE', title: 'Allow once' },
+            { const: 'DENY_ONCE', title: "Don't allow" },
+          ],
+        },
+      },
+    }),
+    'approve',
+    'accept',
+  ],
+  ['negada', googleChoice([ONCE, DENY]), 'deny', 'decline'],
+] as const)
+  it(`A11 (R16): escolha do Google vira cartão (${name})`, async () => {
+    const f = await createEngineFixture();
+    try {
+      const ctx = await runningContext(f);
+      ctx.mcpServers = [{ id: 'calendar-id', name: 'Google-Agenda' }];
+      let resolveApproval!: (approval: ApprovalDTO) => void;
+      const approvalPublished = new Promise<ApprovalDTO>((resolve) => {
+        resolveApproval = resolve;
+      });
+      const gateway = createToolGateway({
+        db: f.db,
+        queue: f.queue,
+        events: publishApprovalEvents(resolveApproval),
+        mcpElicitationTimeoutMs: 2_000,
+      });
+      const pending = elicit(gateway).requestMcpElicitation(ctx, 'request-g', {
+        mcp_server_name: 'Google-Agenda',
+        message: '**Architecture Review**  \nTue, Oct 20\u0007',
+        mode: 'form',
+        requested_schema: schemaText,
+      });
+      const approval = await Promise.race([
+        approvalPublished,
+        pending.then(() => null),
+      ]);
+      expect(approval).toMatchObject({
+        status: 'pending',
+        detail: '**Architecture Review**\nTue, Oct 20',
+        mcpElicitation: {
+          field: {
+            name: 'approval_choice',
+            title: 'Allow Agents Yard to use delete_event?',
+            value: 'Allow once',
+          },
+        },
+      });
+      await gateway.decideApproval({
+        orgId: f.orgId,
+        approvalId: must(approval ?? undefined).id,
+        memberId: f.memberId,
+        decision,
+      });
+      const output = hookOutput(await pending).hookSpecificOutput;
+      expect(output.action).toBe(expected);
+      expect(output.content).toEqual(
+        expected === 'accept' ? { approval_choice: 'ALLOW_ONCE' } : undefined,
+      );
+    } finally {
+      await f.close();
+    }
+  });
+
+for (const [name, requested] of [
+  ['só opções permanentes', googleChoice([ALWAYS, DENY])],
+  [
+    'opções desconhecidas',
+    googleChoice([
+      ['red', 'Red'],
+      ['blue', 'Blue'],
+    ]),
+  ],
+] as const)
+  it(`A11 (R16): lista sem ALLOW_ONCE é cancelada (${name})`, async () => {
+    const f = await createEngineFixture();
+    try {
+      const ctx = await runningContext(f);
+      ctx.mcpServers = [{ id: 'calendar-id', name: 'calendar' }];
+      const gateway = createToolGateway({
+        db: f.db,
+        queue: f.queue,
+        events: { publish() {} },
+        mcpElicitationTimeoutMs: 30,
+      });
+      const result = await elicit(gateway).requestMcpElicitation(ctx, 'req', {
+        mcp_server_name: 'calendar',
+        message: 'Choose',
+        mode: 'form',
+        requested_schema: requested,
+      });
+      expect(hookOutput(result).hookSpecificOutput.action).toBe('cancel');
+      const [row] = await f.db
+        .select()
+        .from(schema.approvals)
+        .where(eq(schema.approvals.runId, ctx.runId));
+      expect(must(row).reason).toBe('yard_mcp_elicitation_schema_unsupported');
+    } finally {
+      await f.close();
+    }
+  });
+
 it('A3: explicit denial returns decline; timeout and unsupported URL return cancel', async () => {
   const f = await createEngineFixture();
   try {
