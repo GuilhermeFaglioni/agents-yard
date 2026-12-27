@@ -42,6 +42,9 @@ Levar a confirmação síncrona do MCP à conversa do Agents Yard e devolver ao 
 - **R14.** O servidor reconhece o hook autenticado pelo id do quadro `mcp.call` (`hook:<turno>-<n>`), montado pelo runner só depois de conferir o segredo. O agente não controla esse id, então um runner antigo não consegue autenticar um pedido forjado. O conteúdo da chamada nunca serve de prova.
 - **R15.** O cartão só pode ser decidido enquanto a chamada que o criou espera a resposta neste processo do servidor. Prazo do hub vencido, fim do turno, queda do runner e reinício do servidor invalidam o cartão na hora: a decisão seguinte é recusada e ele expira.
 
+- **R16.** Formulário com um único campo de texto com opções (`enum` com `enumNames`, ou `oneOf` com `const`/`title`) que inclua `ALLOW_ONCE` vira uma aprovação. É o formato dos servidores do Google Workspace ([guia](https://developers.google.com/workspace/guides/mcp-elicitation)). Aprovar envia sempre `ALLOW_ONCE`; opções permanentes (`ALLOW_*_ALWAYS`) nunca são enviadas nem oferecidas. O cartão mostra a pergunta do campo e o rótulo da opção que será enviada. Lista sem `ALLOW_ONCE` continua cancelada. Anotações do esquema que não mudam a resposta (`$schema`, `$id`, `$comment`, `additionalProperties`, `default`) são ignoradas.
+- **R17.** A mensagem do conector preserva quebras de linha e aparece como texto simples, sem os sinais de negrito e com só o texto dos links (nada fica clicável). Pedido cancelado pelo sistema antes de a pessoa poder responder diz que foi cancelado, não que expirou.
+
 ## Critérios de aceite
 
 - **A1 (R1, R3):** teste do runner confirma que os hooks são gerados somente para MCPs externos do turno, usam `yard.permission`, encaminham mensagem/esquema e não alteram o protocolo. Regressão: sem o hook, o caso reproduzido continua respondendo `cancel`.
@@ -53,6 +56,9 @@ Levar a confirmação síncrona do MCP à conversa do Agents Yard e devolver ao 
 - **A7 (R7):** teste do runner comprova segredo aleatório distinto por turno, presente apenas no input fixo dos hooks, comparado em tempo constante, removido antes do envio, recusando ausência/erro; teste do sandbox comprova que `Read` e `Bash` não conseguem ler o arquivo de settings nem o segredo. Busca/teste comprova ausência do segredo em logs, eventos e banco.
 - **A8 (R10):** teste do gateway comprova correlação por id quando disponível, aviso condicional sem id, e aviso neutro quando há desfechos diferentes sem correlação. Teste com hooks simultâneos não atribui recusa errada.
 - **A9 (R12):** teste de integração atravessa hub e gateway com relógio falso: uma chamada comum expira em 30 s; uma elicitation autenticada continua pendente após 30 s e recebe a decisão humana aos 45 s; seus prazos internos mantêm a ordem 230 < 240 < 245 < 300 s sem o timeout de inatividade do turno encerrá-la.
+
+- **A11 (R16):** teste do gateway usa o formato publicado pelo Google (`approval_choice`, `enum` + `enumNames`): o cartão nasce pendente, mostra pergunta e rótulo, aprovar devolve `ALLOW_ONCE` mesmo quando há opções "sempre", negar devolve `decline`; lista sem `ALLOW_ONCE` é cancelada.
+- **A12 (R17):** teste web confirma mensagem sem marcação Markdown nem link clicável, e que pedido cancelado por formato não diz que expirou.
 
 - **A10 (R15):** teste do gateway comprova que, com a execução ainda `running`, aprovar depois da queda ou do reinício é recusado e o cartão expira; teste do hub comprova que a queda do runner encerra a chamada.
 
@@ -69,6 +75,7 @@ Levar a confirmação síncrona do MCP à conversa do Agents Yard e devolver ao 
 - Um MCP em stdio roda como processo local do mesmo usuário e pode ler o arquivo de settings, como qualquer arquivo desse usuário. Risco aceito: é um programa que o dono instalou, o máximo que consegue é pôr o nome de outro conector num cartão ou ocupar a única vaga de confirmação da execução, e nada é aceito sem a pessoa.
 
 - A solicitação MCP recebe um segundo cartão mesmo quando a política de ferramentas já liberou a chamada. Elicitation é uma pergunta do servidor sobre aquela ação e não pode ser inferida da permissão geral para usar o MCP.
+- (2026-12-27) Escolha com `ALLOW_ONCE` passou a ser aceita: a exclusão no Google Agenda real chegava assim e era cancelada sem a pessoa ver. "Permitir sempre" fica de fora porque gravaria no Google uma permissão que o Yard não mostra nem revoga.
 - O suporte inicial cobre apenas confirmação vazia ou booleana, que o cartão atual representa sem formulário novo. Outros campos e modo URL são cancelados com explicação.
 - O prazo cresce só para uma chamada de elicitation autenticada: gateway 230 s < hub 240 s < hook 245 s < runner 300 s (o limite existente de cinco minutos). O timeout de inatividade padrão do turno é 10 min; o runner também impõe mínimo de 260 s quando há MCP externo para a espera humana não encerrar o turno. Chamadas comuns preservam 30 s.
 - A decisão e a expiração usam atualização condicional de um cartão pendente dentro da transação que bloqueia a run. O gateway retorna a decisão ao hub, que a escreve no WebSocket se o runner e o turno ainda estiverem ativos. Como não há confirmação de entrega ponta a ponta no protocolo atual, uma queda de conexão no intervalo após a gravação e antes da escrita pode deixar um cartão aprovado sem `accept` recebido; nesse caso o turno é cancelado e não há nova tentativa automática.
