@@ -289,6 +289,8 @@ export type PendingApprovalDTO = {
   /** GUI-68: Aprovação humana de workflow (sem canal nem agente). */
   kind?: 'workflow';
   channelId: string | null;
+  /** Passo 15 · 08: tarefa da execução; é o destino quando não há canal. */
+  taskId?: string | null;
   agent: { id: string; name: string } | null;
   title: string;
   risk: 'low' | 'medium' | 'high' | null;

@@ -43,6 +43,7 @@ import { ChannelSettings } from '../components/ChannelSettings';
 import { Composer } from '../components/Composer';
 import { LiveHelpButton, LiveLabel } from '../components/LivePresence';
 import { MessageList } from '../components/MessageList';
+import { PendingDecisions } from '../components/PendingDecisions';
 import { PersonAvatar } from '../components/PersonAvatar';
 import { ScreenPanel } from '../components/ScreenPanel';
 import { TaskActivity } from '../components/TaskActivity';
@@ -798,6 +799,17 @@ export function ChannelView({
                     sourceMessageId: m.id,
                   })
           }
+        />
+      )}
+      {other?.kind === 'agent' && !readOnlyRoute && (
+        <PendingDecisions
+          api={api}
+          orgId={orgId}
+          isOwner={isOwner}
+          match={(item) =>
+            item.agentId === other.id && item.channelId !== channelId
+          }
+          onOpenTask={onOpenTask}
         />
       )}
       {offlineFirst && (

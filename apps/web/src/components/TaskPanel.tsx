@@ -45,6 +45,7 @@ import { Tag, type TagTone } from '../ui/Tag';
 import { AssigneeAvatar } from './Assignee';
 import { DueTag } from './DueTag';
 import { Markdown } from './Markdown';
+import { PendingDecisions } from './PendingDecisions';
 import { ScreenPanel } from './ScreenPanel';
 import { SentLabel } from './StepsList';
 import { TaskActivity } from './TaskActivity';
@@ -687,9 +688,27 @@ export function TaskPanel({
     detail.data.messages,
     detail.data.runs,
   );
+  const treeTaskIds = new Set([
+    task.id,
+    ...task.subtasks.map((s) => s.id),
+    ...(tree.data?.runs ?? []).flatMap((r) => (r.taskId ? [r.taskId] : [])),
+  ]);
+  // a árvore vem da raiz: numa subtarefa, só o que é dela
+  const pending = (
+    <PendingDecisions
+      api={api}
+      orgId={orgId}
+      isOwner={isOwner}
+      match={({ taskId: id }) =>
+        id !== null &&
+        (task.parentTaskId ? id === task.id : treeTaskIds.has(id))
+      }
+    />
+  );
   if (view === 'activity')
     return (
       <>
+        {pending}
         <TaskActivity
           api={api}
           orgId={orgId}
@@ -762,6 +781,7 @@ export function TaskPanel({
     (task.assignee.kind === 'agent' ? task.assignee.name : '');
   return (
     <>
+      {pending}
       {realtime && (
         <TaskScreen
           api={api}

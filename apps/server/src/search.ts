@@ -232,14 +232,16 @@ export async function searchOrg(
 
 export type PendingApproval = {
   id: string;
-  channelId: string;
+  /** Nulo na execução de tarefa sem canal (ex.: resposta no WhatsApp). */
+  channelId: string | null;
+  taskId: string | null;
   agent: { id: string; name: string };
   title: string;
   risk: string | null;
 };
 
 /**
- * Pedidos pendentes e não expirados, em canais de que a pessoa é membro, que ela pode decidir:
+ * Pedidos pendentes e não expirados, em canais de que a pessoa é membro ou sem canal, que ela pode decidir:
  * dona da org; ou escopo `channel` e (`add_rule` ou ela escreveu a mensagem que disparou a run).
  * Subconjunto da regra do gateway (sem o caminho "vê a tarefa da run").
  */
@@ -252,6 +254,7 @@ export async function pendingApprovalsFor(
     .select({
       id: schema.approvals.id,
       channelId: schema.approvals.channelId,
+      taskId: schema.agentRuns.taskId,
       agentId: schema.agents.id,
       agentName: schema.agents.name,
       title: schema.approvals.title,
@@ -259,11 +262,11 @@ export async function pendingApprovalsFor(
     })
     .from(schema.approvals)
     .innerJoin(schema.agents, eq(schema.agents.id, schema.approvals.agentId))
-    .innerJoin(
+    .leftJoin(
       schema.channels,
       eq(schema.channels.id, schema.approvals.channelId),
     )
-    .innerJoin(
+    .leftJoin(
       schema.channelMembers,
       and(
         eq(schema.channelMembers.channelId, schema.approvals.channelId),
@@ -283,7 +286,16 @@ export async function pendingApprovalsFor(
         eq(schema.approvals.orgId, input.orgId),
         eq(schema.approvals.status, 'pending'),
         gt(schema.approvals.expiresAt, new Date()),
-        isNull(schema.channels.deletedAt),
+        or(
+          and(
+            isNotNull(schema.channelMembers.id),
+            isNull(schema.channels.deletedAt),
+          ),
+          and(
+            isNull(schema.approvals.channelId),
+            ne(schema.approvals.toolName, 'add_rule'),
+          ),
+        ),
         isOwner
           ? undefined
           : and(
@@ -297,17 +309,12 @@ export async function pendingApprovalsFor(
     )
     .orderBy(desc(schema.approvals.createdAt), desc(schema.approvals.id))
     .limit(20);
-  return rows.flatMap((r) =>
-    r.channelId
-      ? [
-          {
-            id: r.id,
-            channelId: r.channelId,
-            agent: { id: r.agentId, name: r.agentName },
-            title: r.title,
-            risk: r.risk,
-          },
-        ]
-      : [],
-  );
+  return rows.map((r) => ({
+    id: r.id,
+    channelId: r.channelId,
+    taskId: r.taskId,
+    agent: { id: r.agentId, name: r.agentName },
+    title: r.title,
+    risk: r.risk,
+  }));
 }

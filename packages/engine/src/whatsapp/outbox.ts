@@ -303,7 +303,7 @@ export async function listWhatsappOutbox(
       and(
         eq(o.orgId, orgId),
         eq(o.conversationId, conversationId),
-        eq(o.kind, 'text'),
+        inArray(o.kind, ['text', 'media']),
         inArray(o.status, [
           'pending_approval',
           'scheduled',

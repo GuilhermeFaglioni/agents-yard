@@ -94,6 +94,13 @@ export const fetchWhatsappApi: WhatsappApi = {
       'DELETE',
     );
   },
+  decideApproval: async (orgId, approvalId, decision) => {
+    await request(
+      `/api/orgs/${encodeURIComponent(orgId)}/approvals/${encodeURIComponent(approvalId)}/decision`,
+      'POST',
+      { decision },
+    );
+  },
   agents: async (orgId) =>
     (
       await request<{ agents: { id: string; name: string }[] }>(

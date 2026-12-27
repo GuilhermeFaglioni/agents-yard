@@ -21,8 +21,12 @@ import type {
   MyDayRisk,
   MyDayScope,
 } from '../chat/types';
-import { ApprovalCard } from '../components/ApprovalCard';
-import { QuestionCard } from '../components/QuestionCard';
+import {
+  ApprovalBox,
+  type CardError,
+  myDayKey,
+  QuestionBox,
+} from '../components/PendingDecisions';
 import { agentRulesKey } from '../rules/cache';
 import { panelTabKey, writeString } from '../shell/prefs';
 import { Button } from '../ui/Button';
@@ -34,9 +38,7 @@ import { WhatsappDigestCard } from '../whatsapp/DigestCard';
 
 const route = getRouteApi('/app/my-day');
 
-/** Chave do cache do "Meu dia"; o tempo real invalida pelo prefixo `['myDay', orgId]`. */
-export const myDayKey = (orgId: string, scope?: MyDayScope) =>
-  scope ? ['myDay', orgId, scope] : ['myDay', orgId];
+export { myDayKey };
 
 export function MyDayPage() {
   const { api, me } = route.useRouteContext();
@@ -52,8 +54,6 @@ export function MyDayPage() {
     />
   );
 }
-
-type CardError = 'forbidden' | 'failed' | 'ruleLimit';
 
 const RISK: Record<
   MyDayRisk,
@@ -347,52 +347,6 @@ function GoalRow({ goal, onOpen }: { goal: MyDayGoal; onOpen: () => void }) {
   );
 }
 
-function ApprovalBox({
-  api,
-  orgId,
-  approval,
-  isOwner,
-  onDone,
-}: {
-  api: ChatApi;
-  orgId: string;
-  approval: MyDayDTO['approvals'][number];
-  isOwner: boolean;
-  onDone: () => void;
-}) {
-  const [error, setError] = useState<CardError>();
-  return (
-    <ApprovalCard
-      approval={approval}
-      error={error}
-      isOwner={isOwner}
-      agentName={approval.agent.name}
-      onDecide={async (id, decision, opts) => {
-        setError(undefined);
-        try {
-          if (opts) await api.decideApproval(orgId, id, decision, opts);
-          else await api.decideApproval(orgId, id, decision);
-          onDone();
-        } catch (e) {
-          if (
-            e instanceof ApiError &&
-            e.status === 409 &&
-            e.code === 'rule_limit'
-          )
-            setError('ruleLimit');
-          else if (e instanceof ApiError && e.status === 409) onDone();
-          else
-            setError(
-              e instanceof ApiError && e.status === 403
-                ? 'forbidden'
-                : 'failed',
-            );
-        }
-      }}
-    />
-  );
-}
-
 function BlockedItem({
   api,
   orgId,
@@ -437,37 +391,7 @@ function BlockedItem({
           <MessageCircleQuestion aria-hidden="true" size={14} />
           {t('myDayQuestionFrom', { handle: item.agent.handle })} · {since}
         </p>
-        <QuestionCard
-          question={item.question}
-          error={error}
-          onAnswer={async (id, answer, opts) => {
-            setError(undefined);
-            try {
-              await api.answerQuestion(orgId, id, answer);
-            } catch (e) {
-              if (e instanceof ApiError && e.status === 409) onDone();
-              else
-                setError(
-                  e instanceof ApiError && e.status === 403
-                    ? 'forbidden'
-                    : 'failed',
-                );
-              return;
-            }
-            if (opts?.rememberRule) {
-              try {
-                await api.createRule(orgId, item.agent.id, opts.rememberRule);
-                void qc.invalidateQueries({
-                  queryKey: agentRulesKey(orgId, item.agent.id),
-                });
-                toast.push({ tone: 'ok', text: t('ruleFromAnswerSaved') });
-              } catch {
-                toast.push({ tone: 'bad', text: t('ruleFromAnswerFailed') });
-              }
-            }
-            onDone();
-          }}
-        />
+        <QuestionBox api={api} orgId={orgId} item={item} onDone={onDone} />
         <div className="ay-myday-actions">{openChannel}</div>
       </>
     );

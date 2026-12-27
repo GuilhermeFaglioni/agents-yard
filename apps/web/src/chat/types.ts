@@ -305,7 +305,8 @@ export type ApprovalDTO = {
   id: string;
   runId: string;
   agentId: string;
-  channelId: string;
+  /** Nulo em tarefa sem canal (ex.: resposta no WhatsApp). */
+  channelId: string | null;
   title: string;
   detail: string;
   /** Passo 9: ferramenta que pediu a aprovação (`add_rule` ganha cartão próprio); opcional. */

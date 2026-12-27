@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import type { Realtime } from '../chat/realtime';
 import {
@@ -38,6 +38,16 @@ const MY_DAY_EVENTS: ReadonlySet<string> = new Set([
 export const isMyDayEvent = (event: ServerEvent) =>
   MY_DAY_EVENTS.has(event.type);
 
+/** Passo 15 · 08 (R6): pedido criado ou decidido muda a fila do WhatsApp. */
+export function applyDecisionEvent(
+  qc: QueryClient,
+  orgId: string,
+  event: ServerEvent,
+) {
+  if (event.type === 'approval.updated')
+    void qc.invalidateQueries({ queryKey: ['whatsapp', orgId, 'outbox'] });
+}
+
 /** R5: eventos de canal e de agente atualizam o cache do TanStack Query; ao reconectar, revalida. */
 export function useTeamRealtime(
   realtime: Realtime,
@@ -57,6 +67,7 @@ export function useTeamRealtime(
         // "Meu dia" revalida pelos eventos existentes, sem polling (TanStack deduplica rajadas)
         if (isMyDayEvent(event))
           void qc.invalidateQueries({ queryKey: ['myDay', orgId] });
+        applyDecisionEvent(qc, orgId, event);
         if (isFileEvent(event))
           void qc.invalidateQueries({ queryKey: ['files', orgId] });
         else if (isConversationEvent(event))

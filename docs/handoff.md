@@ -1000,3 +1000,13 @@ publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa
 - Verificação: regressão do runner, gateway e web ficou vermelha antes da correção e passou depois. Engine 653/0; servidor 377/0; `bun run typecheck` passou; `go vet ./...` e `go test ./...` passaram. Biome nos arquivos tocados passou com 0 erros e 6 avisos antigos em linhas não alteradas.
 - Web completo: 1451 passaram e o teste já existente “editor em canvas · A8” falhou em três execuções completas (inclusive com timeout maior); o arquivo isolado passou 5/5. A causa aparenta ser contenção/tempo do teste de canvas, que não foi alterado nesta fatia.
 - Claude real + MCPs falsos, `claude-haiku-5-5`, sem agenda real: stdio/accept, stdio/decline, HTTP/accept, HTTP/decline passaram. O MCP falso registrou os quatro pedidos e as quatro respostas; a permissão normal também passou. Não foram testados OAuth real, Google Calendar real, espera real de 230 s nem interação com navegador; a UI foi coberta por teste de componente.
+
+## Passo 15 · fatia 08 — decisões do agente visíveis (27/12/2026)
+
+- Relato do dono: o agente que cuida de uma conversa do WhatsApp ficava "aguardando aprovação" e o cartão não aparecia.
+  Causa: a resposta roda numa tarefa sem canal, e só "Meu dia" mostrava pedidos sem canal. Spec
+  `specs/passo-15/08-decisoes-visiveis.md`.
+- Feito: `PendingDecisions` (pedidos e perguntas) na DM do agente e no painel da tarefa; Aprovar/Negar na fila da
+  conversa do WhatsApp, no lugar de Cancelar, com o texto inteiro; arquivo pendente aparece nessa fila;
+  `GET /approvals/pending` e a paleta incluem pedidos sem canal.
+- A fonte é `GET /my-day` (`team` para o dono), já revalidada em tempo real. Nada muda em quem pode decidir.

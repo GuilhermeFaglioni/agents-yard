@@ -674,17 +674,84 @@ function Outbox({
             )}
             {row.body}
           </span>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={cancel.isPending}
-            onClick={() => cancel.mutate(row.id)}
-          >
-            {t('whatsappCancelSend')}
-          </Button>
+          {row.status === 'pending_approval' && row.approvalId ? (
+            <OutboxDecision
+              api={api}
+              orgId={orgId}
+              conversationId={conversationId}
+              approvalId={row.approvalId}
+            />
+          ) : (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={cancel.isPending}
+              onClick={() => cancel.mutate(row.id)}
+            >
+              {t('whatsappCancelSend')}
+            </Button>
+          )}
         </li>
       ))}
     </ul>
+  );
+}
+
+/** Passo 15 · 08 (R3): decide o envio ali mesmo; a fila troca o estado logo depois. */
+function OutboxDecision({
+  api,
+  orgId,
+  conversationId,
+  approvalId,
+}: {
+  api: WhatsappApi;
+  orgId: string;
+  conversationId: string;
+  approvalId: string;
+}) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const decide = useMutation({
+    mutationFn: async (decision: 'approve' | 'deny') => {
+      try {
+        await api.decideApproval(orgId, approvalId, decision);
+      } catch (e) {
+        // 409: já decidido ou vencido; a lista relida mostra o estado certo
+        if ((e as { status?: number }).status !== 409) throw e;
+      }
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({
+        queryKey: whatsappKeys.outbox(orgId, conversationId),
+      });
+      void qc.invalidateQueries({ queryKey: ['myDay', orgId] });
+    },
+  });
+  if (decide.isSuccess) return null;
+  return (
+    <span className="wa-outbox-actions">
+      {decide.isError && (
+        <span className="wa-error" role="alert">
+          {t('actionFailed')}
+        </span>
+      )}
+      <Button
+        size="sm"
+        variant="primary"
+        disabled={decide.isPending}
+        onClick={() => decide.mutate('approve')}
+      >
+        {t('approve')}
+      </Button>
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={decide.isPending}
+        onClick={() => decide.mutate('deny')}
+      >
+        {t('deny')}
+      </Button>
+    </span>
   );
 }
 
