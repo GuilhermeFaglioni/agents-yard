@@ -25,9 +25,9 @@ const texts: Record<RunErrorCode, Record<Lang, string>> = {
   },
   provider_rejected: {
     'pt-BR':
-      'O provedor de IA recusou o pedido. Confira a chave, o crédito e o modelo em Configurações → Modelos de IA.',
+      'O provedor de IA recusou o pedido. Confira a chave ou o login, o crédito e o modelo em Configurações → Modelos de IA.',
     'en-US':
-      'The AI provider refused the request. Check the key, credit and model in Settings → AI models.',
+      'The AI provider refused the request. Check the key or sign-in, credit and model in Settings → AI models.',
   },
   session_lost: {
     'pt-BR': 'A sessão do agente foi perdida.',

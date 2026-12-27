@@ -138,7 +138,7 @@ export const models = {
     modelsSaved: 'Provedor salvo.',
     modelsDeleted: 'Provedor excluído.',
     modelsDangerTitle: 'Excluir provedor',
-    modelsDangerBody: 'Remove o cadastro e a chave.',
+    modelsDangerBody: 'Remove o cadastro e a chave ou o login.',
     modelsDelete: 'Excluir {{name}}',
     modelsDeleteTitle: 'Excluir “{{name}}”?',
     modelsDeleteBody_zero:
@@ -300,7 +300,7 @@ export const models = {
     modelsSaved: 'Provider saved.',
     modelsDeleted: 'Provider deleted.',
     modelsDangerTitle: 'Delete provider',
-    modelsDangerBody: 'Removes the entry and its key.',
+    modelsDangerBody: 'Removes the entry and its key or sign-in.',
     modelsDelete: 'Delete {{name}}',
     modelsDeleteTitle: 'Delete “{{name}}”?',
     modelsDeleteBody_zero:
