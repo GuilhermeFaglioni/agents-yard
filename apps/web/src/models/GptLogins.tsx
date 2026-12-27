@@ -128,10 +128,9 @@ export function GptLogins({
             const view = viewOf(l);
             const url = l.code ? safeHttps(l.code.url) : null;
             return (
-              <div
+              <article
                 key={l.machineId}
                 className="ay-set-srow"
-                role="group"
                 aria-label={l.machineName}
                 data-testid="gpt-login"
               >
@@ -187,7 +186,7 @@ export function GptLogins({
                     )}
                   </div>
                 )}
-              </div>
+              </article>
             );
           })}
         </SettingsGroup>

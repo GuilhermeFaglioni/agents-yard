@@ -86,8 +86,8 @@ const fakeApi = (initial: ModelsData, created?: ModelProvider) => ({
   saveSettings: mock(
     async (..._a: Parameters<ModelsApi['saveSettings']>) => initial.settings,
   ),
-  startLogin: mock(
-    async (..._a: Parameters<ModelsApi['startLogin']>) => login(),
+  startLogin: mock(async (..._a: Parameters<ModelsApi['startLogin']>) =>
+    login(),
   ),
   cancelLogin: mock(async (..._a: Parameters<ModelsApi['cancelLogin']>) => {}),
   logout: mock(async (..._a: Parameters<ModelsApi['logout']>) => {}),
@@ -173,9 +173,13 @@ describe('Assinatura do ChatGPT · cadastro', () => {
     ).toBe(true);
     fireEvent.change(select, { target: { value: 'chatgpt_subscription' } });
     expect(screen.queryByLabelText(/^Chave/)).toBeNull();
-    expect(screen.queryByLabelText(new RegExp(`^${T('modelsUrl')}`))).toBeNull();
+    expect(
+      screen.queryByLabelText(new RegExp(`^${T('modelsUrl')}`)),
+    ).toBeNull();
     expect(screen.queryByRole('button', { name: T('modelsTest') })).toBeNull();
-    expect(screen.getByLabelText(new RegExp(`^${T('modelsModel')}`))).toBeTruthy();
+    expect(
+      screen.getByLabelText(new RegExp(`^${T('modelsModel')}`)),
+    ).toBeTruthy();
     expect(screen.getByText(T('modelsServesAgents'))).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: T('modelsCreate') }));
     await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
@@ -334,7 +338,11 @@ describe('Assinatura do ChatGPT · conta por computador', () => {
     expect(rows[6]?.textContent).toContain(T('gptReason_unknown'));
     expect(rows[6]?.textContent).not.toContain('algo_novo');
     // falhou pode tentar de novo
-    expect(within(rows[0] as HTMLElement).getByRole('button', { name: T('gptConnect') })).toBeTruthy();
+    expect(
+      within(rows[0] as HTMLElement).getByRole('button', {
+        name: T('gptConnect'),
+      }),
+    ).toBeTruthy();
   });
 
   it('A12: 409 machine_offline e codex_missing têm mensagem própria', async () => {
@@ -377,8 +385,12 @@ describe('Assinatura do ChatGPT · conta por computador', () => {
     const idle = { ...gpt([login()]), id: 'g2', name: 'Outro ChatGPT' };
     tab(fakeApi(data([connected, idle])));
     const rows = await screen.findAllByTestId('provider-row');
-    expect(within(rows[0] as HTMLElement).getByText(T('gptState_connected'))).toBeTruthy();
-    expect(within(rows[1] as HTMLElement).getByText(T('gptState_disconnected'))).toBeTruthy();
+    expect(
+      within(rows[0] as HTMLElement).getByText(T('gptState_connected')),
+    ).toBeTruthy();
+    expect(
+      within(rows[1] as HTMLElement).getByText(T('gptState_disconnected')),
+    ).toBeTruthy();
     expect(
       within(rows[0] as HTMLElement).queryAllByText(T('gptState_disconnected'))
         .length,
@@ -386,19 +398,24 @@ describe('Assinatura do ChatGPT · conta por computador', () => {
   });
 });
 
+function Live({
+  realtime,
+}: {
+  realtime: ReturnType<typeof createFakeChat>['realtime'];
+}) {
+  useTeamRealtime(realtime, 'o1');
+  return null;
+}
+
 describe('Assinatura do ChatGPT · tempo real', () => {
   it('A12: models.updated invalida a lista de provedores da organização', () => {
     const { realtime, emit } = createFakeChat();
     const qc = new QueryClient();
     qc.setQueryData(modelsKey('o1'), data([]));
     qc.setQueryData(modelsKey('o2'), data([]));
-    const Live = () => {
-      useTeamRealtime(realtime, 'o1');
-      return null;
-    };
     render(
       <Harness qc={qc} shell={false}>
-        <Live />
+        <Live realtime={realtime} />
       </Harness>,
     );
     const stale = (k: readonly unknown[]) =>
