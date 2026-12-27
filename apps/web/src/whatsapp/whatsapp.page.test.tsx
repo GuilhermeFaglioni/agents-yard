@@ -418,8 +418,11 @@ describe('WhatsApp · decisão na conversa (passo 15 · 08)', () => {
     expect(await screen.findByText(T('actionFailed'))).toBeTruthy();
     fail = false;
     fireEvent.click(screen.getByRole('button', { name: T('approve') }));
+    // booleano: comparar o elemento faria o bun imprimir a árvore inteira a cada tentativa (segundos no CI)
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: T('approve') })).toBeNull(),
+      expect(
+        screen.queryAllByRole('button', { name: T('approve') }).length,
+      ).toBe(0),
     );
     expect(decideApproval).toHaveBeenLastCalledWith('o1', 'ap-x1', 'approve');
     // a fila ainda diz "aguardando" até a volta do servidor: a tela mostra que já foi decidido
@@ -461,7 +464,9 @@ describe('WhatsApp · decisão na conversa (passo 15 · 08)', () => {
     mount(api({ decideApproval, outbox: async () => rows }));
     fireEvent.click(await screen.findByRole('button', { name: /Ana Souza/ }));
     fireEvent.click(await screen.findByRole('button', { name: T('approve') }));
-    await waitFor(() => expect(screen.queryByText('resposta x3')).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryAllByText('resposta x3').length).toBe(0),
+    );
     expect(screen.queryByText(T('actionFailed'))).toBeNull();
   });
 });
