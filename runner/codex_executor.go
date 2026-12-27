@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -73,6 +74,10 @@ func runCodexTurn(ctx context.Context, turn brainTurnWire, emit func(brainEvent)
 	}
 	codexBinary, err := exec.LookPath(bin)
 	if err != nil {
+		return failTurn("cli_missing", "Codex executable not found", false)
+	}
+	// O sandbox libera a pasta do executável: precisa ser a de verdade, não a do atalho.
+	if codexBinary, err = filepath.EvalSymlinks(codexBinary); err != nil {
 		return failTurn("cli_missing", "Codex executable not found", false)
 	}
 	if idleTimeout <= 0 {
@@ -407,6 +412,7 @@ func codexSandboxProfile(binary string, readRoots, writeRoots, denyRead []string
 	if binaryDir := filepath.Dir(binary); binaryDir != "." {
 		permissions[binaryDir] = "read"
 	}
+	denied := map[string]bool{}
 	for _, root := range denyRead {
 		if root == "" {
 			continue
@@ -415,7 +421,13 @@ func codexSandboxProfile(binary string, readRoots, writeRoots, denyRead []string
 		if err != nil || hasGlobMeta(absolute) {
 			return "", fmt.Errorf("invalid Codex deny path")
 		}
-		permissions[filepath.Clean(absolute)] = "deny"
+		denied[filepath.Clean(absolute)] = true
+	}
+	if runtime.GOOS == "linux" {
+		denied = bwrapDenies(denied, permissions)
+	}
+	for path := range denied {
+		permissions[path] = "deny"
 	}
 	paths := make([]string, 0, len(permissions))
 	for path := range permissions {
@@ -429,6 +441,35 @@ func codexSandboxProfile(binary string, readRoots, writeRoots, denyRead []string
 	}
 	config.WriteString("\n[permissions." + codexSandboxPermissions + ".network]\nenabled = false\n")
 	return config.String(), nil
+}
+
+// bwrapDenies tira da lista o que o bubblewrap não consegue montar. No Linux o comando só enxerga o que o perfil libera,
+// então só importa o bloqueio que existe e não contém uma pasta liberada: contendo, ele esconderia essa pasta (as skills
+// do turno ficam dentro de `run/`, que é bloqueada). Se o bloqueio estiver dentro de algo liberado, ele sempre fica.
+func bwrapDenies(denied map[string]bool, allowed map[string]string) map[string]bool {
+	kept := map[string]bool{}
+	for path := range denied {
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		insideAllowed, holdsAllowed := false, false
+		for root := range allowed {
+			insideAllowed = insideAllowed || withinPath(root, path)
+			holdsAllowed = holdsAllowed || withinPath(path, root)
+		}
+		if insideAllowed || !holdsAllowed {
+			kept[path] = true
+		}
+	}
+	for path := range kept {
+		for other := range kept {
+			if other != path && withinPath(other, path) {
+				delete(kept, path)
+				break
+			}
+		}
+	}
+	return kept
 }
 
 func codexUserInput(prompt string, attachments []attachmentWire, home string, turn brainTurnWire) []any {
