@@ -273,6 +273,325 @@ describe('MachineHub', () => {
       ).codexAvailable('machine'),
     ).toBe(true);
   });
+  it('A9: login por código valida o quadro, persiste só estado e mascara email recebido', async () => {
+    const { db, hub, socket } = await connectedHub({
+      available: true,
+      version: '0.179.0',
+    });
+    cleanup.push(() => db.$client.close());
+    await db.insert(schema.modelProviders).values({
+      id: 'provider',
+      orgId: 'org',
+      name: 'ChatGPT',
+      kind: 'chatgpt_subscription',
+    });
+    const starting = hub.startProviderLogin('machine', 'org', 'provider');
+    await waitFor(() =>
+      socket.sent.some(
+        (value) => JSON.parse(value).type === 'provider.login.start',
+      ),
+    );
+    const start = JSON.parse(
+      socket.sent.find(
+        (value) => JSON.parse(value).type === 'provider.login.start',
+      ) ?? 'null',
+    ) as { id: string };
+    const pending = {
+      type: 'provider.login.update',
+      id: start.id,
+      orgId: 'org',
+      providerId: 'provider',
+      status: 'pending',
+      verificationUrl: 'https://auth.openai.com/codex/device',
+      userCode: 'ABCD-EFGH',
+    };
+    await hub.message(
+      socket,
+      JSON.stringify({ ...pending, id: 'not-the-request', userCode: 'BAD' }),
+    );
+    await hub.message(
+      socket,
+      JSON.stringify({ ...pending, privateCredential: 'must be ignored' }),
+    );
+    expect(hub.getProviderLogin('machine', 'provider')).toBeUndefined();
+    await hub.message(socket, JSON.stringify(pending));
+    const result = await starting;
+    expect(result).toMatchObject({
+      ok: true,
+      login: {
+        status: 'pending',
+        code: {
+          url: 'https://auth.openai.com/codex/device',
+          userCode: 'ABCD-EFGH',
+        },
+      },
+    });
+    expect(await db.select().from(schema.modelProviderLogins)).toEqual([]);
+    const repeated = await hub.startProviderLogin('machine', 'org', 'provider');
+    expect(repeated).toMatchObject({
+      ok: true,
+      login: {
+        status: 'pending',
+        code: {
+          url: 'https://auth.openai.com/codex/device',
+          userCode: 'ABCD-EFGH',
+        },
+      },
+    });
+    await hub.message(
+      socket,
+      JSON.stringify({
+        type: 'provider.login.update',
+        id: start.id,
+        orgId: 'org',
+        providerId: 'provider',
+        status: 'connected',
+        email: 'gui*lh@example.com',
+        plan: 'plus',
+      }),
+    );
+    await waitFor(async () =>
+      (await db.select().from(schema.modelProviderLogins)).some(
+        (login) => login.status === 'connected',
+      ),
+    );
+    const [stored] = await db.select().from(schema.modelProviderLogins);
+    expect(stored).toMatchObject({
+      providerId: 'provider',
+      machineId: 'machine',
+      orgId: 'org',
+      status: 'connected',
+      email: 'g***@example.com',
+      plan: 'plus',
+    });
+    expect(JSON.stringify(stored)).not.toContain('ABCD-EFGH');
+  });
+  it('A9: status transitório preserva connected e resposta velha não vence logout', async () => {
+    const { db, hub, socket } = await connectedHub({
+      available: true,
+      version: '0.179.0',
+    });
+    cleanup.push(() => db.$client.close());
+    await db.insert(schema.modelProviders).values({
+      id: 'provider',
+      orgId: 'org',
+      name: 'ChatGPT',
+      kind: 'chatgpt_subscription',
+    });
+    await db.insert(schema.modelProviderLogins).values({
+      providerId: 'provider',
+      machineId: 'machine',
+      orgId: 'org',
+      status: 'connected',
+      email: 'g***@example.com',
+      plan: 'plus',
+    });
+
+    const statusRequest = hub.providerStatus('machine', 'org', 'provider');
+    await waitFor(() =>
+      socket.sent.some((value) => JSON.parse(value).type === 'provider.status'),
+    );
+    const status = JSON.parse(
+      socket.sent.find(
+        (value) => JSON.parse(value).type === 'provider.status',
+      ) ?? 'null',
+    ) as { id: string };
+    await hub.message(
+      socket,
+      JSON.stringify({
+        type: 'provider.login.update',
+        id: status.id,
+        orgId: 'org',
+        providerId: 'provider',
+        status: 'disconnected',
+        message: 'credential_failed',
+      }),
+    );
+    await statusRequest;
+    expect(
+      (await db.select().from(schema.modelProviderLogins))[0]?.status,
+    ).toBe('connected');
+
+    const oldStatusRequest = hub.providerStatus('machine', 'org', 'provider');
+    await waitFor(
+      () =>
+        socket.sent.filter(
+          (value) => JSON.parse(value).type === 'provider.status',
+        ).length === 2,
+    );
+    const oldStatus = JSON.parse(
+      socket.sent
+        .filter((value) => JSON.parse(value).type === 'provider.status')
+        .at(-1) ?? 'null',
+    ) as { id: string };
+    const logoutRequest = hub.logoutProvider('machine', 'org', 'provider');
+    await waitFor(() =>
+      socket.sent.some((value) => JSON.parse(value).type === 'provider.logout'),
+    );
+    const logout = JSON.parse(
+      socket.sent.find(
+        (value) => JSON.parse(value).type === 'provider.logout',
+      ) ?? 'null',
+    ) as { id: string };
+    await hub.message(
+      socket,
+      JSON.stringify({
+        type: 'provider.login.update',
+        id: oldStatus.id,
+        orgId: 'org',
+        providerId: 'provider',
+        status: 'failed',
+        message: 'account_unavailable',
+      }),
+    );
+    await hub.message(
+      socket,
+      JSON.stringify({
+        type: 'provider.login.update',
+        id: logout.id,
+        orgId: 'org',
+        providerId: 'provider',
+        status: 'disconnected',
+      }),
+    );
+    await logoutRequest;
+    await oldStatusRequest;
+    expect(
+      (await db.select().from(schema.modelProviderLogins))[0]?.status,
+    ).toBe('disconnected');
+  });
+  it('A9: status e logout expiram em 30 s; queda falha login pendente', async () => {
+    const { db, hub, socket, timers } = await connectedHub({
+      available: true,
+      version: '0.179.0',
+    });
+    cleanup.push(() => db.$client.close());
+    await db.insert(schema.modelProviders).values({
+      id: 'provider',
+      orgId: 'org',
+      name: 'ChatGPT',
+      kind: 'chatgpt_subscription',
+    });
+
+    const status = hub.providerStatus('machine', 'org', 'provider');
+    await waitFor(() =>
+      socket.sent.some((value) => JSON.parse(value).type === 'provider.status'),
+    );
+    timers.advance(30_000);
+    expect(await status).toEqual({ ok: false, code: 'logout_failed' });
+    await hub.message(socket, JSON.stringify({ type: 'ping', ts: 1 }));
+    const logout = hub.logoutProvider('machine', 'org', 'provider');
+    timers.advance(30_000);
+    expect(await logout).toEqual({ ok: false, code: 'logout_failed' });
+
+    const starting = hub.startProviderLogin('machine', 'org', 'provider');
+    await waitFor(() =>
+      socket.sent.some(
+        (value) => JSON.parse(value).type === 'provider.login.start',
+      ),
+    );
+    const request = JSON.parse(
+      socket.sent.find(
+        (value) => JSON.parse(value).type === 'provider.login.start',
+      ) ?? 'null',
+    ) as { id: string };
+    await hub.message(
+      socket,
+      JSON.stringify({
+        type: 'provider.login.update',
+        id: request.id,
+        orgId: 'org',
+        providerId: 'provider',
+        status: 'pending',
+        verificationUrl: 'https://auth.openai.com/codex/device',
+        userCode: 'ABCD-EFGH',
+      }),
+    );
+    expect((await starting).ok).toBe(true);
+    await hub.close(socket);
+    await waitFor(async () =>
+      (await db.select().from(schema.modelProviderLogins)).some(
+        (login) => login.status === 'failed',
+      ),
+    );
+    expect(
+      (await db.select().from(schema.modelProviderLogins))[0],
+    ).toMatchObject({ status: 'failed', message: 'start_failed' });
+    expect(hub.getProviderLogin('machine', 'provider')).toBeUndefined();
+  });
+  it('A9: login cancela no runner e grava failed/timeout após 15 min', async () => {
+    const { db, hub, socket, timers } = await connectedHub({
+      available: true,
+      version: '0.179.0',
+    });
+    cleanup.push(() => db.$client.close());
+    await db.insert(schema.modelProviders).values({
+      id: 'provider',
+      orgId: 'org',
+      name: 'ChatGPT',
+      kind: 'chatgpt_subscription',
+    });
+    const starting = hub.startProviderLogin('machine', 'org', 'provider');
+    await waitFor(() =>
+      socket.sent.some(
+        (value) => JSON.parse(value).type === 'provider.login.start',
+      ),
+    );
+    const request = JSON.parse(
+      socket.sent.find(
+        (value) => JSON.parse(value).type === 'provider.login.start',
+      ) ?? 'null',
+    ) as { id: string };
+    await hub.message(
+      socket,
+      JSON.stringify({
+        type: 'provider.login.update',
+        id: request.id,
+        orgId: 'org',
+        providerId: 'provider',
+        status: 'pending',
+        verificationUrl: 'https://auth.openai.com/codex/device',
+        userCode: 'ABCD-EFGH',
+      }),
+    );
+    expect((await starting).ok).toBe(true);
+    await hub.message(socket, JSON.stringify({ type: 'ping', ts: 2 }));
+    for (let i = 0; i < 18; i++) {
+      timers.advance(50_000);
+      if (i < 17)
+        await hub.message(socket, JSON.stringify({ type: 'ping', ts: i }));
+    }
+    await waitFor(async () =>
+      (await db.select().from(schema.modelProviderLogins)).some(
+        (login) => login.message === 'timeout',
+      ),
+    );
+    expect(
+      socket.sent
+        .map((value) => JSON.parse(value))
+        .some(
+          (frame) =>
+            frame.type === 'provider.login.cancel' && frame.id === request.id,
+        ),
+    ).toBe(true);
+    expect(
+      (await db.select().from(schema.modelProviderLogins))[0],
+    ).toMatchObject({ status: 'failed', message: 'timeout' });
+    await hub.message(
+      socket,
+      JSON.stringify({
+        type: 'provider.login.update',
+        id: request.id,
+        orgId: 'org',
+        providerId: 'provider',
+        status: 'connected',
+        email: 'late@example.com',
+      }),
+    );
+    expect(
+      (await db.select().from(schema.modelProviderLogins))[0],
+    ).toMatchObject({ status: 'failed', message: 'timeout' });
+  });
   it('routes file operations through the oldest canonical machine when several exist', async () => {
     const { db, hub, socket } = await connectedHub();
     cleanup.push(() => db.$client.close());

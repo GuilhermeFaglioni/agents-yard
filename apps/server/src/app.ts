@@ -1759,6 +1759,7 @@ export function createApp({
     db,
     requireOrg,
     requireOwner,
+    publish: publishTeamEvent,
     ...models,
   });
   const requireAgentManager = async (

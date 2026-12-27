@@ -149,6 +149,7 @@ export type EventReference =
       action: 'write' | 'mkdir' | 'move' | 'delete';
     }
   | { type: 'agent.activity'; orgId: string; agentId: string }
+  | { type: 'models.updated'; orgId: string }
   | { type: 'team.updated'; orgId: string; teamId: string }
   | { type: 'team.deleted'; orgId: string; teamId: string }
   | { type: 'skill.updated' | 'skill.deleted'; orgId: string; skillId: string }

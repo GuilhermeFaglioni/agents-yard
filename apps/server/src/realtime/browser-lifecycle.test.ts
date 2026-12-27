@@ -71,15 +71,25 @@ describe('ciclo de vida do socket do navegador', () => {
       eventBus,
     });
     await realtime.ready;
-    const frames = [[], [], []] as string[][];
-    const sockets = frames.map((received) => ({
-      send: (frame: string) => received.push(frame),
+    const ownerFrames: string[] = [];
+    const memberFrames: string[] = [];
+    const outsiderFrames: string[] = [];
+    const ownerSocket = {
+      send: (frame: string) => ownerFrames.push(frame),
       close() {},
-    }));
+    };
+    const memberSocket = {
+      send: (frame: string) => memberFrames.push(frame),
+      close() {},
+    };
+    const outsiderSocket = {
+      send: (frame: string) => outsiderFrames.push(frame),
+      close() {},
+    };
     for (const [socket, session, targetOrgId] of [
-      [sockets[0], ownerSession, orgId],
-      [sockets[1], memberSession, orgId],
-      [sockets[2], outsiderSession, outsiderOrgId],
+      [ownerSocket, ownerSession, orgId],
+      [memberSocket, memberSession, orgId],
+      [outsiderSocket, outsiderSession, outsiderOrgId],
     ] as const)
       await realtime.open(
         socket,
@@ -89,13 +99,13 @@ describe('ciclo de vida do socket do navegador', () => {
       );
 
     await eventBus.publish({ type: 'models.updated', orgId });
-    expect(frames[0]?.map((frame) => JSON.parse(frame))).toEqual([
+    expect(ownerFrames.map((frame) => JSON.parse(frame))).toEqual([
       { type: 'models.updated', orgId },
     ]);
-    expect(frames[1]?.map((frame) => JSON.parse(frame))).toEqual([
+    expect(memberFrames.map((frame) => JSON.parse(frame))).toEqual([
       { type: 'models.updated', orgId },
     ]);
-    expect(frames[2]).toEqual([]);
+    expect(outsiderFrames).toEqual([]);
     await realtime.closeAll();
   });
 

@@ -4,7 +4,7 @@
  */
 import { type Db, newId, schema } from '@agents-yard/db';
 import type { ModelProviderWire } from '@agents-yard/protocol';
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
   createAnthropicComplete,
   createInferenceLayer,
@@ -26,6 +26,7 @@ export const MODEL_PROVIDER_KINDS = [
   'anthropic_compatible',
   'openai_compatible',
   'jev',
+  'chatgpt_subscription',
 ] as const;
 export type ModelProviderKind = (typeof MODEL_PROVIDER_KINDS)[number];
 
@@ -41,6 +42,19 @@ const RULES: Record<ModelProviderKind, Rule> = {
   anthropic_compatible: { agents: true, decisions: true, custom: true },
   openai_compatible: { agents: false, decisions: true, custom: true },
   jev: { agents: false, decisions: true, custom: false },
+  chatgpt_subscription: { agents: true, decisions: false, custom: false },
+};
+
+export type ModelProviderLoginDTO = {
+  machineId: string;
+  machineName: string;
+  online: boolean;
+  codex: boolean;
+  status: 'disconnected' | 'pending' | 'connected' | 'failed';
+  email: string | null;
+  plan: string | null;
+  message: string | null;
+  code?: { url: string; userCode: string; expiresAt: string };
 };
 
 export type ModelProviderDTO = {
@@ -53,6 +67,8 @@ export type ModelProviderDTO = {
   serves: { agents: boolean; decisions: boolean };
   /** Agentes que usam este provedor agora, por escolha própria ou pelo padrão da org. */
   agentCount: number;
+  /** Só para `chatgpt_subscription`: um estado por computador da organização. */
+  logins?: ModelProviderLoginDTO[];
 };
 export type ModelProviderInput = {
   name: string;
@@ -177,6 +193,15 @@ function validConfig(
 ) {
   const baseUrl = blank(input.baseUrl);
   const model = blank(input.model);
+  if (kind === 'chatgpt_subscription') {
+    if (baseUrl || hasKey)
+      throw new TeamError(
+        400,
+        'invalid_body',
+        'This provider does not accept a key or address',
+      );
+    return { baseUrl: null, model };
+  }
   if (!RULES[kind].custom) {
     if (baseUrl)
       throw new TeamError(
@@ -273,6 +298,27 @@ export async function listModelProviders(
       .groupBy(schema.agents.modelProviderMode, schema.agents.modelProviderId),
     loadModelSettings(db, orgId),
   ]);
+  const subscriptionIds = rows
+    .filter((row) => row.kind === 'chatgpt_subscription')
+    .map((row) => row.id);
+  const [machines, logins] = subscriptionIds.length
+    ? await Promise.all([
+        db
+          .select({ id: schema.machines.id, name: schema.machines.name })
+          .from(schema.machines)
+          .where(eq(schema.machines.orgId, orgId))
+          .orderBy(asc(schema.machines.name), asc(schema.machines.id)),
+        db
+          .select()
+          .from(schema.modelProviderLogins)
+          .where(
+            and(
+              eq(schema.modelProviderLogins.orgId, orgId),
+              inArray(schema.modelProviderLogins.providerId, subscriptionIds),
+            ),
+          ),
+      ])
+    : [[], []];
   return rows.map((row) => {
     const kind = row.kind as ModelProviderKind;
     const { agents, decisions } = RULES[kind];
@@ -291,6 +337,28 @@ export async function listModelProviders(
             (item.mode === 'default' && settings.agentProviderId === row.id),
         )
         .reduce((sum, item) => sum + item.total, 0),
+      ...(kind === 'chatgpt_subscription'
+        ? {
+            logins: machines.map((machine) => {
+              const login = logins.find(
+                (item) =>
+                  item.providerId === row.id && item.machineId === machine.id,
+              );
+              return {
+                machineId: machine.id,
+                machineName: machine.name,
+                online: false,
+                codex: false,
+                status:
+                  (login?.status as ModelProviderLoginDTO['status']) ??
+                  'disconnected',
+                email: login?.email ?? null,
+                plan: login?.plan ?? null,
+                message: login?.message ?? null,
+              };
+            }),
+          }
+        : {}),
     };
   });
 }
@@ -655,7 +723,10 @@ export type AgentProvider =
       /** Entra no hash da sessão: mudou o provedor, começa sessão nova. */
       identity: Record<string, string | null>;
     }
-  | { ok: false }
+  | {
+      ok: false;
+      reason: 'provider_missing' | 'key_unreadable' | 'login_required';
+    }
   | null;
 
 /** Provedor do turno: escolha do agente, senão o padrão da org, senão `null` (login do computador). */
@@ -663,7 +734,7 @@ export async function resolveAgentProvider(
   db: Db,
   agent: Pick<
     typeof schema.agents.$inferSelect,
-    'orgId' | 'model' | 'modelProviderMode' | 'modelProviderId'
+    'orgId' | 'model' | 'modelProviderMode' | 'modelProviderId' | 'machineId'
   >,
 ): Promise<AgentProvider> {
   if (agent.modelProviderMode === 'machine') return null;
@@ -673,26 +744,50 @@ export async function resolveAgentProvider(
     : (await loadModelSettings(db, agent.orgId)).agentProviderId;
   if (!id) return null;
   const row = await loadRow(db, agent.orgId, id);
-  if (!row) return { ok: false };
+  if (!row) return { ok: false, reason: 'provider_missing' };
+  const kind = row.kind as ModelProviderWire['kind'];
+  if (
+    kind === 'chatgpt_subscription' &&
+    (!agent.machineId ||
+      !(
+        await db
+          .select({ status: schema.modelProviderLogins.status })
+          .from(schema.modelProviderLogins)
+          .where(
+            and(
+              eq(schema.modelProviderLogins.orgId, agent.orgId),
+              eq(schema.modelProviderLogins.providerId, row.id),
+              eq(schema.modelProviderLogins.machineId, agent.machineId),
+              eq(schema.modelProviderLogins.status, 'connected'),
+            ),
+          )
+      )[0])
+  )
+    return { ok: false, reason: 'login_required' };
   let key: string | undefined;
   try {
     key = openKey(row);
   } catch {
     console.error('model provider key cannot be read', { providerId: row.id });
-    return { ok: false };
+    return { ok: false, reason: 'key_unreadable' };
   }
-  const kind = row.kind as ModelProviderWire['kind'];
   const compatible = kind === 'anthropic_compatible';
   return {
     ok: true,
     provider: {
       kind,
+      ...(kind === 'chatgpt_subscription' ? { id: row.id } : {}),
       ...(key ? { key } : {}),
       ...(row.baseUrl ? { baseUrl: row.baseUrl } : {}),
-      ...(compatible && row.model ? { model: row.model } : {}),
+      ...((compatible || kind === 'chatgpt_subscription') && row.model
+        ? { model: row.model }
+        : {}),
     },
-    // Quem só herda um provedor compatível não leva um nome de modelo do Claude para lá.
-    model: compatible && !own ? row.model : (agent.model ?? row.model),
+    // No padrão da assinatura, um modelo do Claude configurado no agente não serve para o Codex.
+    model:
+      (compatible || kind === 'chatgpt_subscription') && !own
+        ? row.model
+        : (agent.model ?? row.model),
     identity: { id: row.id, kind, baseUrl: row.baseUrl },
   };
 }

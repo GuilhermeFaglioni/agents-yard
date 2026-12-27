@@ -53,7 +53,7 @@ async function fixture(modelFetch?: typeof fetch, providerHub?: unknown) {
     models: {
       decisionFromEnv: 'jev',
       ...(modelFetch ? { fetch: modelFetch } : {}),
-      ...(providerHub ? { providerHub } : {}),
+      ...(providerHub ? { providerHub: providerHub as never } : {}),
     },
   });
   const orgId = newId();
@@ -109,14 +109,17 @@ it('A9: dono gerencia login por computador, membro vê estado sem código e org 
     code,
   };
   let logoutCalls = 0;
+  let online = true;
+  let logoutOk = true;
   const providerHub = {
-    isOnline: () => true,
+    isOnline: () => online,
     codexAvailable: () => true,
     getProviderLogin: () => login,
     startProviderLogin: async () => ({ ok: true, login }),
     cancelProviderLogin: async () => ({ ok: true }),
     logoutProvider: async () => {
       logoutCalls += 1;
+      if (!logoutOk) return { ok: false, code: 'logout_failed' as const };
       return {
         ok: true,
         login: { ...login, status: 'disconnected', code: undefined },
@@ -174,6 +177,21 @@ it('A9: dono gerencia login por computador, membro vê estado sem código e org 
     ).status,
   ).toBe(200);
   expect(logoutCalls).toBe(1);
+  online = false;
+  expect(
+    (await owner('DELETE', `/model-providers/${providerId}`)).body.error.code,
+  ).toBe('machine_offline');
+  online = true;
+  logoutOk = false;
+  expect(
+    (await owner('DELETE', `/model-providers/${providerId}`)).body.error.code,
+  ).toBe('logout_failed');
+  expect(
+    await db
+      .select({ id: schema.modelProviders.id })
+      .from(schema.modelProviders),
+  ).toEqual([{ id: providerId }]);
+  expect(logoutCalls).toBe(2);
 
   const outside = await as(null);
   expect((await outside('GET', '/model-providers')).status).toBe(403);
@@ -197,7 +215,6 @@ it('A9: dono gerencia login por computador, membro vê estado sem código e org 
       )
     ).status,
   ).toBe(404);
-  expect(JSON.stringify(started.body)).not.toContain('email');
 });
 
 it('A2: dono gerencia, membro só lê e a chave nunca volta', async () => {

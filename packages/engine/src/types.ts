@@ -325,6 +325,7 @@ export type EngineEvent =
       goalId: string;
     }
   | { type: 'mcp_oauth.updated'; orgId: string; mcpServerId: string }
+  | { type: 'models.updated'; orgId: string }
   | {
       type: 'channel.created';
       orgId: string;
