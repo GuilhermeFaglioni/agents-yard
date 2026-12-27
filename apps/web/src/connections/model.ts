@@ -259,6 +259,11 @@ export function activeWorktrees(
 }
 
 /** O servidor guarda `mcp__<servidor>__<ferramenta>` em `detail`. A ponte interna `yard` não é externa. */
+/** Mensagem de conector como texto simples (passo 15 · 07, R17): sem negrito e só com o texto dos links. */
+export function plainConnectorText(value: string): string {
+  return value.replace(/\[([^\]\n]+)\]\([^)\s]*\)/g, '$1').replaceAll('**', '');
+}
+
 export function parseMcpApproval(
   a: Pick<ApprovalDTO, 'detail'> &
     Partial<Pick<ApprovalDTO, 'toolName' | 'mcpElicitation'>>,

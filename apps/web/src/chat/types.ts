@@ -318,7 +318,13 @@ export type ApprovalDTO = {
     | {
         serverName: string;
         toolName?: string;
-        field?: { name: string; title?: string; description?: string };
+        /** `value`: rótulo da opção enviada ao aprovar; ausente em campo sim/não. */
+        field?: {
+          name: string;
+          title?: string;
+          description?: string;
+          value?: string;
+        };
       }
     | undefined;
   /** Passo 10: só o dono decide aprovações de desktop; `validity` é a escolha da pessoa. */

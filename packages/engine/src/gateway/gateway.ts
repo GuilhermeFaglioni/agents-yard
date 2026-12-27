@@ -100,7 +100,13 @@ export type ApprovalDTO = {
   mcpElicitation?: {
     serverName: string;
     toolName?: string;
-    field?: { name: string; title?: string; description?: string };
+    field?: {
+      name: string;
+      title?: string;
+      description?: string;
+      /** Rótulo da opção enviada ao aprovar; ausente em campo sim/não. */
+      value?: string;
+    };
   };
   status: ApprovalStatus;
   decidedBy: { id: string; name: string } | null;
@@ -1252,7 +1258,8 @@ export async function approvalToolFields(
       return { toolName: row.toolName };
     const rawField = asRecord(data.field);
     const fieldName = strictText(rawField.name, 100);
-    const fieldTitle = strictText(rawField.title, 120);
+    const fieldTitle = strictText(rawField.title, 300);
+    const fieldValue = strictText(rawField.value, 120);
     const fieldDescription = strictText(rawField.description, 300);
     const rawToolName = strictText(data.toolName, 200);
     const mcpElicitation: NonNullable<ApprovalDTO['mcpElicitation']> = {
@@ -1264,6 +1271,7 @@ export async function approvalToolFields(
               name: fieldName,
               ...(fieldTitle ? { title: fieldTitle } : {}),
               ...(fieldDescription ? { description: fieldDescription } : {}),
+              ...(fieldValue ? { value: fieldValue } : {}),
             },
           }
         : {}),
@@ -1399,11 +1407,56 @@ function mcpElicitationToolSuffix(serverName: string, value: unknown) {
   return strictText(name.slice(prefix.length), 200);
 }
 
+/** Texto do conector com as quebras de linha dele; vazio ou acima do limite vira ''. */
+function connectorMessage(value: unknown, max: number) {
+  if (typeof value !== 'string') return '';
+  const cleaned = value
+    .split(/\r\n?|\n/)
+    .map((line) => line.replace(CONTROL_OR_FORMAT, '').trimEnd())
+    .join('\n')
+    .trim();
+  return Array.from(cleaned).length > max ? '' : cleaned;
+}
+
+/** Anotações de esquema que não mudam a resposta (R16). */
+const SCHEMA_NOTES = [
+  '$schema',
+  '$id',
+  '$comment',
+  'additionalProperties',
+  'default',
+];
+
+/**
+ * Rótulo de ALLOW_ONCE em uma escolha (formato do Google Workspace); null se a escolha não a oferece. As opções
+ * permanentes nunca são enviadas.
+ */
+function allowOnceLabel(field: Record<string, unknown>): string | null {
+  const ALLOW_ONCE = 'ALLOW_ONCE';
+  if (field.type !== 'string') return null;
+  if (Array.isArray(field.enum)) {
+    const index = field.enum.indexOf(ALLOW_ONCE);
+    if (index < 0) return null;
+    const names = Array.isArray(field.enumNames) ? field.enumNames : [];
+    return cleanText(names[index], 120) || ALLOW_ONCE;
+  }
+  if (!Array.isArray(field.oneOf)) return null;
+  const option = field.oneOf
+    .map(asRecord)
+    .find((item) => item.const === ALLOW_ONCE);
+  return option ? cleanText(option.title, 120) || ALLOW_ONCE : null;
+}
+
 function parseMcpElicitationForm(value: unknown):
   | {
       ok: true;
       content: Record<string, unknown>;
-      field?: { name: string; title?: string; description?: string };
+      field?: {
+        name: string;
+        title?: string;
+        description?: string;
+        value?: string;
+      };
     }
   | { ok: false; reason: string } {
   let requested = value;
@@ -1442,9 +1495,14 @@ function parseMcpElicitationForm(value: unknown):
   if (
     Object.keys(schema).some(
       (key) =>
-        !['type', 'properties', 'required', 'title', 'description'].includes(
-          key,
-        ),
+        ![
+          'type',
+          'properties',
+          'required',
+          'title',
+          'description',
+          ...SCHEMA_NOTES,
+        ].includes(key),
     ) ||
     schema.type !== 'object' ||
     !schemaTitle.ok ||
@@ -1486,14 +1544,22 @@ function parseMcpElicitationForm(value: unknown):
   )
     return { ok: false, reason: MCP_ELICITATION_REASONS.unsupportedSchema };
   const fieldSchema = rawFieldSchema as Record<string, unknown>;
-  const fieldTitle = normalizedText(fieldSchema.title, 120);
+  const fieldTitle = normalizedText(fieldSchema.title, 300);
   const fieldDescription = normalizedText(fieldSchema.description, 300);
+  const allowOnce = allowOnceLabel(fieldSchema);
   if (
-    fieldSchema.type !== 'boolean' ||
+    (fieldSchema.type !== 'boolean' && allowOnce === null) ||
     !fieldTitle.ok ||
     !fieldDescription.ok ||
     Object.keys(fieldSchema).some(
-      (key) => !['type', 'title', 'description'].includes(key),
+      (key) =>
+        ![
+          'type',
+          'title',
+          'description',
+          ...SCHEMA_NOTES,
+          ...(allowOnce === null ? [] : ['enum', 'enumNames', 'oneOf']),
+        ].includes(key),
     ) ||
     (required !== undefined &&
       !(
@@ -1507,11 +1573,12 @@ function parseMcpElicitationForm(value: unknown):
   const displayDescription = fieldDescription.value ?? schemaDescription.value;
   return {
     ok: true,
-    content: { [field]: true },
+    content: { [field]: allowOnce === null ? true : 'ALLOW_ONCE' },
     field: {
       name: field,
       ...(displayTitle ? { title: displayTitle } : {}),
       ...(displayDescription ? { description: displayDescription } : {}),
+      ...(allowOnce === null ? {} : { value: allowOnce }),
     },
   };
 }
@@ -2127,7 +2194,7 @@ export function createToolGateway(deps: {
   ) {
     const input = asRecord(rawInput);
     const serverName = strictText(input.mcp_server_name, 100);
-    const message = strictText(input.message, 2_000);
+    const message = connectorMessage(input.message, 2_000);
     const elicitationId = validHookId(input.elicitation_id);
     const toolUseId = validHookId(input.tool_use_id);
     const toolName = mcpElicitationToolSuffix(serverName, input.mcp_tool_name);

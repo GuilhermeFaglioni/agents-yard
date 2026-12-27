@@ -191,6 +191,9 @@ export const passo8 = {
     approvalMcpFieldTitle: 'Título do campo',
     approvalMcpFieldDescription: 'Descrição do campo',
     approvalMcpValueSent: 'Valor enviado se aprovada',
+    approvalMcpQuestion: 'Pergunta do conector',
+    approvalMcpCanceled:
+      'Pedido cancelado pelo sistema antes de você poder responder.',
     approvalMcpBooleanYes: 'Sim',
     approvalMcpElicitationDetails:
       'Confirmação separada solicitada pelo servidor MCP; confiar no conector não aprova este pedido.',
@@ -444,6 +447,9 @@ export const passo8 = {
     approvalMcpFieldTitle: 'Field title',
     approvalMcpFieldDescription: 'Field description',
     approvalMcpValueSent: 'Value sent if approved',
+    approvalMcpQuestion: 'Connector question',
+    approvalMcpCanceled:
+      'Request canceled by the system before you could answer.',
     approvalMcpBooleanYes: 'Yes',
     approvalMcpElicitationDetails:
       'This is a separate confirmation requested by the MCP server. Trusting the connector does not approve it.',
