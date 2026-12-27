@@ -1010,3 +1010,8 @@ publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa
   conversa do WhatsApp, no lugar de Cancelar, com o texto inteiro; arquivo pendente aparece nessa fila;
   `GET /approvals/pending` e a paleta incluem pedidos sem canal.
 - A fonte é `GET /decisions?agentId=|taskId=` (`my-day.ts`), sob a chave do "Meu dia", revalidada em tempo real. Nada muda em quem pode decidir.
+- Duas revisões independentes. Da segunda, sem correção: descendentes de outra visibilidade só chegam a quem já pode
+  decidir (o dono já as vê no "Meu dia" do time). Limites aceitos: aprovação gravada sem envio se o banco falhar entre as
+  duas gravações (já era assim); dono fora do canal privado da tarefa só vê o pedido de WhatsApp ao reabrir a tela; mais de
+  50 pedidos do mesmo agente cortam a lista; a paleta de membro comum não lista pedidos decidíveis só por ver a tarefa.
+- Não conferido no navegador nem com WhatsApp real.
