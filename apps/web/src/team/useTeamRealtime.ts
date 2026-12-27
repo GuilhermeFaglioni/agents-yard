@@ -6,6 +6,7 @@ import {
   isConversationEvent,
   isFileEvent,
   isGoalEvent,
+  isModelsEvent,
   isRoutineEvent,
   isRuleEvent,
   isSkillEvent,
@@ -18,6 +19,7 @@ import {
 import { applyConnectionEvent } from '../connections/cache';
 import { conversationsKey } from '../conversations/model';
 import { applyGoalEvent } from '../goals/cache';
+import { modelsKey } from '../models/api';
 import { applyRoutineEvent } from '../routines/cache';
 import { applyRuleEvent } from '../rules/cache';
 import { applySkillEvent } from '../skills/cache';
@@ -78,6 +80,8 @@ export function useTeamRealtime(
         else if (isSkillEvent(event)) applySkillEvent(qc, orgId, event);
         else if (isRuleEvent(event)) applyRuleEvent(qc, orgId, event);
         else if (isGoalEvent(event)) applyGoalEvent(qc, orgId, event);
+        else if (isModelsEvent(event))
+          void qc.invalidateQueries({ queryKey: modelsKey(orgId) });
         else if (isWhatsappEvent(event)) applyWhatsappEvent(qc, orgId, event);
         else if (isRoutineEvent(event)) applyRoutineEvent(qc, orgId, event);
         else if (isTaskOverdueEvent(event)) {
@@ -124,6 +128,7 @@ export function useTeamRealtime(
           'pendingApprovals',
           'whatsapp',
           'costs',
+          'models',
         ])
           void qc.invalidateQueries({ queryKey: [key, orgId] });
       },

@@ -15,6 +15,7 @@ import {
   isConversationEvent,
   isGoalEvent,
   isMigrationConflict,
+  isModelsEvent,
   isRoutineEvent,
   isRuleEvent,
   isSkillEvent,
@@ -220,6 +221,7 @@ export function createChannelStore({
             isConnectionEvent(event) ||
             isScreenEvent(event) ||
             isWhatsappEvent(event) ||
+            isModelsEvent(event) ||
             isConversationEvent(event)
           )
             return; // toast: vive na lateral; arquivos: tela Arquivos

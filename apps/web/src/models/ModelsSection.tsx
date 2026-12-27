@@ -35,9 +35,11 @@ import {
   type ModelsApi,
   type ModelsData,
   modelsKey,
+  modelsRefetchInterval,
   type TestInput,
   type TestResult,
 } from './api';
+import { GptLogins } from './GptLogins';
 
 /** Atalhos do cadastro: DeepSeek e OpenRouter são o tipo compatível já preenchido. */
 type Choice = ModelProviderKind | 'deepseek' | 'openrouter';
@@ -51,6 +53,7 @@ type Preset = {
 const PRESETS: Record<Choice, Preset> = {
   anthropic: { kind: 'anthropic', name: 'Claude API' },
   claude_subscription: { kind: 'claude_subscription', name: 'Claude' },
+  chatgpt_subscription: { kind: 'chatgpt_subscription', name: 'ChatGPT' },
   deepseek: {
     kind: 'anthropic_compatible',
     name: 'DeepSeek',
@@ -70,6 +73,9 @@ const PRESETS: Record<Choice, Preset> = {
 const CHOICES = Object.keys(PRESETS) as Choice[];
 const isCustom = (kind: ModelProviderKind) =>
   kind === 'anthropic_compatible' || kind === 'openai_compatible';
+/** Assinaturas: sem chave e sem endereço; servem só a agentes. */
+const isSubscription = (kind: ModelProviderKind) =>
+  kind === 'claude_subscription' || kind === 'chatgpt_subscription';
 const KNOWN_ERRORS = [
   'name_taken',
   'key_required',
@@ -214,7 +220,7 @@ function ProviderFields({
           <small className="ay-hint-inline">{t(`modelsUrlHint_${kind}`)}</small>
         </label>
       )}
-      {keepsKey ? (
+      {kind === 'chatgpt_subscription' ? null : keepsKey ? (
         <div className="ay-label">
           <span>{t('modelsKey')}</span>
           <div className="ay-secret">
@@ -288,6 +294,7 @@ function incomplete(
       !draft.baseUrl.trim() || !draft.model.trim() || (moved && !draft.key)
     );
   }
+  if (kind === 'chatgpt_subscription') return false;
   return !draft.key?.trim() && !saved?.hasKey;
 }
 
@@ -304,11 +311,13 @@ function NewProviderModal({
   orgId,
   onClose,
   onSaved,
+  onCreated,
 }: {
   api: ModelsApi;
   orgId: string;
   onClose: () => void;
   onSaved: () => void;
+  onCreated: (provider: ModelProvider) => void;
 }) {
   const { t } = useTranslation();
   const toast = useToast();
@@ -329,7 +338,7 @@ function NewProviderModal({
     setBusy(true);
     setError(null);
     try {
-      await api.create(orgId, {
+      const created = await api.create(orgId, {
         name: draft.name.trim(),
         kind,
         ...payload(kind, draft),
@@ -337,6 +346,7 @@ function NewProviderModal({
       toast.push({ tone: 'ok', text: t('modelsCreated') });
       onSaved();
       onClose();
+      onCreated(created);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -375,7 +385,7 @@ function NewProviderModal({
           </select>
           <small className="ay-hint-inline">
             {t(
-              kind === 'claude_subscription'
+              isSubscription(kind)
                 ? 'modelsServesAgents'
                 : kind === 'jev' || kind === 'openai_compatible'
                   ? 'modelsServesDecisions'
@@ -391,7 +401,7 @@ function NewProviderModal({
           onChange={setDraft}
           error={error}
         />
-        {kind !== 'claude_subscription' && (
+        {!isSubscription(kind) && (
           <TestButton
             api={api}
             orgId={orgId}
@@ -512,7 +522,16 @@ function ProviderEditor({
           saved={provider}
           error={error}
         />
-        {!readOnly && kind !== 'claude_subscription' && (
+        {kind === 'chatgpt_subscription' && (
+          <GptLogins
+            api={api}
+            orgId={orgId}
+            provider={provider}
+            isOwner={!readOnly}
+            onChanged={onSaved}
+          />
+        )}
+        {!readOnly && !isSubscription(kind) && (
           <TestButton
             api={api}
             orgId={orgId}
@@ -800,6 +819,8 @@ export function ModelsSection({
     queryKey: modelsKey(orgId),
     queryFn: () => api.load(orgId),
     enabled: !!orgId,
+    // Login aguardando: o evento pode se perder, então busca de novo a cada 5 s.
+    refetchInterval: (q) => modelsRefetchInterval(q.state.data),
   });
   // Apagar um provedor muda a escolha dos agentes que o usavam.
   const refresh = () => {
@@ -814,6 +835,10 @@ export function ModelsSection({
     </Button>
   );
   const shared = { api, orgId, onClose: () => setOpen(null), onSaved: refresh };
+  // Assinatura do ChatGPT: depois de criar, abre o painel para já conectar.
+  const created = (p: ModelProvider) => {
+    if (p.kind === 'chatgpt_subscription') setOpen(p.id);
+  };
   return (
     <section aria-labelledby="set-models">
       <SectionHeader
@@ -889,6 +914,21 @@ export function ModelsSection({
                       )}{' '}
                       {p.serves.decisions && (
                         <Tag tone="info">{t('modelsUseDecisions')}</Tag>
+                      )}{' '}
+                      {p.kind === 'chatgpt_subscription' && (
+                        <Tag
+                          tone={
+                            p.logins?.some((l) => l.status === 'connected')
+                              ? 'ok'
+                              : 'accent'
+                          }
+                        >
+                          {t(
+                            p.logins?.some((l) => l.status === 'connected')
+                              ? 'gptState_connected'
+                              : 'gptState_disconnected',
+                          )}
+                        </Tag>
                       )}
                     </div>
                     <div className="cc4">
@@ -900,7 +940,9 @@ export function ModelsSection({
               <p className="ay-set-note">{t('modelsNote')}</p>
             </>
           )}
-          {open === 'new' && isOwner && <NewProviderModal {...shared} />}
+          {open === 'new' && isOwner && (
+            <NewProviderModal {...shared} onCreated={created} />
+          )}
           {open === 'decision' && (
             <DecisionEditor {...shared} data={data} readOnly={!isOwner} />
           )}
