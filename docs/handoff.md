@@ -1047,31 +1047,23 @@ publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa
 - Uma revisão independente; os achados sobre rótulo do conector, esquema contraditório e limpeza de Markdown foram
   corrigidos e conferidos por testes, sem nova revisão.
 
-## Assinatura ChatGPT pelo Codex · runner (passo 15 · 04, 26/12/2026)
+## Assinatura do ChatGPT para os agentes (passo 15 · 04, 27/12/2026)
 
-- Branch `passo-15-codex-runner`, sobre `feat/assinatura-chatgpt`. Protocolo v14 e runner Codex (R1–R4, A1–A8 e
-  metade de A11): app-server via stdio, login por código e credenciais segregadas por organização/provedor; ferramentas
-  próprias Bash/Read/Write/Edit/Glob/Grep passam por `permission` e executam sob `codex sandbox -P`.
-- Preparação de pastas, skills e verify ficou compartilhada com Claude Code. GUI-15 com isolamento por usuário falha
-  fechado para Codex. Credenciais ficam fora de quadros/logs; o e-mail vai mascarado.
-- Spec corrigida pela prova do app-server 0.179.0: MCPs de terceiros ficam desativados porque a elicitation não inclui
-  nome/argumentos da ferramenta para autorização prévia. `dangerouslyDisableSandbox` também não pode retirar o sandbox.
-- SDD/TDD: commits `test:` antes do `feat:`; o teste A3 reproduz e cobre SIGTERM durante a detecção do Codex.
-- Verificado: `go test ./...`, `go vet ./...`, `GOOS=linux go vet ./...`, typecheck da raiz, protocolo Bun (24/0),
-  hub do servidor (33/0), Biome nos arquivos TS/JSON tocados e prova de `codex sandbox -P` com Codex 0.179.0 instalado.
-  A prova não iniciou modelo nem fez chamada real. Sem push, PR ou merge.
-- Não verificado: login com conta real, turno com modelo real e execução em Windows/WSL2. Rotas e hub do login seguem
-  na fatia seguinte.
-
-## Assinatura ChatGPT pelo Codex · servidor e engine (passo 15 · 04, 27/12/2026)
-
-- R5/R6 concluídos na branch `feat/chatgpt-subscription-login`, iniciada em `22431974`. Migração `0072` registra
-  `model_provider_logins` por provedor/computador com FKs compostas e cascade. O hub valida quadros de login, protege
-  estado mais novo contra resposta antiga, aplica 15 min ao login e 30 s a status/logout; a API restringe mutações ao
-  dono, oculta o código dos membros e publica `models.updated` para a organização.
-- Engine resolve `chatgpt_subscription` com `provider.id`, exige login do computador do agente, preserva o modelo do
-  provedor padrão, não embute PDF e omite CLIs do turno com aviso quando há vínculo. Login ausente falha como
-  `provider_rejected` antes de chamar o cérebro.
-- Verificado em Bun: db 61/0, engine 681/0, server 411/0; `bun run typecheck`; Biome com `--diagnostic-level=error`
-  nos 17 arquivos TS/JSON tocados. Hub de login e rotas também foram repetidos isoladamente após o hardening final.
-- Não usado: conta real ou login real do Codex. R7 (web) e R8 (implantação) permanecem nas fatias próprias.
+- Branch `feat/chatgpt-agentes`, com runner, servidor, engine, tela e implantação integrados. Spec
+  `specs/passo-15/04-assinatura-chatgpt.md` (R1–R8, A1–A16). Protocolo v14: servidor e runner sobem juntos.
+- O dono cria o provedor em Configurações → Modelos de IA e conecta cada computador por código. O login fica no
+  computador; o servidor guarda estado, plano e e-mail mascarado (`model_provider_logins`, migração `0072`).
+- O Codex só pensa. As ferramentas são as nossas, numa ponte MCP local por turno, com permissão antes de cada ação e
+  execução em `codex sandbox`. Conectores funcionam: o runner é quem fala com eles. CLIs conectados não funcionam (sem
+  rede) e `dangerouslyDisableSandbox` não tira o sandbox.
+- Codex fixo em `deploy/codex-versao` (0.179.0), instalado por `deploy/codex.sh` com soma conferida. O pacote do npm não
+  serve.
+- Percorrido com navegador, servidor e runner reais: o Codex real gerou o código de login e cancelou. Conectar, turno com
+  `Write` e `Bash` na conversa, desconectar e turno sem login foram com um Codex falso. 390 px sem sobra lateral.
+- Suítes: engine 681/0, servidor 413/0, web 1502/1 (editor em canvas A8, por tempo; isolado 26/0), db 61/0, protocolo
+  24/0, provedores 7/0, instalador e e2e/lib 58/0, `go test ./...` e typecheck ok. Codex em Ubuntu arm64: testes ok.
+- Não verificado: login com conta real, turno com modelo real, WSL2 e x86_64.
+- Limite aceito: cancelar no instante em que o login conclui pode deixar a credencial no computador, com a tela dizendo
+  desconectado, até o runner religar.
+- Depois de publicar: ajustar a FAQ da landing (diz que os agentes usam a conta do Claude) e gerar novo pacote do
+  instalador.

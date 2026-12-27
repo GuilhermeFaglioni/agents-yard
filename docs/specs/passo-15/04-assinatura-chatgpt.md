@@ -26,7 +26,6 @@ pastas permitidas e passos visíveis na conversa.
   inválida ou cancelamento = não executa.
 - **Execução no sandbox do Codex.** `Bash` e as ferramentas de arquivo rodam por `codex sandbox -P yard`, com o mesmo
   mapa de negação e escrita usado para o Claude Code, sem rede, com ambiente limpo e sem acesso ao `CODEX_HOME`.
-  `dangerouslyDisableSandbox: true` só vale se o servidor devolver `true` no `updatedInput` aprovado.
 - **Segunda barreira.** A sessão do Codex abre numa pasta vazia, com perfil sem escrita e sem rede. Todo pedido nativo
   (`commandExecution`, `fileChange`, `permissions`) é recusado, e pedido desconhecido também.
 - **Ferramentas do Yard:** a mesma ponte repassa as ferramentas do gateway (`mcp.call` `list` e `call`): mensagens,
