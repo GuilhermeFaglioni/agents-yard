@@ -3,20 +3,16 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -54,13 +50,24 @@ func slicesDeleteUnless(names []string, allowed map[string]bool) []string {
 }
 
 func invokeCodexTool(ctx context.Context, turn brainTurnWire, workDir, name string, input any, exchange codexToolExchange, execute codexToolExecute) (map[string]any, error) {
-	allowed := false
-	for _, tool := range codexToolsForTurn(turn) {
-		allowed = allowed || tool == name
-	}
-	if !allowed {
+	if !slices.Contains(codexToolsForTurn(turn), name) {
 		return nil, fmt.Errorf("tool is not enabled for this turn")
 	}
+	updatedInput, err := approveCodexTool(ctx, workDir, name, input, exchange)
+	if err != nil {
+		return nil, err
+	}
+	if updatedInput["dangerouslyDisableSandbox"] == true {
+		return nil, fmt.Errorf("Codex tools cannot disable the sandbox")
+	}
+	if execute == nil {
+		return nil, fmt.Errorf("tool executor is unavailable")
+	}
+	return execute(ctx, name, updatedInput)
+}
+
+// approveCodexTool pede a permissão e devolve a entrada aprovada. Qualquer outra resposta é uma recusa.
+func approveCodexTool(ctx context.Context, workDir, name string, input any, exchange codexToolExchange) (map[string]any, error) {
 	if exchange == nil {
 		return nil, fmt.Errorf("permission service is unavailable")
 	}
@@ -75,124 +82,21 @@ func invokeCodexTool(ctx context.Context, turn brainTurnWire, workDir, name stri
 	}
 	var decision struct {
 		Behavior     string          `json:"behavior"`
+		Message      string          `json:"message"`
 		UpdatedInput json.RawMessage `json:"updatedInput"`
 	}
-	if json.Unmarshal(permission, &decision) != nil || decision.Behavior != "allow" || len(decision.UpdatedInput) == 0 || string(decision.UpdatedInput) == "null" {
+	invalid := json.Unmarshal(permission, &decision) != nil
+	if !invalid && decision.Behavior == "deny" && decision.Message != "" {
+		return nil, errors.New(decision.Message)
+	}
+	if invalid || decision.Behavior != "allow" || len(decision.UpdatedInput) == 0 || string(decision.UpdatedInput) == "null" {
 		return nil, fmt.Errorf("tool permission was not approved")
 	}
 	var updatedInput map[string]any
 	if json.Unmarshal(decision.UpdatedInput, &updatedInput) != nil || updatedInput == nil {
 		return nil, fmt.Errorf("approved tool input is invalid")
 	}
-	if updatedInput["dangerouslyDisableSandbox"] == true {
-		return nil, fmt.Errorf("Codex tools cannot disable the sandbox")
-	}
-	if execute == nil {
-		return nil, fmt.Errorf("tool executor is unavailable")
-	}
-	return execute(ctx, name, updatedInput)
-}
-
-type codexMCPRequest struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id"`
-	Method  string          `json:"method"`
-	Params  struct {
-		Name      string `json:"name"`
-		Arguments any    `json:"arguments"`
-	} `json:"params"`
-}
-
-func startCodexMCP(toolNames []string, invoke func(context.Context, string, any) (map[string]any, error)) (*localMCP, string, string, error) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, "", "", err
-	}
-	secretBytes := make([]byte, 32)
-	if _, err := rand.Read(secretBytes); err != nil {
-		_ = listener.Close()
-		return nil, "", "", err
-	}
-	secret := hex.EncodeToString(secretBytes)
-	bridge := &localMCP{listener: listener, secret: secret}
-	toolSet := map[string]bool{}
-	for _, name := range toolNames {
-		if !isCodexTool(name) || toolSet[name] {
-			_ = listener.Close()
-			return nil, "", "", fmt.Errorf("invalid Codex tool set")
-		}
-		toolSet[name] = true
-	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
-		provided, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		providedHash, expectedHash := sha256.Sum256([]byte(provided)), sha256.Sum256([]byte(secret))
-		if !ok || subtle.ConstantTimeCompare(providedHash[:], expectedHash[:]) != 1 {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		if r.Method != http.MethodPost {
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			return
-		}
-		body, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
-		if err != nil || len(body) >= 2<<20 {
-			http.Error(w, "bad request", http.StatusBadRequest)
-			return
-		}
-		var request codexMCPRequest
-		if json.Unmarshal(body, &request) != nil || request.JSONRPC != "2.0" || request.Method == "" {
-			http.Error(w, "bad request", http.StatusBadRequest)
-			return
-		}
-		if len(request.ID) == 0 {
-			w.WriteHeader(http.StatusAccepted)
-			return
-		}
-		var result any
-		switch request.Method {
-		case "initialize":
-			result = map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{"tools": map[string]any{"listChanged": false}}, "serverInfo": map[string]any{"name": "yard", "version": runnerVersion}}
-		case "tools/list":
-			tools := make([]map[string]any, 0, len(toolNames))
-			for _, name := range toolNames {
-				tools = append(tools, codexMCPToolDefinition(name))
-			}
-			result = map[string]any{"tools": tools}
-		case "tools/call":
-			if !toolSet[request.Params.Name] {
-				writeMCPError(w, request.ID, fmt.Errorf("tool unavailable"))
-				return
-			}
-			callCtx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
-			toolResult, callErr := invoke(callCtx, request.Params.Name, request.Params.Arguments)
-			cancel()
-			if callErr != nil {
-				result = codexToolFailure(callErr)
-			} else {
-				result = toolResult
-			}
-		case "ping":
-			result = map[string]any{}
-		default:
-			writeMCPError(w, request.ID, fmt.Errorf("method not found"))
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID, "result": result})
-	})
-	bridge.server = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	go func() { _ = bridge.server.Serve(listener) }()
-	return bridge, fmt.Sprintf("http://127.0.0.1:%d/mcp", listener.Addr().(*net.TCPAddr).Port), secret, nil
-}
-
-func isCodexTool(name string) bool {
-	switch name {
-	case "Bash", "Read", "Write", "Edit", "Glob", "Grep":
-		return true
-	default:
-		return false
-	}
+	return updatedInput, nil
 }
 
 func codexMCPToolDefinition(name string) map[string]any {
@@ -208,8 +112,7 @@ func codexMCPToolDefinition(name string) map[string]any {
 	case "Bash":
 		addString("command", "Shell command to execute", true)
 		addString("description", "Short command description", false)
-		properties["timeout"] = map[string]any{"type": "number"}
-		properties["dangerouslyDisableSandbox"] = map[string]any{"type": "boolean"}
+		properties["timeout"] = map[string]any{"type": "number", "description": "Timeout in milliseconds (max 600000)"}
 	case "Read":
 		addString("file_path", "Absolute or turn-relative file path", true)
 		properties["offset"] = map[string]any{"type": "integer"}
@@ -836,7 +739,7 @@ func runCodexSandboxCommand(ctx context.Context, input map[string]any, workDir s
 	}
 	timeout := 2 * time.Minute
 	if raw, ok := input["timeout"].(float64); ok && raw > 0 {
-		timeout = time.Duration(raw * float64(time.Second))
+		timeout = time.Duration(raw * float64(time.Millisecond))
 	}
 	if timeout > 10*time.Minute {
 		timeout = 10 * time.Minute
@@ -846,10 +749,7 @@ func runCodexSandboxCommand(ctx context.Context, input map[string]any, workDir s
 	if sandbox.Binary == "" || sandbox.Profile == "" || sandbox.Home == "" {
 		return nil, fmt.Errorf("Codex sandbox is unavailable")
 	}
-	if sandbox.Profile != "yard" {
-		return nil, fmt.Errorf("Codex permission profile is unavailable")
-	}
-	cmd := exec.CommandContext(commandCtx, sandbox.Binary, "sandbox", "-P", sandbox.Profile, "--", "/usr/bin/env", "-u", "CODEX_HOME", "-u", "RUNNER_HOME", "-u", "RUNNER_URL", "-u", "RUNNER_TOKEN", "-u", "ANTHROPIC_API_KEY", "-u", "ANTHROPIC_AUTH_TOKEN", "-u", "CLAUDE_CODE_OAUTH_TOKEN", "-u", "OPENAI_API_KEY", "/bin/sh", "-lc", commandText)
+	cmd := exec.CommandContext(commandCtx, sandbox.Binary, "sandbox", "-p", sandbox.Profile, "-P", codexSandboxPermissions, "--", "/usr/bin/env", "-u", "CODEX_HOME", "-u", "RUNNER_HOME", "-u", "RUNNER_URL", "-u", "RUNNER_TOKEN", "-u", "ANTHROPIC_API_KEY", "-u", "ANTHROPIC_AUTH_TOKEN", "-u", "CLAUDE_CODE_OAUTH_TOKEN", "-u", "OPENAI_API_KEY", "/bin/sh", "-lc", commandText)
 	cmd.Dir = workDir
 	cmd.Env = cleanCodexEnvironment(sandbox.Binary, sandbox.Home, sandbox.IsolatedHome)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -866,17 +766,28 @@ func runCodexSandboxCommand(ctx context.Context, input map[string]any, workDir s
 	select {
 	case err := <-wait:
 		if err != nil {
-			return codexToolOutput(stdout.String(), stderr.String()), nil
+			reason := "Command failed"
+			var exit *exec.ExitError
+			if errors.As(err, &exit) {
+				reason = fmt.Sprintf("Exit code %d", exit.ExitCode())
+			}
+			return failedCodexOutput(reason, stdout.String(), stderr.String()), nil
 		}
 	case <-commandCtx.Done():
 		killProcessGroup(cmd.Process.Pid)
 		<-wait
 		if errors.Is(commandCtx.Err(), context.DeadlineExceeded) {
-			return codexToolOutput(stdout.String()+"\nCommand timed out.", stderr.String()), nil
+			return failedCodexOutput("Command timed out", stdout.String(), stderr.String()), nil
 		}
 		return nil, commandCtx.Err()
 	}
 	return codexToolOutput(stdout.String(), stderr.String()), nil
+}
+
+func failedCodexOutput(reason, stdout, stderr string) map[string]any {
+	result := codexToolOutput(reason+"\n"+stdout, stderr)
+	result["isError"] = true
+	return result
 }
 
 func codexToolOutput(stdout, stderr string) map[string]any {

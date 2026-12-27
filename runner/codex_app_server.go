@@ -57,7 +57,7 @@ type codexRPC struct {
 	stderr        synchronizedBuffer
 }
 
-func startCodexRPC(ctx context.Context, binary, codexHome, profile, cwd, isolatedHome string, request func(context.Context, string, json.RawMessage) (json.RawMessage, error)) (*codexRPC, error) {
+func startCodexRPC(ctx context.Context, binary, codexHome, cwd, isolatedHome string, request func(context.Context, string, json.RawMessage) (json.RawMessage, error)) (*codexRPC, error) {
 	if binary == "" {
 		binary = "codex"
 	}
@@ -65,12 +65,7 @@ func startCodexRPC(ctx context.Context, binary, codexHome, profile, cwd, isolate
 	if err != nil {
 		return nil, exec.ErrNotFound
 	}
-	args := []string{}
-	if profile != "" {
-		args = append(args, "-p", profile)
-	}
-	args = append(args, "app-server", "--stdio")
-	command := exec.Command(path, args...)
+	command := exec.Command(path, "app-server", "--stdio")
 	command.Dir = cwd
 	command.Env = cleanCodexEnvironment(path, codexHome, isolatedHome)
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -107,9 +102,9 @@ func startCodexRPC(ctx context.Context, binary, codexHome, profile, cwd, isolate
 }
 
 func cleanCodexEnvironment(binary, codexHome, isolatedHome string) []string {
-	pathEntries := []string{filepath.Dir(binary), "/usr/bin", "/bin", "/usr/sbin", "/sbin"}
+	pathEntries := []string{filepath.Dir(binary), "/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin"}
 	if runtime.GOOS == "darwin" {
-		pathEntries = append(pathEntries, "/opt/homebrew/bin", "/usr/local/bin")
+		pathEntries = append(pathEntries, "/opt/homebrew/bin")
 	}
 	return []string{
 		"PATH=" + strings.Join(pathEntries, string(os.PathListSeparator)),
@@ -309,8 +304,33 @@ func ensureCodexCredentialHome(home, orgID, providerID string) (string, error) {
 	return filepath.Join(resolved, "codex", orgID, providerID), nil
 }
 
+// codexBaseConfig vale para toda sessão da conta: as ferramentas nativas ficam sem escrita, sem rede e sem aprovação
+// possível. As pastas do turno só existem no perfil do sandbox dos comandos (codexSandboxProfile).
+const codexBaseConfig = `cli_auth_credentials_store = "file"
+default_permissions = "locked"
+approval_policy = "never"
+web_search = "disabled"
+project_doc_max_bytes = 0
+
+[analytics]
+enabled = false
+
+[features]
+shell_tool = false
+unified_exec = false
+
+[permissions.locked.filesystem]
+":minimal" = "read"
+
+[permissions.locked.network]
+enabled = false
+`
+
+// codexExtraConfig aponta o Codex real para uma API falsa nos testes; vazio em produção.
+var codexExtraConfig = ""
+
 func ensureCodexBaseConfig(home string) error {
-	return replaceCodexHomeFile(home, "config.toml", []byte("cli_auth_credentials_store = \"file\"\n"))
+	return replaceCodexHomeFile(home, "config.toml", []byte(codexExtraConfig+codexBaseConfig))
 }
 
 func writeCodexHomeFile(home, name string, contents []byte) error {
@@ -420,7 +440,7 @@ func (manager *codexProviderLoginManager) start(ctx context.Context, id, orgID, 
 	}()
 	home, err := ensureCodexCredentialHome(runnerHome(), orgID, providerID)
 	if err != nil {
-		_ = emit(failedProviderUpdate(base, "Não foi possível preparar o login do Codex."))
+		_ = emit(failedProviderUpdate(base, "credential_failed"))
 		return err
 	}
 	unlock, err := lockCodexHome(ctx, home)
@@ -429,12 +449,12 @@ func (manager *codexProviderLoginManager) start(ctx context.Context, id, orgID, 
 	}
 	defer unlock()
 	if err := ensureCodexBaseConfig(home); err != nil {
-		_ = emit(failedProviderUpdate(base, "Não foi possível proteger a configuração do Codex."))
+		_ = emit(failedProviderUpdate(base, "credential_failed"))
 		return err
 	}
 	isolation, err := newCodexIsolatedHome()
 	if err != nil {
-		_ = emit(failedProviderUpdate(base, "Não foi possível preparar o processo do Codex."))
+		_ = emit(failedProviderUpdate(base, "start_failed"))
 		return err
 	}
 	defer os.RemoveAll(isolation)
@@ -443,11 +463,11 @@ func (manager *codexProviderLoginManager) start(ctx context.Context, id, orgID, 
 		return nil
 	default:
 	}
-	rpc, err := startCodexRPC(ctx, manager.bin, home, "", isolation, isolation, nil)
+	rpc, err := startCodexRPC(ctx, manager.bin, home, isolation, isolation, nil)
 	if err != nil {
-		message := "Não foi possível iniciar o Codex."
+		message := "start_failed"
 		if errors.Is(err, exec.ErrNotFound) {
-			message = "Codex não está instalado neste runner."
+			message = "codex_missing"
 		}
 		_ = emit(failedProviderUpdate(base, message))
 		return err
@@ -472,7 +492,7 @@ func (manager *codexProviderLoginManager) start(ctx context.Context, id, orgID, 
 		if canceled {
 			return nil
 		}
-		_ = emit(failedProviderUpdate(base, "Não foi possível solicitar o código de login."))
+		_ = emit(failedProviderUpdate(base, "start_failed"))
 		return err
 	}
 	var login struct {
@@ -482,7 +502,7 @@ func (manager *codexProviderLoginManager) start(ctx context.Context, id, orgID, 
 		UserCode        string `json:"userCode"`
 	}
 	if json.Unmarshal(result, &login) != nil || login.Type != "chatgptDeviceCode" || login.LoginID == "" || login.VerificationURL == "" || login.UserCode == "" {
-		_ = emit(failedProviderUpdate(base, "Codex devolveu uma resposta de login inválida."))
+		_ = emit(failedProviderUpdate(base, "start_failed"))
 		return fmt.Errorf("invalid Codex login response")
 	}
 	session.mu.Lock()
@@ -525,11 +545,11 @@ func (manager *codexProviderLoginManager) start(ctx context.Context, id, orgID, 
 				continue
 			}
 			if !completed.Success {
-				_ = emit(failedProviderUpdate(base, "O código de login expirou ou foi recusado."))
+				_ = emit(failedProviderUpdate(base, "code_expired"))
 				return nil
 			}
 			if err := secureCodexAuthFile(home); err != nil {
-				_ = emit(failedProviderUpdate(base, "Codex não conseguiu guardar a credencial com segurança."))
+				_ = emit(failedProviderUpdate(base, "credential_failed"))
 				return err
 			}
 			update := connectedProviderUpdate(ctx, rpc, base)
@@ -549,7 +569,7 @@ func failedProviderUpdate(update providerLoginUpdateFrame, message string) provi
 func connectedProviderUpdate(ctx context.Context, rpc *codexRPC, update providerLoginUpdateFrame) providerLoginUpdateFrame {
 	result, err := rpc.call(ctx, "account/read", map[string]any{})
 	if err != nil {
-		return failedProviderUpdate(update, "Login concluído, mas não foi possível ler o estado da conta.")
+		return failedProviderUpdate(update, "account_unavailable")
 	}
 	var account struct {
 		Account *struct {
@@ -559,7 +579,7 @@ func connectedProviderUpdate(ctx context.Context, rpc *codexRPC, update provider
 		} `json:"account"`
 	}
 	if json.Unmarshal(result, &account) != nil || account.Account == nil || account.Account.Type != "chatgpt" {
-		return failedProviderUpdate(update, "Login concluído sem uma conta ChatGPT disponível.")
+		return failedProviderUpdate(update, "account_unavailable")
 	}
 	update.Status, update.Email, update.Plan = "connected", maskCodexEmail(account.Account.Email), account.Account.PlanType
 	return update
@@ -607,7 +627,7 @@ func (manager *codexProviderLoginManager) status(ctx context.Context, id, orgID,
 	base := providerLoginUpdateFrame{Type: "provider.login.update", ID: id, OrgID: orgID, ProviderID: providerID}
 	home, err := ensureCodexCredentialHome(runnerHome(), orgID, providerID)
 	if err != nil {
-		return emit(failedProviderUpdate(base, "Não foi possível acessar a conta do Codex."))
+		return emit(failedProviderUpdate(base, "credential_failed"))
 	}
 	unlock, err := lockCodexHome(ctx, home)
 	if err != nil {
@@ -615,25 +635,25 @@ func (manager *codexProviderLoginManager) status(ctx context.Context, id, orgID,
 	}
 	defer unlock()
 	if err := ensureCodexBaseConfig(home); err != nil {
-		return emit(failedProviderUpdate(base, "Não foi possível proteger a configuração do Codex."))
+		return emit(failedProviderUpdate(base, "credential_failed"))
 	}
 	isolation, err := newCodexIsolatedHome()
 	if err != nil {
-		return emit(failedProviderUpdate(base, "Não foi possível preparar o processo do Codex."))
+		return emit(failedProviderUpdate(base, "start_failed"))
 	}
 	defer os.RemoveAll(isolation)
-	rpc, err := startCodexRPC(ctx, manager.bin, home, "", isolation, isolation, nil)
+	rpc, err := startCodexRPC(ctx, manager.bin, home, isolation, isolation, nil)
 	if err != nil {
-		message := "Não foi possível consultar a conta do Codex."
+		message := "start_failed"
 		if errors.Is(err, exec.ErrNotFound) {
-			message = "Codex não está instalado neste runner."
+			message = "codex_missing"
 		}
 		return emit(failedProviderUpdate(base, message))
 	}
 	defer rpc.close()
 	result, err := rpc.call(ctx, "account/read", map[string]any{})
 	if err != nil {
-		return emit(failedProviderUpdate(base, "Não foi possível consultar a conta do Codex."))
+		return emit(failedProviderUpdate(base, "start_failed"))
 	}
 	var account struct {
 		Account *struct {
@@ -643,7 +663,7 @@ func (manager *codexProviderLoginManager) status(ctx context.Context, id, orgID,
 		} `json:"account"`
 	}
 	if json.Unmarshal(result, &account) != nil {
-		return emit(failedProviderUpdate(base, "Codex devolveu um estado de conta inválido."))
+		return emit(failedProviderUpdate(base, "account_unavailable"))
 	}
 	if account.Account == nil || account.Account.Type != "chatgpt" {
 		base.Status = "disconnected"
@@ -657,7 +677,7 @@ func (manager *codexProviderLoginManager) logout(ctx context.Context, id, orgID,
 	base := providerLoginUpdateFrame{Type: "provider.login.update", ID: id, OrgID: orgID, ProviderID: providerID}
 	home, err := ensureCodexCredentialHome(runnerHome(), orgID, providerID)
 	if err != nil {
-		return emit(failedProviderUpdate(base, "Não foi possível acessar a conta do Codex."))
+		return emit(failedProviderUpdate(base, "credential_failed"))
 	}
 	unlock, err := lockCodexHome(ctx, home)
 	if err != nil {
@@ -665,23 +685,23 @@ func (manager *codexProviderLoginManager) logout(ctx context.Context, id, orgID,
 	}
 	defer unlock()
 	if err := ensureCodexBaseConfig(home); err != nil {
-		return emit(failedProviderUpdate(base, "Não foi possível proteger a configuração do Codex."))
+		return emit(failedProviderUpdate(base, "credential_failed"))
 	}
 	isolation, err := newCodexIsolatedHome()
 	if err != nil {
-		return emit(failedProviderUpdate(base, "Não foi possível preparar o processo do Codex."))
+		return emit(failedProviderUpdate(base, "start_failed"))
 	}
 	defer os.RemoveAll(isolation)
-	rpc, err := startCodexRPC(ctx, manager.bin, home, "", isolation, isolation, nil)
+	rpc, err := startCodexRPC(ctx, manager.bin, home, isolation, isolation, nil)
 	if err != nil {
-		return emit(failedProviderUpdate(base, "Não foi possível encerrar a sessão do Codex."))
+		return emit(failedProviderUpdate(base, "start_failed"))
 	}
 	defer rpc.close()
 	if _, err := rpc.call(ctx, "account/logout", map[string]any{}); err != nil {
-		return emit(failedProviderUpdate(base, "Não foi possível encerrar a sessão do Codex."))
+		return emit(failedProviderUpdate(base, "start_failed"))
 	}
 	if err := removeCodexAuthFile(home); err != nil {
-		return emit(failedProviderUpdate(base, "Não foi possível remover a credencial do Codex."))
+		return emit(failedProviderUpdate(base, "credential_failed"))
 	}
 	base.Status = "disconnected"
 	return emit(base)

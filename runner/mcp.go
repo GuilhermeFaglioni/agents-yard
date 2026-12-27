@@ -119,17 +119,7 @@ func startLocalMCP(exchange mcpExchange, registered ...[]mcpServerWire) (*localM
 			if kind == "permission" {
 				result = map[string]any{"content": []any{map[string]any{"type": "text", "text": string(raw)}}, "isError": false}
 			} else {
-				// Contrato §6: `content` vem como string; o MCP exige lista de blocos.
-				var call map[string]any
-				_ = json.Unmarshal(raw, &call)
-				// Contrato R6b: `content` pode ser string ou lista de blocos text|image.
-				switch content := call["content"].(type) {
-				case string:
-					call["content"] = []any{map[string]any{"type": "text", "text": content}}
-				case []any:
-					call["content"] = sanitizeContentBlocks(content)
-				}
-				result = call
+				result = gatewayToolResult(raw)
 			}
 		case "server/discover":
 			result = map[string]any{"servers": []any{}}
@@ -192,6 +182,20 @@ func (bridge *localMCP) close() {
 	if bridge.configPath != "" {
 		_ = os.Remove(bridge.configPath)
 	}
+}
+
+// gatewayToolResult converte a resposta do Yard: `content` pode ser string ou lista de blocos text|image (R6b), e o MCP
+// exige lista.
+func gatewayToolResult(raw json.RawMessage) map[string]any {
+	var call map[string]any
+	_ = json.Unmarshal(raw, &call)
+	switch content := call["content"].(type) {
+	case string:
+		call["content"] = []any{map[string]any{"type": "text", "text": content}}
+	case []any:
+		call["content"] = sanitizeContentBlocks(content)
+	}
+	return call
 }
 
 // sanitizeContentBlocks mantém só blocos text e image, com os campos esperados pelo MCP.

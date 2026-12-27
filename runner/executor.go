@@ -90,6 +90,8 @@ const (
 	mcpHookResultName      = "mcp__yard__elicitation_result"
 	mcpHookTimeout         = 245
 	mcpRunnerCallTimeout   = 5 * time.Minute
+
+	minimumMcpHookIdleTimeout = 260 * time.Second
 )
 
 func mcpElicitationHookSettings(servers []mcpServerWire, hookSecret string) map[string][]claudeHookSettings {
@@ -453,7 +455,6 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 		if secretErr != nil {
 			return failTurn("unknown", "could not create MCP hook secret", false)
 		}
-		const minimumMcpHookIdleTimeout = 260 * time.Second
 		if idleTimeout < minimumMcpHookIdleTimeout {
 			idleTimeout = minimumMcpHookIdleTimeout
 		}
