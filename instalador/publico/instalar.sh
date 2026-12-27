@@ -8,7 +8,7 @@
 # Saídas: 0 pronto · 1 falhou · 2 falta algum requisito (nada foi mudado).
 set -euo pipefail
 
-BASE=${AGENTS_YARD_BASE:-https://github.com/GuilhermeFaglioni/agents-yard-instalador/releases/latest/download}
+BASE=${AGENTS_YARD_BASE:-https://agentsyard.faglionidev.com/instalar}
 RAIZ=${AGENTS_YARD_DIR:-$HOME/agents-yard}
 CLAUDE_MINIMO=__CLAUDE__
 FALTAS=
@@ -62,7 +62,7 @@ colocar() { # colocar <pasta conferida> <versão>
 }
 
 conferir_maquina() {
-  case $CLAUDE_MINIMO in *[!0-9.]*) echo 'Use o instalar.sh publicado na release, não o do código.'; exit 1 ;; esac
+  case $CLAUDE_MINIMO in *[!0-9.]*) echo 'Use o instalar.sh publicado no site, não o do código.'; exit 1 ;; esac
   case $(uname -s) in
     Darwin) SO=mac ;;
     Linux) SO=linux ;;
@@ -111,12 +111,12 @@ conferir_maquina() {
 
   if [ "$SO" = linux ]; then
     if ! systemctl --user show-environment >/dev/null 2>&1; then
-      falta 'systemd do usuário (veja "systemd" no INSTALAR.md).'
+      falta 'systemd do usuário (veja "systemd" no INSTALAR.txt).'
     fi
     if ! tem bwrap || ! tem socat; then
       falta 'bubblewrap e socat, que isolam os comandos dos agentes (Ubuntu/Debian: sudo apt install bubblewrap socat).'
     elif ! bwrap --ro-bind / / --unshare-net true >/dev/null 2>&1; then
-      falta 'O bubblewrap não consegue isolar processos aqui. No Ubuntu 24.04 ou mais novo, veja "bubblewrap" no INSTALAR.md.'
+      falta 'O bubblewrap não consegue isolar processos aqui. No Ubuntu 24.04 ou mais novo, veja "bubblewrap" no INSTALAR.txt.'
     fi
   fi
   local livre
@@ -130,6 +130,7 @@ conferir_maquina() {
 }
 
 principal() {
+  echo 'Agents Yard, versão alpha (de teste): pode falhar ou mudar sem aviso. Mantenha cópia do que importa.'
   conferir_maquina
   if [ "${1:-}" = --conferir ]; then
     echo 'Tudo certo para instalar.'

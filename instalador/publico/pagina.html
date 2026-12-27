@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Instalar o alpha do Agents Yard</title>
+<meta name="description" content="Cole uma frase no Claude Code e instale a versão alpha no seu computador.">
+<meta property="og:title" content="Instalar o alpha do Agents Yard">
+<meta property="og:description" content="Cole uma frase no Claude Code e instale a versão alpha no seu computador.">
+<link rel="icon" type="image/png" href="logo.png">
+<style>
+@font-face { font-family: "Atkinson Hyperlegible Next"; font-weight: 200 800; font-display: swap; src: url(fonte.woff2) format("woff2"); }
+:root { --paper: #f4f7fb; --surface: #fcfeff; --ink: #111b28; --muted: #4a5666; --enamel: #0b264a; --enamel-ink: #edf2f8; --cobalt: #1f57d3; --signal: #fbd530; --on-signal: #2a2100; --line: #d3dce7; --gut: clamp(20px, 5vw, 80px); }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 400 1.0625rem/1.55 "Atkinson Hyperlegible Next", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+h1, h2, p, ul, pre { margin: 0; padding: 0; }
+h1 { font-weight: 800; font-size: clamp(2.25rem, 6vw, 4rem); line-height: 1; letter-spacing: -0.035em; text-wrap: balance; }
+h2 { font-weight: 700; font-size: 1.5rem; line-height: 1.2; letter-spacing: -0.015em; }
+a { color: var(--cobalt); }
+button { font: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--cobalt); outline-offset: 3px; }
+.nav { display: flex; align-items: center; gap: 12px; padding: 14px var(--gut); }
+.brand { display: flex; align-items: center; gap: 10px; margin-right: auto; color: inherit; font-weight: 700; font-size: 1.125rem; text-decoration: none; }
+.brand img { width: 40px; height: 40px; border-radius: 10px; display: block; }
+.brand em { padding: 1px 9px; border-radius: 99px; background: var(--enamel); color: var(--enamel-ink); font-size: 0.8125rem; font-style: normal; }
+.alpha { display: grid; gap: 6px; padding: 18px 20px; border-radius: 14px; background: #f6ecd8; border: 1px solid #d9b777; }
+.alpha p { text-wrap: pretty; }
+.lang { min-height: 44px; min-width: 44px; border: 0; border-radius: 8px; background: none; color: inherit; font-weight: 700; }
+.lang:hover { background: rgb(120 140 170 / 0.18); }
+main { max-width: 760px; margin: 0 auto; padding: clamp(32px, 7vw, 80px) 20px 96px; display: grid; gap: 56px; }
+.lead { margin-top: 18px; font-size: 1.25rem; line-height: 1.45; color: var(--muted); text-wrap: pretty; }
+section { display: grid; gap: 14px; }
+.copia { display: grid; gap: 14px; padding: 20px; border-radius: 14px; background: var(--enamel); color: var(--enamel-ink); }
+.copia.claro { background: var(--surface); color: var(--ink); border: 1px solid var(--line); }
+pre { font: 500 0.9375rem/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.btn { justify-self: start; min-height: 48px; padding: 0 22px; border: 0; border-radius: 10px; background: var(--signal); color: var(--on-signal); font-weight: 700; }
+.btn:hover { background: #ffe163; }
+.claro .btn { background: var(--cobalt); color: #fff; }
+.claro .btn:hover { background: #1948b4; }
+ul { padding-left: 1.2em; display: grid; gap: 8px; }
+.nota { color: var(--muted); font-size: 0.9375rem; }
+</style>
+</head>
+<body>
+<header class="nav"><a class="brand" href="/"><img src="logo.png" alt="" width="40" height="40"><span>Agents Yard</span><em>Alpha</em></a><button class="lang" type="button" aria-label="Read in English">EN</button></header>
+<main>
+<div>
+<h1 data-en="Install the alpha with your AI.">Instale o alpha com a sua IA.</h1>
+<p class="lead" data-en="Paste one sentence into Claude Code. It checks your computer, explains each step and asks before installing anything.">Cole uma frase no Claude Code. Ele confere o computador, explica cada etapa e pergunta antes de instalar qualquer programa.</p>
+</div>
+<div class="alpha">
+<h2 data-en="This is a test version">Esta é uma versão de teste</h2>
+<p data-en="You can use it today, but it may fail, change without notice or stop working after an update. Keep a copy of anything important and check what you approve. The installer has had little testing on Windows so far.">Já dá para usar, mas ela pode falhar, mudar sem aviso ou parar depois de uma atualização. Mantenha cópia do que importa e confira o que aprova. No Windows, o instalador ainda foi pouco testado.</p>
+</div>
+<section>
+<h2 data-en="1. Have this ready">1. Tenha isto pronto</h2>
+<ul>
+<li data-en="A Mac (macOS 13 or newer), Linux, or Windows with &lt;a href=&quot;https://learn.microsoft.com/windows/wsl/install&quot;&gt;WSL&lt;/a&gt;">Mac (macOS 13 ou mais novo), Linux ou Windows com <a href="https://learn.microsoft.com/windows/wsl/install">WSL</a></li>
+<li data-en="&lt;a href=&quot;https://claude.com/claude-code&quot;&gt;Claude Code&lt;/a&gt; installed and signed in to your account"><a href="https://claude.com/claude-code">Claude Code</a> instalado e com a sua conta conectada</li>
+<li data-en="Docker, such as &lt;a href=&quot;https://orbstack.dev&quot;&gt;OrbStack&lt;/a&gt; on a Mac or &lt;a href=&quot;https://www.docker.com/products/docker-desktop/&quot;&gt;Docker Desktop&lt;/a&gt;. If you do not have it, Claude helps you install it">Docker, como o <a href="https://orbstack.dev">OrbStack</a> no Mac ou o <a href="https://www.docker.com/products/docker-desktop/">Docker Desktop</a>. Se faltar, o Claude ajuda a instalar</li>
+<li data-en="5 GB of free disk space">5 GB livres no disco</li>
+</ul>
+</section>
+<section>
+<h2 data-en="2. Paste this into Claude Code">2. Cole isto no Claude Code</h2>
+<div class="copia">
+<pre data-en="Install the Agents Yard alpha on my computer following the instructions at https://agentsyard.faglionidev.com/instalar/INSTALAR.txt">Instale o alpha do Agents Yard no meu computador seguindo as instruções de https://agentsyard.faglionidev.com/instalar/INSTALAR.txt</pre>
+<button class="btn" type="button" data-copiar data-en="Copy sentence">Copiar frase</button>
+</div>
+<p class="nota" data-en="The first time takes 3 to 15 minutes, depending on your internet.">A primeira vez leva de 3 a 15 minutos, conforme a internet.</p>
+</section>
+<section>
+<h2 data-en="3. Create your account">3. Crie a sua conta</h2>
+<p data-en="A page opens in your browser for you to choose your name, email and password. It all runs on your computer. To work, the agents use an external AI model, which receives what each task requires.">Uma página abre no navegador para você escolher nome, e-mail e senha. Tudo roda no seu computador. Para trabalhar, os agentes usam um modelo de IA externo, que recebe o que cada tarefa precisa.</p>
+</section>
+<section>
+<h2 data-en="Prefer to do it without AI?">Prefere fazer sem IA?</h2>
+<p data-en="With everything from step 1 ready, run this in the terminal (on Windows, inside WSL):">Com tudo do passo 1 pronto, rode no terminal (no Windows, dentro do WSL):</p>
+<div class="copia claro">
+<pre>curl -fsSL https://agentsyard.faglionidev.com/instalar/instalar.sh -o instalar-agents-yard.sh
+bash instalar-agents-yard.sh</pre>
+<button class="btn" type="button" data-copiar data-en="Copy commands">Copiar comandos</button>
+</div>
+<p class="nota" data-en="The alpha is free to use, including at work. You pay for Claude through your own account. Resale and redistribution are not allowed: see the &lt;a href=&quot;LICENCA.txt&quot;&gt;license&lt;/a&gt; (in Portuguese).">O alpha é gratuito, inclusive no trabalho. O uso do Claude é pago por você, na sua conta. Revenda e redistribuição não são permitidas: veja a <a href="LICENCA.txt">licença</a>.</p>
+</section>
+<p class="sr" role="status" style="position:absolute;clip-path:inset(50%)"></p>
+</main>
+<script>
+const $$ = (s) => [...document.querySelectorAll(s)], botao = document.querySelector('.lang'), aviso = document.querySelector('[role=status]');
+let lang = 'pt';
+for (const el of $$('[data-en]')) el.dataset.pt = el.innerHTML;
+botao.onclick = () => {
+  lang = lang === 'pt' ? 'en' : 'pt';
+  for (const el of $$('[data-en]')) el.innerHTML = el.dataset[lang];
+  document.documentElement.lang = lang === 'en' ? 'en-US' : 'pt-BR';
+  botao.textContent = lang === 'en' ? 'PT' : 'EN';
+  botao.setAttribute('aria-label', lang === 'en' ? 'Ver em português' : 'Read in English');
+};
+for (const b of $$('[data-copiar]')) b.onclick = async () => {
+  const pre = b.parentElement.querySelector('pre');
+  let ok = true;
+  try { await navigator.clipboard.writeText(pre.textContent); }
+  catch { ok = false; getSelection().selectAllChildren(pre); }
+  const texto = ok ? (lang === 'en' ? 'Copied' : 'Copiado') : (lang === 'en' ? 'Selected: copy it now' : 'Selecionado: copie agora');
+  b.textContent = aviso.textContent = texto;
+  setTimeout(() => { b.innerHTML = b.dataset[lang]; }, 2000);
+};
+</script>
+</body>
+</html>
