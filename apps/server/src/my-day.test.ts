@@ -6,6 +6,7 @@ import {
   createToolGateway,
   MemoryJobQueue,
 } from '@agents-yard/engine';
+import { eq } from 'drizzle-orm';
 import { createApp } from './app';
 import { createAuth } from './auth';
 import { createEngineEvents, createMemoryEventBus } from './realtime/events';
@@ -265,6 +266,7 @@ async function world() {
 
   return {
     db,
+    app,
     orgId,
     owner,
     a,
@@ -652,5 +654,121 @@ describe('Meu dia (GUI-28)', () => {
       agent: { id: w.agentA },
     });
     expect(body.deliveries.map((d) => d.id)).not.toContain(fromB);
+  });
+});
+
+describe('decisões de um agente ou tarefa (passo 15 · 08)', () => {
+  const get = async (
+    w: Awaited<ReturnType<typeof world>>,
+    cookie: string,
+    query: string,
+  ) => {
+    const response = await w.app.request(
+      `/api/orgs/${w.orgId}/decisions${query}`,
+      { headers: { cookie } },
+    );
+    return {
+      status: response.status,
+      body: (await response.json()) as {
+        approvals: { id: string }[];
+        questions: { id: string }[];
+      },
+    };
+  };
+
+  it('A3/A11: recorta por tarefa (com netas) e por agente antes do limite', async () => {
+    const w = await world();
+    const base = {
+      agentId: w.agentA,
+      createdByMemberId: w.a.memberId,
+      channelId: w.channelA,
+      status: 'in_progress',
+    };
+    const root = await w.task({ ...base, title: 'raiz' });
+    const child = await w.task({ ...base, title: 'filha' });
+    const grand = await w.task({ ...base, title: 'neta' });
+    const link = (id: string, parentTaskId: string) =>
+      w.db
+        .update(schema.tasks)
+        .set({ parentTaskId, rootTaskId: root })
+        .where(eq(schema.tasks.id, id));
+    await link(child, root);
+    await link(grand, child);
+    const ask = async (taskId: string, title: string) => {
+      const runId = await w.run({
+        agentId: w.agentA,
+        channelId: w.channelA,
+        authorMemberId: w.a.memberId,
+        status: 'waiting_approval',
+        taskId,
+      });
+      return {
+        runId,
+        id: await w.approval({
+          runId,
+          agentId: w.agentA,
+          channelId: w.channelA,
+          title,
+        }),
+      };
+    };
+    const old = await ask(root, 'antiga');
+    // 110 pedidos mais antigos da raiz: passariam do limite global
+    for (let i = 0; i < 110; i++)
+      await w.approval({
+        runId: old.runId,
+        agentId: w.agentA,
+        channelId: w.channelA,
+        title: `antiga ${i}`,
+      });
+    const last = await ask(grand, 'da neta');
+    const questionId = await w.question({
+      runId: last.runId,
+      agentId: w.agentA,
+      channelId: w.channelA,
+      askedMemberId: w.a.memberId,
+      text: 'Posso?',
+    });
+    const ofChild = await get(w, w.a.cookie, `?taskId=${child}`);
+    expect(ofChild.body.approvals.map((x) => x.id)).toEqual([last.id]);
+    expect(ofChild.body.questions.map((x) => x.id)).toEqual([questionId]);
+    const ofAgent = await get(w, w.owner.cookie, `?agentId=${w.agentA}`);
+    expect(ofAgent.body.approvals.map((x) => x.id)).toContain(old.id);
+    expect(
+      (await get(w, w.owner.cookie, `?agentId=${w.agentB}`)).body.approvals,
+    ).toEqual([]);
+  });
+
+  it('A6: quem não pode decidir não vê; consulta inválida e org alheia são recusadas', async () => {
+    const w = await world();
+    const runId = await w.run({
+      agentId: w.agentA,
+      channelId: w.channelA,
+      authorMemberId: w.a.memberId,
+      status: 'waiting_approval',
+    });
+    await w.approval({
+      runId,
+      agentId: w.agentA,
+      channelId: w.channelA,
+      title: 'só o dono',
+      deciderScope: 'owner',
+    });
+    const q = `?agentId=${w.agentA}`;
+    expect((await get(w, w.a.cookie, q)).body.approvals).toEqual([]);
+    expect((await get(w, w.b.cookie, q)).body.approvals).toEqual([]);
+    expect((await get(w, w.owner.cookie, q)).body.approvals).toHaveLength(1);
+    expect((await get(w, w.owner.cookie, '')).status).toBe(400);
+    expect((await get(w, w.outsider.cookie, q)).status).toBeGreaterThanOrEqual(
+      403,
+    );
+    const task = await w.task({
+      agentId: w.agentA,
+      createdByMemberId: w.a.memberId,
+      channelId: w.channelA,
+      status: 'in_progress',
+      title: 'do canal A',
+    });
+    expect((await get(w, w.b.cookie, `?taskId=${task}`)).status).not.toBe(200);
   });
 });

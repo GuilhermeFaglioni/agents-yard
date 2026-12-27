@@ -14,6 +14,8 @@ export const passo15 = {
     attachErrorPdfSize: 'PDF acima de 10 MB',
     attachErrorCount: 'Máximo de 5 por mensagem',
     attachErrorTotal: 'Passa de 15 MB no total',
+    pendingTitle: 'Esperando sua decisão',
+    pendingOpenTask: 'Abrir tarefa',
   },
   'en-US': {
     attachAdd: 'Attach image or PDF',
@@ -29,5 +31,7 @@ export const passo15 = {
     attachErrorPdfSize: 'PDF over 10 MB',
     attachErrorCount: 'At most 5 per message',
     attachErrorTotal: 'Over 15 MB in total',
+    pendingTitle: 'Waiting for your decision',
+    pendingOpenTask: 'Open task',
   },
 };

@@ -159,6 +159,12 @@ export type WhatsappApi = {
     input: { text: string; scheduledAt?: string },
   ): Promise<WhatsappOutboxDTO>;
   outbox(orgId: string, conversationId: string): Promise<WhatsappOutboxDTO[]>;
+  /** Passo 15 · 08: decide o pedido do envio que espera aprovação. */
+  decideApproval(
+    orgId: string,
+    approvalId: string,
+    decision: 'approve' | 'deny',
+  ): Promise<void>;
   cancelOutbox(orgId: string, outboxId: string): Promise<void>;
   agents(orgId: string): Promise<{ id: string; name: string }[]>;
   /** GUI-56: arquivo pela tela (base64), com legenda opcional. */

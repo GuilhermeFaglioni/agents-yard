@@ -11,7 +11,7 @@ import {
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ApprovalDTO } from '../chat/types';
-import { parseMcpApproval } from '../connections/model';
+import { parseMcpApproval, plainConnectorText } from '../connections/model';
 import { parseAddRule } from '../rules/addRule';
 import { oneLine, ruleProblem } from '../rules/text';
 import { Button } from '../ui/Button';
@@ -102,6 +102,10 @@ export function ApprovalCard({
   const mcpReason = mcpElicitation
     ? mcpElicitationReasons[approval.reason ?? '']
     : undefined;
+  // Cancelado antes de a pessoa poder responder: não é prazo vencido.
+  const canceledBySystem =
+    mcpReason !== undefined &&
+    approval.reason !== 'yard_mcp_elicitation_not_received';
   return (
     <section
       className={`ay-card ay-appr ${approval.status}`}
@@ -139,7 +143,7 @@ export function ApprovalCard({
               <p className="ay-card-detail mcp">
                 <small>{t('approvalMcpMessageByConnector')}</small>
                 <br />
-                <span>{approval.detail}</span>
+                <span>{plainConnectorText(approval.detail)}</span>
               </p>
               <dl className="ay-card-context mcp-elicitation-context">
                 <dt>{t('approvalMcpConnector')}</dt>
@@ -154,11 +158,21 @@ export function ApprovalCard({
                 )}
                 {approval.mcpElicitation?.field && (
                   <>
-                    <dt>{t('approvalMcpField')}</dt>
-                    <dd>{approval.mcpElicitation.field.name}</dd>
+                    {!approval.mcpElicitation.field.value && (
+                      <>
+                        <dt>{t('approvalMcpField')}</dt>
+                        <dd>{approval.mcpElicitation.field.name}</dd>
+                      </>
+                    )}
                     {approval.mcpElicitation.field.title && (
                       <>
-                        <dt>{t('approvalMcpFieldTitle')}</dt>
+                        <dt>
+                          {t(
+                            approval.mcpElicitation.field.value
+                              ? 'approvalMcpQuestion'
+                              : 'approvalMcpFieldTitle',
+                          )}
+                        </dt>
                         <dd>{approval.mcpElicitation.field.title}</dd>
                       </>
                     )}
@@ -169,7 +183,13 @@ export function ApprovalCard({
                       </>
                     )}
                     <dt>{t('approvalMcpValueSent')}</dt>
-                    <dd>{t('approvalMcpBooleanYes')}</dd>
+                    <dd>
+                      {t(
+                        approval.mcpElicitation.field.value
+                          ? 'approvalMcpAllowOnce'
+                          : 'approvalMcpBooleanYes',
+                      )}
+                    </dd>
                   </>
                 )}
               </dl>
@@ -363,7 +383,7 @@ export function ApprovalCard({
       ) : (
         <p className="ay-card-result">
           {approval.status === 'expired'
-            ? t('approvalExpired')
+            ? t(canceledBySystem ? 'approvalMcpCanceled' : 'approvalExpired')
             : approval.status === 'approved'
               ? t('approvalApproved')
               : t('approvalDenied')}

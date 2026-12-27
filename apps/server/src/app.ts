@@ -95,7 +95,7 @@ import {
   type ModelRouteDeps,
   registerModelProviderRoutes,
 } from './model-provider-routes';
-import { loadMyDay } from './my-day';
+import { loadDecisions, loadMyDay } from './my-day';
 import { type PushRouteDeps, registerPushRoutes } from './push/routes';
 import type { EventBus, EventReference } from './realtime/events';
 import { registerScreenRoutes, type ScreenRouteDeps } from './screen-routes';
@@ -3917,6 +3917,27 @@ export function createApp({
         'Only organization owners can see the team',
       );
     return c.json(await loadMyDay(db, { orgId, member, scope }));
+  });
+  // Passo 15 · 08: pedidos e perguntas de um agente (DM) ou de uma tarefa (painel).
+  app.get('/api/orgs/:orgId/decisions', async (c) => {
+    const orgId = c.req.param('orgId');
+    const member = await requireOrg(orgId, c.get('session').user.id);
+    const { agentId, taskId } = c.req.query();
+    if (Boolean(agentId) === Boolean(taskId))
+      throw new HttpError(400, 'invalid_query', 'Use agentId or taskId');
+    if (taskId)
+      await requireVisibleTask(
+        orgId,
+        await engine.loadTask(orgId, taskId),
+        member.id,
+      );
+    return c.json(
+      await loadDecisions(db, {
+        orgId,
+        member,
+        of: taskId ? { taskId } : { agentId: agentId as string },
+      }),
+    );
   });
   app.get('/api/orgs/:orgId/agents/:agentId/goals', async (c) => {
     const { orgId, agentId } = c.req.param();

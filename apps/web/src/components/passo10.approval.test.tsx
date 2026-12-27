@@ -1,6 +1,7 @@
 import '../testDom';
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import type { ApprovalDTO } from '../chat/types';
+import { plainConnectorText } from '../connections/model';
 import { Harness, T } from '../testShell';
 import { ApprovalCard } from './ApprovalCard';
 
@@ -256,7 +257,7 @@ describe('A4 · confirmação de elicitation MCP', () => {
       screen.getByText(T('approvalMcpBadge', { server: 'calendar' })),
     ).toBeTruthy();
     expect(screen.getByText(T('approvalMcpMessageByConnector'))).toBeTruthy();
-    const messageNode = screen.getByText(message);
+    const messageNode = screen.getByText(message.replaceAll('**', ''));
     expect(messageNode.tagName).toBe('SPAN');
     expect(messageNode.querySelector('strong, em, script')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: T('deny') }));
@@ -307,6 +308,59 @@ describe('A4 · confirmação de elicitation MCP', () => {
       screen.getByText('Sends confirmation to the connector.'),
     ).toBeTruthy();
     expect(screen.getByText(T('approvalMcpBooleanYes'))).toBeTruthy();
+  });
+
+  it('A12 (R17): mensagem do Google sem marcação, com pergunta e opção enviada', () => {
+    mount(
+      approval({
+        title: 'Google-Agenda',
+        detail:
+          '**[T1 AED2](https://calendar.google.com/calendar/event?eid=abc)**\nSat, Sep 30',
+        toolName: '__yard_internal_mcp_elicitation__',
+        mcpElicitation: {
+          serverName: 'Google-Agenda',
+          field: {
+            name: 'approval_choice',
+            title: 'Allow Agents Yard to use delete_event?',
+            value: 'ALLOW_ONCE',
+          },
+        },
+      }),
+      true,
+    );
+    const node = screen.getByText(/T1 AED2/);
+    expect(node.textContent).toBe('T1 AED2\nSat, Sep 30');
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(
+      screen.getByText('Allow Agents Yard to use delete_event?'),
+    ).toBeTruthy();
+    expect(screen.getByText(T('approvalMcpAllowOnce'))).toBeTruthy();
+    expect(screen.queryByText('approval_choice')).toBeNull();
+    expect(screen.queryByText(T('approvalMcpBooleanYes'))).toBeNull();
+    expect(screen.getByRole('button', { name: T('approve') })).toBeTruthy();
+  });
+
+  it('A12 (R17): só a marcação reconhecida sai do texto', () => {
+    expect(
+      plainConnectorText('**[Revisar](https://example.com/evento(a))** ok'),
+    ).toBe('Revisar ok');
+    expect(plainConnectorText('Padrão: **/*.ics')).toBe('Padrão: **/*.ics');
+  });
+
+  it('A12 (R17): pedido cancelado por formato não diz que expirou', () => {
+    mount(
+      approval({
+        title: 'calendar',
+        detail: 'Choose',
+        toolName: '__yard_internal_mcp_elicitation__',
+        mcpElicitation: { serverName: 'calendar' },
+        status: 'expired',
+        reason: 'yard_mcp_elicitation_schema_unsupported',
+      }),
+      true,
+    );
+    expect(screen.queryByText(new RegExp(T('approvalExpired')))).toBeNull();
+    expect(screen.getByText(T('approvalMcpCanceled'))).toBeTruthy();
   });
 
   it('A4: ferramenta real agents_yard_elicitation não recebe o tratamento de confirmação', () => {

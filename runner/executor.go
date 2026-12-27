@@ -1413,13 +1413,22 @@ func createSandboxSettingsFileModeForTurnAndPrivateDirWithMcp(orgID, agentID str
 		return "", err
 	}
 	path := file.Name()
+	// O denyRead do sandbox só vale para o Bash; Read e Grep obedecem à regra de permissão (`//` = caminho absoluto).
+	if len(extra) > 0 {
+		settings.Permissions = &claudePermissionSettings{}
+		for _, denied := range extra {
+			denied = filepath.Clean(denied)
+			settings.Permissions.Deny = append(settings.Permissions.Deny, "Read(/"+denied+")", "Read(/"+denied+"/**)")
+		}
+	}
 	if hookSecret != "" {
 		secretPaths := []string{path}
 		if resolved, e := filepath.EvalSymlinks(path); e == nil && resolved != path {
 			secretPaths = append(secretPaths, resolved)
 		}
-		// O denyRead do sandbox só vale para o Bash; Read e Grep obedecem à regra de permissão (`//` = caminho absoluto).
-		settings.Permissions = &claudePermissionSettings{}
+		if settings.Permissions == nil {
+			settings.Permissions = &claudePermissionSettings{}
+		}
 		for _, secretPath := range secretPaths {
 			settings.Sandbox.Filesystem.DenyRead = append(settings.Sandbox.Filesystem.DenyRead, secretPath)
 			settings.Permissions.Deny = append(settings.Permissions.Deny, "Read(/"+secretPath+")")

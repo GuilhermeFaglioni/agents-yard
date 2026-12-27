@@ -54,16 +54,16 @@ export function whatsappSendPolicy(input: {
     return { decision: 'deny', code: 'rate_limited' };
   if (conversation.isGroup)
     return { decision: 'ask', code: 'group', risk: 'medium' };
-  if (!input.hasPriorOutgoing)
+  // Automático nesta conversa e para este agente: o dono já liberou o contato, mesmo na primeira resposta.
+  const released =
+    conversation.agentAccess === 'auto' &&
+    conversation.ownerKind === 'agent' &&
+    conversation.ownerAgentId === input.agentId;
+  if (!input.hasPriorOutgoing && !released)
     return { decision: 'ask', code: 'first_contact', risk: 'high' };
   if (isSensitiveWhatsappText(input.text))
     return { decision: 'ask', code: 'sensitive', risk: 'high' };
-  if (
-    conversation.agentAccess !== 'auto' ||
-    conversation.ownerKind !== 'agent' ||
-    conversation.ownerAgentId !== input.agentId
-  )
-    return { decision: 'ask', code: 'approval', risk: 'medium' };
+  if (!released) return { decision: 'ask', code: 'approval', risk: 'medium' };
   return { decision: 'allow' };
 }
 

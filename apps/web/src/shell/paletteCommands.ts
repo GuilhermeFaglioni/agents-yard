@@ -52,7 +52,11 @@ export function paletteCommands({
         }),
         href: a.workflow
           ? `/workflows/${a.workflow.id}`
-          : `/channels/${a.channelId}`,
+          : a.channelId
+            ? `/channels/${a.channelId}`
+            : a.taskId
+              ? `/tasks?task=${a.taskId}`
+              : '/my-day',
       }),
     ),
     ...(isOwner

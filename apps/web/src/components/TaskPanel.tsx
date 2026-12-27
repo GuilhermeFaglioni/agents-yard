@@ -45,6 +45,7 @@ import { Tag, type TagTone } from '../ui/Tag';
 import { AssigneeAvatar } from './Assignee';
 import { DueTag } from './DueTag';
 import { Markdown } from './Markdown';
+import { PendingDecisions } from './PendingDecisions';
 import { ScreenPanel } from './ScreenPanel';
 import { SentLabel } from './StepsList';
 import { TaskActivity } from './TaskActivity';
@@ -687,9 +688,18 @@ export function TaskPanel({
     detail.data.messages,
     detail.data.runs,
   );
+  const pending = (
+    <PendingDecisions
+      api={api}
+      orgId={orgId}
+      isOwner={isOwner}
+      of={{ taskId: task.id }}
+    />
+  );
   if (view === 'activity')
     return (
       <>
+        {pending}
         <TaskActivity
           api={api}
           orgId={orgId}
@@ -762,6 +772,7 @@ export function TaskPanel({
     (task.assignee.kind === 'agent' ? task.assignee.name : '');
   return (
     <>
+      {pending}
       {realtime && (
         <TaskScreen
           api={api}

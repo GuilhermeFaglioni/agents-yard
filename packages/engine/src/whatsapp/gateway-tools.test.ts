@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { newId, schema } from '@agents-yard/db';
 import { eq } from 'drizzle-orm';
-import { createToolGateway } from '../gateway/gateway';
+import { approvalDeliveryLine, createToolGateway } from '../gateway/gateway';
 import { createEngineFixture } from '../test-utils';
 import { updateWhatsappConversationSettings } from './outbox';
 import { applyWhatsappEvents, listWhatsappConversations } from './store';
@@ -116,7 +116,7 @@ describe('ferramentas do WhatsApp', () => {
     await updateWhatsappConversationSettings(s.db, s.orgId, s.conversationId, {
       ownerKind: 'agent',
       ownerAgentId: s.yardieId,
-      agentAccess: 'auto',
+      agentAccess: 'approval',
     });
     const result = await s.gateway.call(s.ctx, {
       name: 'mcp__yard__whatsapp_send_text',
@@ -137,6 +137,91 @@ describe('ferramentas do WhatsApp', () => {
     expect(s.published).toContainEqual(
       expect.objectContaining({ type: 'approval.updated' }),
     );
+  });
+
+  it('A11: repetir o envio na mesma execução não duplica nem pede de novo', async () => {
+    const s = await setup();
+    await updateWhatsappConversationSettings(s.db, s.orgId, s.conversationId, {
+      ownerKind: 'agent',
+      ownerAgentId: s.yardieId,
+      agentAccess: 'approval',
+    });
+    const send = (text: string) =>
+      s.gateway.call(s.ctx, {
+        name: 'whatsapp_send_text',
+        input: { conversationId: s.conversationId, text },
+      });
+    await send('Oi!');
+    await s.db.update(schema.approvals).set({ status: 'approved' });
+    await s.db.update(schema.whatsappOutbox).set({ status: 'sent' });
+    const again = await send('Oi!');
+    expect(again).toMatchObject({ isError: false });
+    expect(again.content).toContain('Não envie de novo');
+    expect(await outbox(s)).toHaveLength(1);
+    expect(await s.db.select().from(schema.approvals)).toHaveLength(1);
+    // negado ou com falha não conta como enviado; texto novo segue a regra normal
+    await send('Outra coisa');
+    expect(await outbox(s)).toHaveLength(2);
+    await s.db.update(schema.whatsappOutbox).set({ status: 'canceled' });
+    await s.db.update(schema.approvals).set({ status: 'denied' });
+    await send('Oi!');
+    expect(await outbox(s)).toHaveLength(3);
+  });
+
+  it('A11: chamadas simultâneas iguais geram um envio só', async () => {
+    const s = await setup();
+    await updateWhatsappConversationSettings(s.db, s.orgId, s.conversationId, {
+      ownerKind: 'agent',
+      ownerAgentId: s.yardieId,
+      agentAccess: 'auto',
+    });
+    const call = () =>
+      s.gateway.call(s.ctx, {
+        name: 'whatsapp_send_text',
+        input: { conversationId: s.conversationId, text: 'Oi!' },
+      });
+    await Promise.all([call(), call(), call()]);
+    // primeiro contato no automático: sai direto, sem pedido, uma vez
+    expect((await outbox(s)).map((r) => r.status)).toEqual(['scheduled']);
+    expect(await s.db.select().from(schema.approvals)).toEqual([]);
+  });
+
+  it('A11: a retomada avisa que o envio aprovado já é da fila', () => {
+    const row = {
+      toolName: 'whatsapp_send_text',
+      status: 'approved',
+      title: 'Enviar WhatsApp para Ana',
+      validity: null,
+    };
+    const line = approvalDeliveryLine(row as never, 'Dono');
+    expect(line).toContain('Não envie de novo');
+    expect(line).not.toContain('Pode executar agora');
+    expect(
+      approvalDeliveryLine({ ...row, status: 'denied' } as never, 'Dono'),
+    ).toContain('Negado por Dono');
+  });
+
+  it('passo 15 · 08 A9: o aviso da aprovação só sai com o envio já na fila', async () => {
+    const s = await setup();
+    await updateWhatsappConversationSettings(s.db, s.orgId, s.conversationId, {
+      agentAccess: 'approval',
+    });
+    const queued: number[] = [];
+    const gateway = createToolGateway({
+      db: s.db,
+      queue: s.queue,
+      events: {
+        publish: async (e) => {
+          if (e.type === 'approval.updated')
+            queued.push((await outbox(s)).length);
+        },
+      },
+    });
+    await gateway.call(s.ctx, {
+      name: 'whatsapp_send_text',
+      input: { conversationId: s.conversationId, text: 'Oi!' },
+    });
+    expect(queued).toEqual([1]);
   });
 
   it('A4: conversa do agente, acesso automático e contato conhecido: envia direto', async () => {

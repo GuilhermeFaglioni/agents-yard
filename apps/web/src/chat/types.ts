@@ -305,7 +305,8 @@ export type ApprovalDTO = {
   id: string;
   runId: string;
   agentId: string;
-  channelId: string;
+  /** Nulo em tarefa sem canal (ex.: resposta no WhatsApp). */
+  channelId: string | null;
   title: string;
   detail: string;
   /** Passo 9: ferramenta que pediu a aprovação (`add_rule` ganha cartão próprio); opcional. */
@@ -317,7 +318,13 @@ export type ApprovalDTO = {
     | {
         serverName: string;
         toolName?: string;
-        field?: { name: string; title?: string; description?: string };
+        /** `value`: opção enviada ao aprovar; ausente em campo sim/não. */
+        field?: {
+          name: string;
+          title?: string;
+          description?: string;
+          value?: 'ALLOW_ONCE';
+        };
       }
     | undefined;
   /** Passo 10: só o dono decide aprovações de desktop; `validity` é a escolha da pessoa. */
@@ -393,6 +400,12 @@ export type MyDayApproval = ApprovalDTO & {
   taskId: string | null;
   agent: MyDayAgent;
 };
+/** Passo 15 · 08: `GET /decisions` (pedidos e perguntas de um agente ou de uma tarefa). */
+export type DecisionsDTO = {
+  approvals: MyDayApproval[];
+  questions: Extract<MyDayBlocked, { kind: 'question' }>[];
+};
+export type DecisionsOf = { agentId: string } | { taskId: string };
 export type MyDayDelivery = {
   id: string;
   title: string;

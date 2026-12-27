@@ -1000,3 +1000,45 @@ publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa
 - Verificação: regressão do runner, gateway e web ficou vermelha antes da correção e passou depois. Engine 653/0; servidor 377/0; `bun run typecheck` passou; `go vet ./...` e `go test ./...` passaram. Biome nos arquivos tocados passou com 0 erros e 6 avisos antigos em linhas não alteradas.
 - Web completo: 1451 passaram e o teste já existente “editor em canvas · A8” falhou em três execuções completas (inclusive com timeout maior); o arquivo isolado passou 5/5. A causa aparenta ser contenção/tempo do teste de canvas, que não foi alterado nesta fatia.
 - Claude real + MCPs falsos, `claude-haiku-5-5`, sem agenda real: stdio/accept, stdio/decline, HTTP/accept, HTTP/decline passaram. O MCP falso registrou os quatro pedidos e as quatro respostas; a permissão normal também passou. Não foram testados OAuth real, Google Calendar real, espera real de 230 s nem interação com navegador; a UI foi coberta por teste de componente.
+
+## Passo 15 · fatia 08 — decisões do agente visíveis (27/12/2026)
+
+- Relato do dono: o agente que cuida de uma conversa do WhatsApp ficava "aguardando aprovação" e o cartão não aparecia.
+  Causa: a resposta roda numa tarefa sem canal, e só "Meu dia" mostrava pedidos sem canal. Spec
+  `specs/passo-15/08-decisoes-visiveis.md`.
+- Feito: `PendingDecisions` (pedidos e perguntas) na DM do agente e no painel da tarefa; Aprovar/Negar na fila da
+  conversa do WhatsApp, no lugar de Cancelar, com o texto inteiro; arquivo pendente aparece nessa fila;
+  `GET /approvals/pending` e a paleta incluem pedidos sem canal.
+- A fonte é `GET /decisions?agentId=|taskId=` (`my-day.ts`), sob a chave do "Meu dia", revalidada em tempo real. Nada muda em quem pode decidir.
+- Duas revisões independentes. Da segunda, sem correção: descendentes de outra visibilidade só chegam a quem já pode
+  decidir (o dono já as vê no "Meu dia" do time). Limites aceitos: aprovação gravada sem envio se o banco falhar entre as
+  duas gravações (já era assim); dono fora do canal privado da tarefa só vê o pedido de WhatsApp ao reabrir a tela; mais de
+  50 pedidos do mesmo agente cortam a lista; a paleta de membro comum não lista pedidos decidíveis só por ver a tarefa.
+- Não conferido no navegador nem com WhatsApp real.
+
+## WhatsApp: automático e envio repetido (27/12/2026)
+
+- Relato do dono: no automático o agente pedia permissão a cada mensagem e a resposta saiu duas vezes. Causas: a regra de
+  primeiro contato valia no automático enquanto nada tivesse saído; e a retomada dizia "Pode executar agora", embora a
+  fila já enviasse o texto aprovado.
+- Agora a conversa automática do próprio agente não pede no primeiro contato (assunto sensível e grupo continuam
+  pedindo), a retomada manda não reenviar e repetir o mesmo envio na mesma execução não cria outro. Spec
+  `specs/whatsapp/02-envio-e-agente.md` (R10, A10, A11).
+- Uma resposta por vez por conversa (R8, A12): mensagem nova adia enquanto o agente trabalha e substitui a resposta que
+  espera aprovação (`cancelTask` no ciclo do WhatsApp). Chamadas do WhatsApp da mesma execução rodam em fila no gateway.
+- Limites que já existiam e ficam: se o provedor aceitar e a gravação local falhar, o envio aparece como falho e pode ser
+  repetido; dois arquivos com mesmo nome e legenda na mesma execução disputam a mesma aprovação.
+
+## Confirmação do Google Agenda e leitura de segredos (27/12/2026)
+
+- Relato do dono: o cartão da exclusão nascia "expirado". Causa: o Google Workspace pede uma escolha
+  (`approval_choice` com `ALLOW_ONCE`/`DENY_ONCE`, às vezes `ALLOW_*_ALWAYS`) e o gateway só aceitava sim/não.
+  `specs/passo-15/07-confirmacao-mcp.md` R16, R17, A11, A12. Aprovar envia sempre `ALLOW_ONCE`; "permitir sempre" não é
+  oferecido.
+- Claude Code real (`claude-haiku-5-5`) com MCP falso no formato publicado: o esquema chega inteiro ao hook e o aceite com
+  `ALLOW_ONCE` volta ao servidor. Conta real do Google não testada.
+- `RUNNER_DENY_READ` agora também vira `permissions.deny` (`Read(//pasta)` e `Read(//pasta/**)`): Read e Grep não obedecem
+  ao `denyRead` do sandbox. Provado com o Claude Code real para Read, Grep e Glob,
+  e uma pasta vizinha continua legível.
+- Uma revisão independente; os achados sobre rótulo do conector, esquema contraditório e limpeza de Markdown foram
+  corrigidos e conferidos por testes, sem nova revisão.

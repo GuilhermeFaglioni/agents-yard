@@ -1647,6 +1647,9 @@ func TestSandboxDeniesConfiguredPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	var settings struct {
+		Permissions struct {
+			Deny []string `json:"deny"`
+		} `json:"permissions"`
 		Sandbox struct {
 			Filesystem struct {
 				DenyRead []string `json:"denyRead"`
@@ -1659,6 +1662,12 @@ func TestSandboxDeniesConfiguredPaths(t *testing.T) {
 	for _, want := range []string{link, resolved, "/ainda/nao/existe"} {
 		if !slices.Contains(settings.Sandbox.Filesystem.DenyRead, want) {
 			t.Errorf("denyRead sem %q: %v", want, settings.Sandbox.Filesystem.DenyRead)
+		}
+		// Read e Grep não obedecem ao denyRead do sandbox.
+		for _, rule := range []string{"Read(/" + want + ")", "Read(/" + want + "/**)"} {
+			if !slices.Contains(settings.Permissions.Deny, rule) {
+				t.Errorf("permissions.deny sem %q: %v", rule, settings.Permissions.Deny)
+			}
 		}
 	}
 	for _, invalid := range []string{"relativo/config", "/com/*/glob"} {

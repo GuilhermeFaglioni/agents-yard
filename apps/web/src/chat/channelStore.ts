@@ -39,7 +39,7 @@ export type ChannelStoreArgs = {
   clock?: Clock;
 };
 
-const eventChannelId = (e: ChannelEvent): string =>
+const eventChannelId = (e: ChannelEvent): string | null =>
   e.type === 'message.created'
     ? e.message.channelId
     : e.type === 'run.updated'

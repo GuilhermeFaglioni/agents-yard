@@ -316,6 +316,19 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Passo 15 · 08: quem aprova lê o texto inteiro antes. */
+.wa-outbox li[data-status="pending_approval"] .wa-outbox-body {
+  max-height: 30vh;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wa-outbox-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ay-space-2);
+}
 .wa-composer {
   display: grid;
   gap: var(--ay-space-2);

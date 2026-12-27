@@ -100,7 +100,13 @@ export type ApprovalDTO = {
   mcpElicitation?: {
     serverName: string;
     toolName?: string;
-    field?: { name: string; title?: string; description?: string };
+    field?: {
+      name: string;
+      title?: string;
+      description?: string;
+      /** Opção enviada ao aprovar; ausente em campo sim/não. */
+      value?: 'ALLOW_ONCE';
+    };
   };
   status: ApprovalStatus;
   decidedBy: { id: string; name: string } | null;
@@ -1252,7 +1258,8 @@ export async function approvalToolFields(
       return { toolName: row.toolName };
     const rawField = asRecord(data.field);
     const fieldName = strictText(rawField.name, 100);
-    const fieldTitle = strictText(rawField.title, 120);
+    const fieldTitle = strictText(rawField.title, 300);
+    const fieldValue = rawField.value === ALLOW_ONCE;
     const fieldDescription = strictText(rawField.description, 300);
     const rawToolName = strictText(data.toolName, 200);
     const mcpElicitation: NonNullable<ApprovalDTO['mcpElicitation']> = {
@@ -1264,6 +1271,7 @@ export async function approvalToolFields(
               name: fieldName,
               ...(fieldTitle ? { title: fieldTitle } : {}),
               ...(fieldDescription ? { description: fieldDescription } : {}),
+              ...(fieldValue ? { value: ALLOW_ONCE } : {}),
             },
           }
         : {}),
@@ -1363,6 +1371,9 @@ export function approvalDeliveryLine(
     const label = VALIDITY_LABEL[row.validity ?? ''] ?? row.validity ?? '';
     return `Aprovado por ${person}: sessão de desktop por ${label}${opts.until ? ` (válida até ${opts.until})` : ''}. Use as ferramentas desktop_*.`;
   }
+  // Quem envia o que foi aprovado é a fila do WhatsApp, não o agente.
+  if (row.status === 'approved' && row.toolName === 'whatsapp_send_text')
+    return `Aprovado por ${person}: ${row.title}. O sistema já está enviando essa mensagem. Não envie de novo; siga com o que falta ou conclua.`;
   return row.status === 'approved'
     ? `Aprovado por ${person}: ${row.title}. Pode executar agora.`
     : row.status === 'denied'
@@ -1396,11 +1407,76 @@ function mcpElicitationToolSuffix(serverName: string, value: unknown) {
   return strictText(name.slice(prefix.length), 200);
 }
 
+/** Texto do conector com as quebras de linha dele; vazio ou acima do limite vira ''. */
+function connectorMessage(value: unknown, max: number) {
+  if (typeof value !== 'string') return '';
+  const cleaned = value
+    .split(/\r\n?|\n/)
+    .map((line) => line.replace(CONTROL_OR_FORMAT, '').trimEnd())
+    .join('\n')
+    .trim();
+  return Array.from(cleaned).length > max ? '' : cleaned;
+}
+
+/** Anotações de esquema que não mudam a resposta (R16). */
+const SCHEMA_NOTES = [
+  '$schema',
+  '$id',
+  '$comment',
+  'additionalProperties',
+  'default',
+];
+
+const ALLOW_ONCE = 'ALLOW_ONCE';
+
+/**
+ * Escolha com ALLOW_ONCE (formato do Google Workspace), em `enum` ou em `oneOf`, nunca nos dois. As opções permanentes
+ * nunca são enviadas, e os rótulos do conector não chegam ao cartão: poderiam dizer o contrário do valor.
+ */
+function offersAllowOnce(field: Record<string, unknown>): boolean {
+  if (field.type !== 'string') return false;
+  let values: unknown[];
+  if (Array.isArray(field.enum) && field.oneOf === undefined) {
+    if (
+      field.enumNames !== undefined &&
+      (!Array.isArray(field.enumNames) ||
+        field.enumNames.length !== field.enum.length)
+    )
+      return false;
+    values = field.enum;
+  } else if (
+    Array.isArray(field.oneOf) &&
+    field.enum === undefined &&
+    field.enumNames === undefined
+  ) {
+    const options = field.oneOf.map(asRecord);
+    if (
+      options.some((option) =>
+        Object.keys(option).some(
+          (key) => !['const', 'title', 'description'].includes(key),
+        ),
+      )
+    )
+      return false;
+    values = options.map((option) => option.const);
+  } else return false;
+  return (
+    values.every((value) => typeof value === 'string') &&
+    new Set(values).size === values.length &&
+    values.includes(ALLOW_ONCE)
+  );
+}
+
 function parseMcpElicitationForm(value: unknown):
   | {
       ok: true;
       content: Record<string, unknown>;
-      field?: { name: string; title?: string; description?: string };
+      field?: {
+        name: string;
+        title?: string;
+        description?: string;
+        value?: 'ALLOW_ONCE';
+      };
     }
   | { ok: false; reason: string } {
   let requested = value;
@@ -1439,9 +1515,14 @@ function parseMcpElicitationForm(value: unknown):
   if (
     Object.keys(schema).some(
       (key) =>
-        !['type', 'properties', 'required', 'title', 'description'].includes(
-          key,
-        ),
+        ![
+          'type',
+          'properties',
+          'required',
+          'title',
+          'description',
+          ...SCHEMA_NOTES,
+        ].includes(key),
     ) ||
     schema.type !== 'object' ||
     !schemaTitle.ok ||
@@ -1483,14 +1564,22 @@ function parseMcpElicitationForm(value: unknown):
   )
     return { ok: false, reason: MCP_ELICITATION_REASONS.unsupportedSchema };
   const fieldSchema = rawFieldSchema as Record<string, unknown>;
-  const fieldTitle = normalizedText(fieldSchema.title, 120);
+  const fieldTitle = normalizedText(fieldSchema.title, 300);
   const fieldDescription = normalizedText(fieldSchema.description, 300);
+  const allowOnce = offersAllowOnce(fieldSchema);
   if (
-    fieldSchema.type !== 'boolean' ||
+    (fieldSchema.type !== 'boolean' && !allowOnce) ||
     !fieldTitle.ok ||
     !fieldDescription.ok ||
     Object.keys(fieldSchema).some(
-      (key) => !['type', 'title', 'description'].includes(key),
+      (key) =>
+        ![
+          'type',
+          'title',
+          'description',
+          ...SCHEMA_NOTES,
+          ...(allowOnce ? ['enum', 'enumNames', 'oneOf'] : []),
+        ].includes(key),
     ) ||
     (required !== undefined &&
       !(
@@ -1504,11 +1593,12 @@ function parseMcpElicitationForm(value: unknown):
   const displayDescription = fieldDescription.value ?? schemaDescription.value;
   return {
     ok: true,
-    content: { [field]: true },
+    content: { [field]: allowOnce ? ALLOW_ONCE : true },
     field: {
       name: field,
       ...(displayTitle ? { title: displayTitle } : {}),
       ...(displayDescription ? { description: displayDescription } : {}),
+      ...(allowOnce ? { value: ALLOW_ONCE } : {}),
     },
   };
 }
@@ -2124,7 +2214,7 @@ export function createToolGateway(deps: {
   ) {
     const input = asRecord(rawInput);
     const serverName = strictText(input.mcp_server_name, 100);
-    const message = strictText(input.message, 2_000);
+    const message = connectorMessage(input.message, 2_000);
     const elicitationId = validHookId(input.elicitation_id);
     const toolUseId = validHookId(input.tool_use_id);
     const toolName = mcpElicitationToolSuffix(serverName, input.mcp_tool_name);
@@ -4732,7 +4822,27 @@ export function createToolGateway(deps: {
   }
 
   /** WhatsApp (GUI-54, R9 e R10): a política decide; a aprovação usa o cartão de sempre. */
+  const whatsappTurns = new Map<string, Promise<unknown>>();
+  /** Uma chamada por vez em cada execução: a checagem de envio repetido precisa ver a anterior na fila. */
   async function callWhatsappTool(
+    ctx: TurnCtx,
+    name: WhatsappToolName,
+    input: unknown,
+  ) {
+    const before = whatsappTurns.get(ctx.runId) ?? Promise.resolve();
+    const mine = before
+      .catch(() => {})
+      .then(() => runWhatsappCall(ctx, name, input));
+    whatsappTurns.set(ctx.runId, mine);
+    try {
+      return await mine;
+    } finally {
+      if (whatsappTurns.get(ctx.runId) === mine)
+        whatsappTurns.delete(ctx.runId);
+    }
+  }
+
+  async function runWhatsappCall(
     ctx: TurnCtx,
     name: WhatsappToolName,
     input: unknown,
@@ -4755,20 +4865,35 @@ export function createToolGateway(deps: {
         content: 'A execução não permite usar o WhatsApp.',
         isError: true,
       };
-    return runWhatsappTool(db, ctx, name, input, {
+    let announce: (() => Promise<void>) | undefined;
+    const outcome = runWhatsappTool(db, ctx, name, input, {
       ownerAsked: await ownerAskedRun(ctx),
       ...(deps.whatsappLimits ? { limits: deps.whatsappLimits } : {}),
       now: clock(),
-      requestApproval: (request) => createWhatsappApproval(ctx, request),
+      requestApproval: async (request) => {
+        const created = await createWhatsappApproval(ctx, request);
+        if ('content' in created) return created;
+        announce = created.announce;
+        return { approvalId: created.approvalId };
+      },
       search: (query) =>
         searchWhatsappMessages(db, embedder, { orgId: ctx.orgId, ...query }),
     });
+    try {
+      return await outcome;
+    } finally {
+      // Passo 15 · 08: só avisa com o envio já na fila; antes, a tela aberta relia uma fila vazia.
+      await announce?.();
+    }
   }
 
   async function createWhatsappApproval(
     ctx: TurnCtx,
     request: WhatsappApprovalRequest,
-  ): Promise<{ approvalId: string } | { content: string; isError: boolean }> {
+  ): Promise<
+    | { approvalId: string; announce: () => Promise<void> }
+    | { content: string; isError: boolean }
+  > {
     const title =
       `Enviar WhatsApp para ${request.conversation.title ?? request.conversation.jid.split('@')[0]}`.slice(
         0,
@@ -4848,14 +4973,18 @@ export function createToolGateway(deps: {
         isError: true,
       };
     const approval = await approvalDTO(db, outcome.approval);
-    await events.publish({
-      type: 'approval.updated',
-      orgId: ctx.orgId,
-      channelId: ctx.channelId,
-      taskId: approval.taskId,
-      approval,
-    });
-    return { approvalId: outcome.approval.id };
+    return {
+      approvalId: outcome.approval.id,
+      announce: async () => {
+        await events.publish({
+          type: 'approval.updated',
+          orgId: ctx.orgId,
+          channelId: ctx.channelId,
+          taskId: approval.taskId,
+          approval,
+        });
+      },
+    };
   }
 
   async function callRecall(ctx: TurnCtx, input: unknown) {
