@@ -34,10 +34,13 @@ Levar a confirmação síncrona do MCP à conversa do Agents Yard e devolver ao 
 - **R7.** O runner cria um segredo aleatório novo por turno e o inclui somente no `input` fixo dos hooks `Elicitation` e `PostToolUse`. Antes de encaminhar a chamada `mcp.call`, valida o segredo em tempo constante e remove o campo. Chamadas de modelo aos nomes reservados, ou hooks sem o segredo, são recusadas. O segredo não aparece em logs, eventos, banco, prompt nem nos argumentos públicos da ferramenta. O arquivo de settings permanece inacessível às ferramentas `Read` e `Bash` dentro do sandbox.
 - **R8.** A elicitation usa um tipo interno de aprovação diferente de qualquer nome de ferramenta MCP (`__yard_internal_mcp_elicitation__`). Gravação, consumo, política, retomada e tela verificam igualdade exata com esse tipo; não inferem o tipo por sufixo de ferramenta real. A mudança não exige migração.
 - **R9.** O cartão separa dados fixos do texto externo e identifica o conector, a ferramenta em execução quando conhecida com certeza, e que a mensagem foi escrita pelo conector. Para formulário booleano, mostra o nome do campo e o valor que será enviado (`sim`). Título e descrição do campo são texto simples, limitados e tratados como não confiáveis. A tela mantém PT-BR e EN-US e segue `docs/design/README.md`, `docs/design/instrucoes-agente-principal.md`, `docs/design/wireframes/05-estados-chat.html` e `design/design-system.md`.
-- **R10.** O aviso `PostToolUse` correlaciona o resultado da elicitation com a chamada quando o hook fornecer identificador. Se não houver identificador correlacionável, consome o resultado de modo atômico. Se houver mais de um resultado candidato, devolve aviso neutro que não atribui recusa à pessoa.
+- **R10.** O aviso `PostToolUse` correlaciona o resultado da elicitation com a chamada quando o hook fornecer identificador. Sem identificador, o aviso é condicional (“só se este resultado disser que a confirmação foi recusada ou cancelada…”) e não é consumido, porque outra chamada do mesmo conector pode terminar antes. Com desfechos diferentes, devolve aviso neutro que não atribui recusa à pessoa.
 - **R11.** Compatibilidade entre runner e servidor antigo/novo nunca aceita sem decisão humana. O protocolo não muda de versão nem de esquema. O runner novo exige seu segredo local nos hooks e o servidor continua exigindo um cartão explícito; nomes reservados sem segredo são recusados. Nenhum caminho de fallback converte ausência de confirmação em `accept`.
 - **R12.** O prazo de confirmação é 230 s no gateway, 240 s no hub, 245 s no hook e 300 s no runner. Só o `mcp.call` autenticado da elicitation recebe o prazo ampliado; chamadas comuns permanecem em 30 s. O timeout de inatividade do turno precisa ser maior que 245 s; seu padrão atual é 10 min. Fim de turno, cancelamento e queda do runner cancelam a espera e expiram atomicamente o cartão ainda pendente.
 - **R13.** Decisão humana e expiração disputam uma transição condicional única no banco. Só a transição vencedora de `pending` pode ser observada como decisão. Um cartão `approved` só causa retorno `accept` enquanto a chamada autenticada continua ativa; perda de conexão entre a persistência e a entrega pelo WebSocket pode impedir a entrega, e essa é a limitação residual documentada.
+
+- **R14.** O servidor reconhece o hook autenticado pelo id do quadro `mcp.call` (`hook:<turno>-<n>`), montado pelo runner só depois de conferir o segredo. O agente não controla esse id, então um runner antigo não consegue autenticar um pedido forjado. O conteúdo da chamada nunca serve de prova.
+- **R15.** O cartão só pode ser decidido enquanto a chamada que o criou espera a resposta neste processo do servidor. Fim do turno, queda do runner e reinício do servidor invalidam o cartão na hora: a decisão seguinte é recusada e ele expira.
 
 ## Critérios de aceite
 
@@ -48,8 +51,10 @@ Levar a confirmação síncrona do MCP à conversa do Agents Yard e devolver ao 
 - **A5 (R1–R5, R7, R11, R12):** com Claude Code real (`claude -p`, `claude-haiku-5-5`) e MCPs falsos stdio e HTTP, comprovar aceitar e negar, com pelo menos uma decisão após 45 s; uma tentativa do modelo de chamar `yard.permission` com nome reservado é recusada. Encerrar todos os processos iniciados.
 - **A6 (R1, R11):** `packages/protocol/schema/frames.schema.json` e a versão do protocolo ficam sem mudança. Teste cobre runner novo com servidor antigo e runner antigo com servidor novo e comprova que nenhum dos caminhos retorna `accept` sem decisão humana.
 - **A7 (R7):** teste do runner comprova segredo aleatório distinto por turno, presente apenas no input fixo dos hooks, comparado em tempo constante, removido antes do envio, recusando ausência/erro; teste do sandbox comprova que `Read` e `Bash` não conseguem ler o arquivo de settings nem o segredo. Busca/teste comprova ausência do segredo em logs, eventos e banco.
-- **A8 (R10):** teste do gateway comprova correlação por id quando disponível, consumo atômico sem id, e aviso neutro quando há resultados concorrentes sem correlação. Teste com hooks simultâneos não atribui recusa errada.
+- **A8 (R10):** teste do gateway comprova correlação por id quando disponível, aviso condicional sem id, e aviso neutro quando há desfechos diferentes sem correlação. Teste com hooks simultâneos não atribui recusa errada.
 - **A9 (R12):** teste de integração atravessa hub e gateway com relógio falso: uma chamada comum expira em 30 s; uma elicitation autenticada continua pendente após 30 s e recebe a decisão humana aos 45 s; seus prazos internos mantêm a ordem 230 < 240 < 245 < 300 s sem o timeout de inatividade do turno encerrá-la.
+
+- **A10 (R15):** teste do gateway comprova que, com a execução ainda `running`, aprovar depois da queda ou do reinício é recusado e o cartão expira; teste do hub comprova que a queda do runner encerra a chamada.
 
 ## Interfaces e pontos de teste
 
@@ -60,6 +65,8 @@ Levar a confirmação síncrona do MCP à conversa do Agents Yard e devolver ao 
 - Integração do timeout: `apps/server/src/machines/hub.test.ts`, usando o hub real com gateway e timers falsos.
 
 ## Decisões
+
+- Um MCP em stdio roda como processo local do mesmo usuário e pode ler o arquivo de settings, como qualquer arquivo desse usuário. Risco aceito: é um programa que o dono instalou, o máximo que consegue é pôr o nome de outro conector num cartão, e nada é aceito sem a pessoa.
 
 - A solicitação MCP recebe um segundo cartão mesmo quando a política de ferramentas já liberou a chamada. Elicitation é uma pergunta do servidor sobre aquela ação e não pode ser inferida da permissão geral para usar o MCP.
 - O suporte inicial cobre apenas confirmação vazia ou booleana, que o cartão atual representa sem formulário novo. Outros campos e modo URL são cancelados com explicação.
