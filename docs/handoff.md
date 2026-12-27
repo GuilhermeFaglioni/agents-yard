@@ -1038,4 +1038,7 @@ publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa
 - Claude Code real (`claude-haiku-5-5`) com MCP falso no formato publicado: o esquema chega inteiro ao hook e o aceite com
   `ALLOW_ONCE` volta ao servidor. Conta real do Google não testada.
 - `RUNNER_DENY_READ` agora também vira `permissions.deny` (`Read(//pasta)` e `Read(//pasta/**)`): Read e Grep não obedecem
-  ao `denyRead` do sandbox. Provado para Read com o Claude Code real.
+  ao `denyRead` do sandbox. Provado com o Claude Code real para Read, Grep e Glob,
+  e uma pasta vizinha continua legível.
+- Uma revisão independente; os achados sobre rótulo do conector, esquema contraditório e limpeza de Markdown foram
+  corrigidos e conferidos por testes, sem nova revisão.

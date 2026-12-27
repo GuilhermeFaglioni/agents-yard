@@ -195,6 +195,7 @@ export const passo8 = {
     approvalMcpCanceled:
       'Pedido cancelado pelo sistema antes de você poder responder.',
     approvalMcpBooleanYes: 'Sim',
+    approvalMcpAllowOnce: 'Permitir uma vez',
     approvalMcpElicitationDetails:
       'Confirmação separada solicitada pelo servidor MCP; confiar no conector não aprova este pedido.',
     approvalMcpUrlUnsupported:
@@ -451,6 +452,7 @@ export const passo8 = {
     approvalMcpCanceled:
       'Request canceled by the system before you could answer.',
     approvalMcpBooleanYes: 'Yes',
+    approvalMcpAllowOnce: 'Allow once',
     approvalMcpElicitationDetails:
       'This is a separate confirmation requested by the MCP server. Trusting the connector does not approve it.',
     approvalMcpUrlUnsupported:

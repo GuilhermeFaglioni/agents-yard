@@ -312,7 +312,7 @@ for (const [name, schemaText, decision, expected] of [
           field: {
             name: 'approval_choice',
             title: 'Allow Agents Yard to use delete_event?',
-            value: 'Allow once',
+            value: 'ALLOW_ONCE',
           },
         },
       });
@@ -332,7 +332,25 @@ for (const [name, schemaText, decision, expected] of [
     }
   });
 
+const rawChoice = (field: Record<string, unknown>) =>
+  JSON.stringify({
+    type: 'object',
+    properties: { approval_choice: { type: 'string', ...field } },
+  });
 for (const [name, requested] of [
+  [
+    'enum e oneOf juntos',
+    rawChoice({ enum: ['ALLOW_ONCE'], oneOf: [{ const: 'DENY_ONCE' }] }),
+  ],
+  ['repetida', rawChoice({ enum: ['ALLOW_ONCE', 'ALLOW_ONCE'] })],
+  [
+    'rótulos em número diferente',
+    rawChoice({ enum: ['ALLOW_ONCE', 'DENY_ONCE'], enumNames: ['Deny'] }),
+  ],
+  [
+    'restrição desconhecida',
+    rawChoice({ oneOf: [{ const: 'ALLOW_ONCE', not: {} }] }),
+  ],
   ['só opções permanentes', googleChoice([ALWAYS, DENY])],
   [
     'opções desconhecidas',
@@ -342,7 +360,7 @@ for (const [name, requested] of [
     ]),
   ],
 ] as const)
-  it(`A11 (R16): lista sem ALLOW_ONCE é cancelada (${name})`, async () => {
+  it(`A11 (R16): escolha sem ALLOW_ONCE ou contraditória é cancelada (${name})`, async () => {
     const f = await createEngineFixture();
     try {
       const ctx = await runningContext(f);

@@ -318,12 +318,12 @@ export type ApprovalDTO = {
     | {
         serverName: string;
         toolName?: string;
-        /** `value`: rótulo da opção enviada ao aprovar; ausente em campo sim/não. */
+        /** `value`: opção enviada ao aprovar; ausente em campo sim/não. */
         field?: {
           name: string;
           title?: string;
           description?: string;
-          value?: string;
+          value?: 'ALLOW_ONCE';
         };
       }
     | undefined;

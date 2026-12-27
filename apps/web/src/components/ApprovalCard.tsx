@@ -184,8 +184,11 @@ export function ApprovalCard({
                     )}
                     <dt>{t('approvalMcpValueSent')}</dt>
                     <dd>
-                      {approval.mcpElicitation.field.value ??
-                        t('approvalMcpBooleanYes')}
+                      {t(
+                        approval.mcpElicitation.field.value
+                          ? 'approvalMcpAllowOnce'
+                          : 'approvalMcpBooleanYes',
+                      )}
                     </dd>
                   </>
                 )}
