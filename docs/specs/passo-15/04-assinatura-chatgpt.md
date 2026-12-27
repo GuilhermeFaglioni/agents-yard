@@ -29,10 +29,17 @@ pastas permitidas e passos visíveis na conversa.
   `dangerouslyDisableSandbox: true` só vale se o servidor devolver `true` no `updatedInput` aprovado.
 - **Segunda barreira.** A sessão do Codex abre numa pasta vazia, com perfil sem escrita e sem rede. Todo pedido nativo
   (`commandExecution`, `fileChange`, `permissions`) é recusado, e pedido desconhecido também.
-- **MCP de terceiro:** o schema do app-server 0.179.0 envia `mcpServer/elicitation/request` com servidor, thread e
-  turno, mas sem nome ou argumentos da ferramenta. O Codex não carrega MCP de terceiro nesta fatia: sem a chamada
-  completa, o runner não consegue pedir `permission` com `mcp__<servidor>__<ferramenta>` antes da execução. Reabrir
-  quando o protocolo puder encaminhar nome e entrada; deixar o app-server executar diretamente ficaria fora do sandbox.
+- **Ferramentas do Yard:** a mesma ponte repassa as ferramentas do gateway (`mcp.call` `list` e `call`): mensagens,
+  perguntas, memória, tarefas, navegador e desktop. Sem elas o agente não trabalha no Yard.
+- **MCP de terceiro:** o Codex não o carrega, porque a pergunta dele vem sem nome nem argumentos da ferramenta. O
+  próprio runner conecta no servidor MCP e oferece as ferramentas como `mcp__<servidor>__<ferramenta>` na ponte. Toda
+  chamada passa por `permission` com nome e entrada completos; só servidor confiável dispensa, como no Claude Code. A
+  confirmação que o servidor pedir segue o caminho da spec 07.
+- **CLIs conectados não funcionam neste motor**, porque o comando roda sem rede: a engine não os oferece e avisa o
+  agente.
+- **Agentes em paralelo:** nada do turno fica na configuração compartilhada da conta. O sandbox usa um perfil por turno
+  (`-p turn-<id>`) e a conversa recebe a configuração em `thread/start`. Só login, estado e saída são exclusivos.
+- **Tempo limite por inatividade**, como no Claude Code: cada notificação ou ferramenta reinicia a contagem.
 - `dangerouslyDisableSandbox` não remove o sandbox do Codex. Mesmo aprovado e devolvido em `updatedInput`, o runner
   mantém `codex sandbox -P yard`; o pedido de bypass falha fechado nesta fatia.
 - **Login por código**, feito pelo próprio Codex no computador. O `auth.json` fica em
@@ -59,6 +66,25 @@ pastas permitidas e passos visíveis na conversa.
   `provider.logout { id, orgId, providerId }`, `provider.status { id, orgId, providerId }`.
 - Runner → servidor: `provider.login.update { id, orgId, providerId, status, verificationUrl?, userCode?, email?,
   plan?, message? }`, com `status` `pending | connected | disconnected | failed`.
+
+### API e dados
+
+- Tabela `model_provider_logins`: `provider_id` + `machine_id` (chave), `org_id`, `status` (`connected | disconnected |
+  failed`), `email`, `plan`, `message`, `updated_at`; apagada com o provedor, o computador ou a organização. O código em
+  andamento só vive na memória do servidor.
+- `ModelProviderDTO.logins`: só para `chatgpt_subscription`, uma entrada por computador da organização:
+  `{ machineId, machineName, online, codex, status: 'disconnected' | 'pending' | 'connected' | 'failed', email, plan,
+  message, code? }`. `codex` diz se o Codex está instalado. `code: { url, userCode, expiresAt }` só vai para o dono.
+- `POST   /api/orgs/:orgId/model-providers/:id/logins/:machineId` inicia e responde `{ login }`; repetir durante a espera
+  devolve o mesmo. Erros: `409 machine_offline`, `409 codex_missing`.
+- `DELETE /api/orgs/:orgId/model-providers/:id/logins/:machineId/pending` cancela; `DELETE …/logins/:machineId` desconecta
+  (`409 machine_offline` se fora do ar).
+- Evento `models.updated { orgId }`, sem código nem e-mail: a tela busca de novo.
+- Espera máxima do login: 15 minutos. Ao reconectar o runner, o servidor pede `provider.status` de cada provedor deste
+  tipo e atualiza a tabela.
+- Apagar o provedor desconecta antes os computadores no ar; com algum conectado e fora do ar, `409 machine_offline`.
+- `message` é um código: `codex_missing`, `code_expired`, `start_failed`, `credential_failed`, `account_unavailable`,
+  `timeout`. A tela traduz.
 
 ## Requisitos
 
@@ -87,6 +113,12 @@ pastas permitidas e passos visíveis na conversa.
 - **A10** Agente com a assinatura sem login falha com `provider_rejected`, sem chamar o Claude. (R6)
 - **A11** Imagem embutida, PDF só como arquivo. (R2, R6)
 - **A12** Tela cobre desconectado, aguardando, conectado, falhou, computador fora do ar e somente leitura. (R7)
+
+- **A13** O agente vê e chama as ferramentas do Yard e as dos conectores; conector sem permissão não é chamado; conector
+  confiável é chamado direto; a confirmação pedida pelo conector chega ao cartão. (R3)
+- **A14** Dois agentes da mesma assinatura rodam ao mesmo tempo, cada um com suas pastas. (R2)
+- **A15** Turno ativo por mais tempo que o limite de inatividade não é interrompido. (R2)
+- **A16** CLIs conectados não são oferecidos, e o agente recebe o aviso. (R6)
 
 ## Pontos de teste
 
