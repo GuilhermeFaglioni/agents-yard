@@ -490,18 +490,18 @@ it('A9: os scripts passam no bash do sistema', () => {
     });
 });
 
-it('A10: publicar na landing troca só instalar/ e o link do topo, e não envia sem --enviar', () => {
+it('A10: publicar grava a landing e instalar/, e não envia sem --enviar', () => {
   const origem = join(casa, 'origem');
   const saida = join(casa, 'saida');
   const git = (...args: string[]) =>
-    spawnSync('git', ['-C', origem, ...args], { encoding: 'utf8' }).stdout;
+    spawnSync('git', ['-C', origem, ...args], {
+      encoding: 'utf8',
+      maxBuffer: 8e6,
+    }).stdout;
   mkdirSync(join(origem, 'instalar'), { recursive: true });
   mkdirSync(saida);
   writeFileSync(join(origem, 'instalar/velho.txt'), 'x');
-  writeFileSync(
-    join(origem, 'index.html'),
-    '<style>\n</style><header class="nav"><a class="brand" href="#top">Y</a><button class="lang">EN</button></header>',
-  );
+  writeFileSync(join(origem, 'index.html'), 'antiga');
   git('init', '-q', '-b', 'landing');
   git('config', 'receive.denyCurrentBranch', 'ignore');
   git('add', '-A');
@@ -545,8 +545,8 @@ it('A10: publicar na landing troca só instalar/ e o link do topo, e não envia 
   expect(git('show', 'landing:instalar/INSTALAR.txt')).toStartWith(
     '\uFEFF# Instalar',
   );
-  expect(git('show', 'landing:index.html')).toContain(
-    '</a><a class="instalar" href="instalar/" data-en="Install">Instalar</a><button',
+  expect(git('show', 'landing:index.html')).toBe(
+    readFileSync(join(aqui, '../design/landing/site/index.html'), 'utf8'),
   );
   expect(publicar('2026.12.27', '--enviar').stdout).toContain('Nada mudou');
 

@@ -130,6 +130,7 @@ conferir_maquina() {
 }
 
 principal() {
+  echo 'Agents Yard, versão alpha (de teste): pode falhar ou mudar sem aviso. Mantenha cópia do que importa.'
   conferir_maquina
   if [ "${1:-}" = --conferir ]; then
     echo 'Tudo certo para instalar.'

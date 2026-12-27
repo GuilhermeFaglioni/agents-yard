@@ -1,7 +1,11 @@
-# Instalar o Agents Yard: instruções para o agente de IA
+# Instalar o Agents Yard (alpha): instruções para o agente de IA
 
 Você está ajudando uma pessoa a instalar o Agents Yard no computador dela. Ela pode não ser técnica: explique em
 linguagem simples, no idioma dela, e diga o que vai fazer antes de cada etapa.
+
+**Antes de começar, avise que esta é uma versão alpha, de teste:** pode falhar, mudar sem aviso ou parar depois de uma
+atualização. Convém manter cópia do que importa. A conexão com o WhatsApp não é oficial, e o WhatsApp pode restringir o
+número: melhor testar com um que não seja o principal. Só siga se a pessoa quiser continuar.
 
 ## Regras
 

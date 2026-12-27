@@ -967,9 +967,11 @@ Próxima: fase "Próximo" (GUI-53, 61, 62) e o resto do backlog que dependia dos
   Configurações → Conta troca a senha. Telas em `apps/web/src/account/`. O seed continua só para dev, testes e a
   máquina já instalada com `SEED_PASSWORD`. No notebook, `agents-yard nova-senha` vem de `deploy/agents-yard`.
 - Instalador: `instalador/publico/` é a fonte de `agentsyard.faglionidev.com/instalar/`; `instalador/pacote/` vai dentro do
-  pacote. Publicar: `bash instalador/publicar-landing.sh AAAA.M.D --enviar`. O link "Instalar" do topo é posto pelo
-  script; o fonte da landing fica na branch local `chore/install-ai-studio-skill` e, ao regerar o site, é preciso rodar o
-  script de novo (o `git subtree push` antigo apagaria `instalar/`). Gerar: `bash instalador/empacotar.sh AAAA.M.D` (num Mac). O pacote não leva fonte nem source map.
+  pacote. Publicar: `bash instalador/publicar-landing.sh AAAA.M.D --enviar`.
+  O script publica `design/landing/site` (gerado por `bun design/landing/build.ts`) mais a pasta `instalar/`.
+- Landing (27/12/2026): o fonte veio da branch local `chore/install-ai-studio-skill`, sem as variações recusadas. Logo nova,
+  selo Alpha e textos conferidos com o que o produto faz. A lista de espera saiu: estava no ar sem planilha e não
+  guardava ninguém.
 - Volta de versão (instalador e `deploy/aplicar.sh`): o banco trocado pela cópia fica guardado em `copias/descartado-*`
   ou `backups/descartado-*`; se não der para guardar, não restaura. `estado/em-andamento` do instalador tem duas linhas
   (versão que valia e cópia). Três rodadas de revisão independente; as correções da terceira foram conferidas com

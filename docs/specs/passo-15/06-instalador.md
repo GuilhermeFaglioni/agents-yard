@@ -5,7 +5,7 @@
 Uma pessoa cola uma frase com um link no Claude Code (ou em outro agente de terminal) e termina com o Agents Yard
 rodando no próprio computador, sem acesso ao repositório. Também dá para instalar sem IA, com um comando.
 
-> Instale o Agents Yard no meu computador seguindo as instruções de
+> Instale o alpha do Agents Yard no meu computador seguindo as instruções de
 > https://agentsyard.faglionidev.com/instalar/INSTALAR.txt
 
 ## Decisões
@@ -62,9 +62,12 @@ Windows sem WSL, instalação sem Docker, atualização automática, assinatura 
 - R8 (`INSTALAR.md`): diz ao agente para conferir a máquina, explicar e pedir permissão antes de instalar programas,
   ler o script antes de rodar, nunca pedir senha ou token no chat, e como testar e resolver as falhas comuns.
 - R9 (web): a tela "O WhatsApp ainda não está ligado" explica como ligar pelo comando.
+- R12 (alpha): landing, página `/instalar/`, `INSTALAR.txt` e a primeira linha do `instalar.sh` dizem que a versão é alpha e
+  o que isso significa. A landing só promete o que existe: sem nuvem, sem publicar no Instagram, sem lista de espera (o
+  formulário no ar não guardava ninguém).
 - R11 (landing): a página `/instalar/` mostra os requisitos, a frase com botão de copiar e o comando sem IA, em PT-BR e
-  EN-US; o topo da landing leva a ela. `publicar-landing.sh <versão>` recusa pacote que não confere com `SHA256SUMS`, com
-  outra versão ou sem os quatro arquivos, troca só a pasta `instalar/` e o link do topo, e só envia com `--enviar`.
+  EN-US; a landing leva a ela. `publicar-landing.sh <versão>` recusa pacote que não confere com `SHA256SUMS`, com
+  outra versão ou sem os quatro arquivos, grava a landing de `design/landing/site` e a pasta `instalar/`, e só envia com `--enviar`.
 - R10: os scripts rodam no bash 3.2 do macOS.
 
 ## Critérios de aceite
@@ -79,7 +82,7 @@ Windows sem WSL, instalação sem Docker, atualização automática, assinatura 
 - A7. Reiniciar a máquina Linux traz tudo de volta. (R4)
 - A8. `parar`, `iniciar`, `status`, `nova-senha`, `desinstalar` e reinstalar com os dados preservados. (R6)
 - A9. Todos os scripts passam em `bash -n` com o bash 3.2. (R10)
-- A10. `publicar-landing.sh` numa cópia da branch: só `instalar/` e o link do topo mudam, repetir não duplica o link,
+- A10. `publicar-landing.sh` numa cópia da branch: a branch fica igual a `site` mais `instalar/`, repetir não gera commit,
   pacote adulterado é recusado e sem `--enviar` nada sai. (R11)
 - A11. Do ar: a soma de cada pacote baixado confere e `instalar.sh --conferir` roda. (R3, R11)
 
