@@ -26,9 +26,8 @@ mkdir "$copia/instalar"
 for p in "${pacotes[@]}" SHA256SUMS VERSAO instalar.sh; do cp "$saida/$p" "$copia/instalar/"; done
 cd "$FONTE/instalador/publico"
 cp pagina.html "$copia/instalar/index.html"
-# .txt porque o servidor não tem tipo para .md.
-cp INSTALAR.md "$copia/instalar/INSTALAR.txt"
-cp LICENCA.md "$copia/instalar/LICENCA.txt"
+# .txt porque o servidor não tem tipo para .md; a marca UTF-8 no começo, porque ele não informa a codificação.
+for par in INSTALAR LICENCA; do { printf '\357\273\277'; cat "$par.md"; } >"$copia/instalar/$par.txt"; done
 cp "$FONTE/apps/web/public/fonts/atkinson-hyperlegible-next-latin.woff2" "$copia/instalar/fonte.woff2"
 
 # Link no topo da landing, uma vez só. No celular o nome sai para o link caber ao lado do logo.

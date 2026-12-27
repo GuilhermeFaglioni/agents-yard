@@ -542,6 +542,9 @@ it('A10: publicar na landing troca só instalar/ e o link do topo, e não envia 
   const arquivos = git('ls-tree', '-r', '--name-only', 'landing');
   expect(arquivos).toContain('instalar/INSTALAR.txt');
   expect(arquivos).not.toContain('velho.txt');
+  expect(git('show', 'landing:instalar/INSTALAR.txt')).toStartWith(
+    '\uFEFF# Instalar',
+  );
   expect(git('show', 'landing:index.html')).toContain(
     '</a><a class="instalar" href="instalar/" data-en="Install">Instalar</a><button',
   );
