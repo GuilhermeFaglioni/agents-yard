@@ -139,6 +139,29 @@ describe('ferramentas do WhatsApp', () => {
     );
   });
 
+  it('passo 15 · 08 A9: o aviso da aprovação só sai com o envio já na fila', async () => {
+    const s = await setup();
+    await updateWhatsappConversationSettings(s.db, s.orgId, s.conversationId, {
+      agentAccess: 'approval',
+    });
+    const queued: number[] = [];
+    const gateway = createToolGateway({
+      db: s.db,
+      queue: s.queue,
+      events: {
+        publish: async (e) => {
+          if (e.type === 'approval.updated')
+            queued.push((await outbox(s)).length);
+        },
+      },
+    });
+    await gateway.call(s.ctx, {
+      name: 'whatsapp_send_text',
+      input: { conversationId: s.conversationId, text: 'Oi!' },
+    });
+    expect(queued).toEqual([1]);
+  });
+
   it('A4: conversa do agente, acesso automático e contato conhecido: envia direto', async () => {
     const s = await setup();
     await applyWhatsappEvents(s.db, s.orgId, [

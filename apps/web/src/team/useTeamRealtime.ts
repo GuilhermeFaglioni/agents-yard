@@ -38,14 +38,15 @@ const MY_DAY_EVENTS: ReadonlySet<string> = new Set([
 export const isMyDayEvent = (event: ServerEvent) =>
   MY_DAY_EVENTS.has(event.type);
 
-/** Passo 15 · 08 (R6): pedido criado ou decidido muda a fila do WhatsApp. */
+/** Passo 15 · 08 (R6): pedido criado ou decidido muda a fila do WhatsApp e a paleta. */
 export function applyDecisionEvent(
   qc: QueryClient,
   orgId: string,
   event: ServerEvent,
 ) {
-  if (event.type === 'approval.updated')
-    void qc.invalidateQueries({ queryKey: ['whatsapp', orgId, 'outbox'] });
+  if (event.type !== 'approval.updated') return;
+  void qc.invalidateQueries({ queryKey: ['whatsapp', orgId, 'outbox'] });
+  void qc.invalidateQueries({ queryKey: ['pendingApprovals', orgId] });
 }
 
 /** R5: eventos de canal e de agente atualizam o cache do TanStack Query; ao reconectar, revalida. */
@@ -120,6 +121,8 @@ export function useTeamRealtime(
           'mcpServers',
           'cliTools',
           'myDay',
+          'pendingApprovals',
+          'whatsapp',
           'costs',
         ])
           void qc.invalidateQueries({ queryKey: [key, orgId] });

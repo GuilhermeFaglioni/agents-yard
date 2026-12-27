@@ -649,6 +649,15 @@ function Outbox({
       }),
   });
   const rows = (outbox.data ?? []).filter((row) => row.status !== 'sending');
+  if (outbox.isError)
+    return (
+      <p className="wa-outbox wa-error" role="alert">
+        {t('whatsappOutboxFailed')}{' '}
+        <Button size="sm" variant="ghost" onClick={() => void outbox.refetch()}>
+          {t('retry')}
+        </Button>
+      </p>
+    );
   if (!rows.length) return null;
   return (
     <ul className="wa-outbox" aria-label={t('whatsappOutbox')}>
@@ -727,7 +736,12 @@ function OutboxDecision({
       void qc.invalidateQueries({ queryKey: ['myDay', orgId] });
     },
   });
-  if (decide.isSuccess) return null;
+  if (decide.isSuccess)
+    return (
+      <span className="wa-outbox-state" role="status">
+        {t('whatsappDecided')}
+      </span>
+    );
   return (
     <span className="wa-outbox-actions">
       {decide.isError && (

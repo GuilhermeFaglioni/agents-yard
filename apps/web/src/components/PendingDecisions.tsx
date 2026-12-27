@@ -3,7 +3,12 @@ import { MessageCircleQuestion, ShieldAlert } from 'lucide-react';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, type ChatApi } from '../chat/api';
-import type { MyDayBlocked, MyDayDTO, MyDayScope } from '../chat/types';
+import type {
+  DecisionsDTO,
+  DecisionsOf,
+  MyDayDTO,
+  MyDayScope,
+} from '../chat/types';
 import { agentRulesKey } from '../rules/cache';
 import { Button } from '../ui/Button';
 import { useToast } from '../ui/Toast';
@@ -18,7 +23,7 @@ export const myDayKey = (orgId: string, scope?: MyDayScope) =>
 
 export type CardError = 'forbidden' | 'failed' | 'ruleLimit';
 type Approval = MyDayDTO['approvals'][number];
-type Question = Extract<MyDayBlocked, { kind: 'question' }>;
+type Question = DecisionsDTO['questions'][number];
 
 /** Cartão de aprovação ligado à API; 409 (decidido em outro lugar) só relê. */
 export function ApprovalBox({
@@ -118,44 +123,36 @@ export function QuestionBox({
   );
 }
 
-/** Pedidos e perguntas pendentes que passam no filtro; nada pendente, nada na tela. */
+/** Pedidos e perguntas pendentes de um agente ou de uma tarefa; nada pendente, nada na tela. */
 export function PendingDecisions({
   api,
   orgId,
   isOwner,
-  match,
+  of,
+  exceptChannelId,
   onOpenTask,
 }: {
   api: ChatApi;
   orgId: string;
   isOwner: boolean;
-  match: (item: {
-    agentId: string;
-    channelId: string | null;
-    taskId: string | null;
-  }) => boolean;
+  of: DecisionsOf;
+  /** Já aparecem na conversa deste canal. */
+  exceptChannelId?: string;
   onOpenTask?: ((taskId: string) => void) | undefined;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const titleId = useId();
-  // o dono decide pedidos de qualquer agente; os demais, só os do escopo deles
-  const scope: MyDayScope = isOwner ? 'team' : 'me';
-  const day = useQuery({
-    queryKey: myDayKey(orgId, scope),
-    queryFn: () => api.myDay(orgId, scope),
+  const decisions = useQuery({
+    // sob o prefixo do "Meu dia": os mesmos eventos revalidam
+    queryKey: [...myDayKey(orgId), 'decisions', of],
+    queryFn: () => api.decisions(orgId, of),
     enabled: !!orgId,
   });
-  const approvals = (day.data?.approvals ?? []).filter(match);
-  const questions = (day.data?.blocked ?? []).filter(
-    (item): item is Question =>
-      item.kind === 'question' &&
-      match({
-        agentId: item.agent.id,
-        channelId: item.channelId,
-        taskId: item.taskId,
-      }),
-  );
+  const elsewhere = (item: { channelId: string | null }) =>
+    !exceptChannelId || item.channelId !== exceptChannelId;
+  const approvals = (decisions.data?.approvals ?? []).filter(elsewhere);
+  const questions = (decisions.data?.questions ?? []).filter(elsewhere);
   if (!approvals.length && !questions.length) return null;
   const refresh = () =>
     void qc.invalidateQueries({ queryKey: myDayKey(orgId) });

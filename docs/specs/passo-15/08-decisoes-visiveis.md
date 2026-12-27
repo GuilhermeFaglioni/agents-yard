@@ -20,19 +20,25 @@ aprovar, e `GET /approvals/pending` exigia canal. O agente ficava parado até o 
   de novo. Se já foi decidido em outro lugar (409), a lista é relida. Envio de arquivo também aparece na lista.
 - **R4** `GET /approvals/pending` inclui aprovações sem canal que a pessoa pode decidir, com `taskId`; a paleta leva à
   tarefa, ao canal ou a "Meu dia". `add_rule` sem canal continua fora (ninguém pode decidir).
+- **R4b** `GET /decisions?agentId=|taskId=` devolve o que a pessoa pode decidir de um agente ou de uma tarefa e suas
+  descendentes, com o recorte antes do limite. A tarefa exige a visibilidade de sempre. É a fonte da DM e do painel.
 - **R5** Quem pode decidir não muda: o servidor segue a regra de `decideApproval`; WhatsApp só o dono da org.
-- **R6** Tudo atualiza em tempo real pelos eventos que já existem (`approval.updated`, `question.updated`).
+- **R6** Tudo atualiza em tempo real pelos eventos que já existem (`approval.updated`, `question.updated`) e ao
+  reconectar. O aviso da aprovação de WhatsApp só sai com o envio já gravado na fila.
 
 ## Aceite
 
 - **A1** (R1) DM mostra o pedido de uma tarefa sem canal, aprova pela API e o cartão some; pedido da própria DM ou de outro
   agente não aparece ali.
 - **A2** (R1) Pergunta de tarefa sem canal aparece na DM e pode ser respondida.
-- **A3** (R2) Painel mostra o pedido da tarefa nas duas abas e não mostra o de outra tarefa.
+- **A3** (R2) Painel mostra o pedido da tarefa nas duas abas .
 - **A4** (R3) WhatsApp: Aprovar e Negar chamam a decisão; Cancelar não aparece; erro permite nova tentativa.
 - **A5** (R3) Envio de arquivo pendente está na lista da conversa.
 - **A6** (R4, R5) Dono vê a aprovação sem canal com `taskId`; membro comum não.
 - **A7** (R4) A paleta abre a tarefa quando não há canal.
-- **A8** (R6) `approval.updated` relê os envios do WhatsApp.
+- **A8** (R6) `approval.updated` relê os envios do WhatsApp e a paleta.
+- **A9** (R6) No aviso da aprovação de WhatsApp o envio já está na fila.
+- **A10** (R3) Falha ao ler a fila aparece com "Tentar de novo"; decidido, a linha diz que está atualizando.
+- **A11** (R4b) O recorte por tarefa inclui netas e não é cortado por pedidos mais antigos de outras.
 
 Sem wireframe novo: reaproveita os cartões do `05-estados-chat.html` e a fila do WhatsApp.

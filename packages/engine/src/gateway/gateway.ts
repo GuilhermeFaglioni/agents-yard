@@ -4755,20 +4755,35 @@ export function createToolGateway(deps: {
         content: 'A execução não permite usar o WhatsApp.',
         isError: true,
       };
-    return runWhatsappTool(db, ctx, name, input, {
+    let announce: (() => Promise<void>) | undefined;
+    const outcome = runWhatsappTool(db, ctx, name, input, {
       ownerAsked: await ownerAskedRun(ctx),
       ...(deps.whatsappLimits ? { limits: deps.whatsappLimits } : {}),
       now: clock(),
-      requestApproval: (request) => createWhatsappApproval(ctx, request),
+      requestApproval: async (request) => {
+        const created = await createWhatsappApproval(ctx, request);
+        if ('content' in created) return created;
+        announce = created.announce;
+        return { approvalId: created.approvalId };
+      },
       search: (query) =>
         searchWhatsappMessages(db, embedder, { orgId: ctx.orgId, ...query }),
     });
+    try {
+      return await outcome;
+    } finally {
+      // Passo 15 · 08: só avisa com o envio já na fila; antes, a tela aberta relia uma fila vazia.
+      await announce?.();
+    }
   }
 
   async function createWhatsappApproval(
     ctx: TurnCtx,
     request: WhatsappApprovalRequest,
-  ): Promise<{ approvalId: string } | { content: string; isError: boolean }> {
+  ): Promise<
+    | { approvalId: string; announce: () => Promise<void> }
+    | { content: string; isError: boolean }
+  > {
     const title =
       `Enviar WhatsApp para ${request.conversation.title ?? request.conversation.jid.split('@')[0]}`.slice(
         0,
@@ -4848,14 +4863,18 @@ export function createToolGateway(deps: {
         isError: true,
       };
     const approval = await approvalDTO(db, outcome.approval);
-    await events.publish({
-      type: 'approval.updated',
-      orgId: ctx.orgId,
-      channelId: ctx.channelId,
-      taskId: approval.taskId,
-      approval,
-    });
-    return { approvalId: outcome.approval.id };
+    return {
+      approvalId: outcome.approval.id,
+      announce: async () => {
+        await events.publish({
+          type: 'approval.updated',
+          orgId: ctx.orgId,
+          channelId: ctx.channelId,
+          taskId: approval.taskId,
+          approval,
+        });
+      },
+    };
   }
 
   async function callRecall(ctx: TurnCtx, input: unknown) {

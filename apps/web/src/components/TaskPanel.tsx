@@ -688,21 +688,12 @@ export function TaskPanel({
     detail.data.messages,
     detail.data.runs,
   );
-  const treeTaskIds = new Set([
-    task.id,
-    ...task.subtasks.map((s) => s.id),
-    ...(tree.data?.runs ?? []).flatMap((r) => (r.taskId ? [r.taskId] : [])),
-  ]);
-  // a árvore vem da raiz: numa subtarefa, só o que é dela
   const pending = (
     <PendingDecisions
       api={api}
       orgId={orgId}
       isOwner={isOwner}
-      match={({ taskId: id }) =>
-        id !== null &&
-        (task.parentTaskId ? id === task.id : treeTaskIds.has(id))
-      }
+      of={{ taskId: task.id }}
     />
   );
   if (view === 'activity')

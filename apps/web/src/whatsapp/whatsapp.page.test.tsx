@@ -422,6 +422,26 @@ describe('WhatsApp · decisão na conversa (passo 15 · 08)', () => {
       expect(screen.queryByRole('button', { name: T('approve') })).toBeNull(),
     );
     expect(decideApproval).toHaveBeenLastCalledWith('o1', 'ap-x1', 'approve');
+    // a fila ainda diz "aguardando" até a volta do servidor: a tela mostra que já foi decidido
+    expect(screen.getByText(T('whatsappDecided'))).toBeTruthy();
+  });
+  it('A10: falha ao ler a fila aparece e pode ser refeita', async () => {
+    let fail = true;
+    mount(
+      api({
+        outbox: async () => {
+          if (fail) throw new Error('x');
+          return [waiting('x4')];
+        },
+      }),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /Ana Souza/ }));
+    expect(
+      await screen.findByText(new RegExp(T('whatsappOutboxFailed'))),
+    ).toBeTruthy();
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: T('retry') }));
+    expect(await screen.findByText('resposta x4')).toBeTruthy();
   });
   it('A4: negar', async () => {
     const decideApproval = mock(async () => {});

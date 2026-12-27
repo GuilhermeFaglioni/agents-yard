@@ -76,7 +76,8 @@ export function createFakeMyDay() {
       },
     ],
   });
-  const api: Pick<ChatApi, 'myDay'> = {
+  const api: Pick<ChatApi, 'myDay' | 'decisions'> = {
+    decisions: async () => ({ approvals: [], questions: [] }),
     myDay: async (_orgId, scope = 'me') => day(scope),
   };
   return { api };

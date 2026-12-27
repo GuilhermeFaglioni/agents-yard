@@ -1009,4 +1009,4 @@ publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa
 - Feito: `PendingDecisions` (pedidos e perguntas) na DM do agente e no painel da tarefa; Aprovar/Negar na fila da
   conversa do WhatsApp, no lugar de Cancelar, com o texto inteiro; arquivo pendente aparece nessa fila;
   `GET /approvals/pending` e a paleta incluem pedidos sem canal.
-- A fonte é `GET /my-day` (`team` para o dono), já revalidada em tempo real. Nada muda em quem pode decidir.
+- A fonte é `GET /decisions?agentId=|taskId=` (`my-day.ts`), sob a chave do "Meu dia", revalidada em tempo real. Nada muda em quem pode decidir.

@@ -278,11 +278,15 @@ export async function loadMyDay(
   const approvals = await loadApprovals(db, {
     orgId,
     member,
-    scope,
     now,
     all,
-    agentIds,
     viewer,
+    approvalScope: anyOf(
+      agentIn(schema.approvals.agentId, agentIds),
+      scope === 'me'
+        ? eq(schema.messages.authorMemberId, member.id)
+        : undefined,
+    ),
   });
   const deliveries = await loadDeliveries(db, {
     orgId,
@@ -294,6 +298,131 @@ export async function loadMyDay(
     viewer,
   });
   return { scope, goals, blocked, approvals, deliveries };
+}
+
+type QuestionItem = Extract<MyDayBlocked, { kind: 'question' }>;
+
+/** Perguntas abertas do recorte pedido que a pessoa pode responder (regra do gateway). */
+async function loadQuestions(
+  db: Db,
+  ctx: {
+    orgId: string;
+    now: Date;
+    all: Map<string, MyDayAgent>;
+    viewer: Awaited<ReturnType<typeof viewerContext>>;
+    questionScope: SQL | undefined;
+  },
+): Promise<QuestionItem[]> {
+  const { orgId, now, all, viewer, questionScope } = ctx;
+  const questionRows = questionScope
+    ? await db
+        .select({ row: schema.agentQuestions, taskId: schema.agentRuns.taskId })
+        .from(schema.agentQuestions)
+        .innerJoin(
+          schema.agentRuns,
+          eq(schema.agentQuestions.runId, schema.agentRuns.id),
+        )
+        .where(
+          and(
+            eq(schema.agentQuestions.orgId, orgId),
+            eq(schema.agentQuestions.status, 'pending'),
+            gt(schema.agentQuestions.expiresAt, now),
+            questionScope,
+          ),
+        )
+    : [];
+  const questionTasks = await tasksById(
+    db,
+    orgId,
+    questionRows.flatMap(({ taskId }) => (taskId ? [taskId] : [])),
+  );
+  const items: QuestionItem[] = [];
+  for (const { row, taskId } of questionRows) {
+    const agent = all.get(row.agentId);
+    if (!agent) continue;
+    const canAnswer =
+      (row.channelId !== null && viewer.channels.has(row.channelId)) ||
+      (taskId !== null && viewer.seesTask(questionTasks.get(taskId)));
+    if (!canAnswer) continue;
+    const createdAt = row.createdAt.toISOString();
+    items.push({
+      kind: 'question',
+      id: row.id,
+      agent,
+      channelId: row.channelId,
+      taskId,
+      question: {
+        id: row.id,
+        runId: row.runId,
+        agentId: row.agentId,
+        channelId: row.channelId,
+        taskId,
+        question: row.question,
+        options: Array.isArray(row.options) ? (row.options as string[]) : [],
+        status: 'pending',
+        answer: null,
+        answeredBy: null,
+        createdAt,
+      },
+      createdAt,
+    });
+  }
+  return items;
+}
+
+/**
+ * Passo 15 · 08: aprovações e perguntas de um agente ou de uma tarefa (com as descendentes) que a pessoa pode
+ * decidir. O recorte vem antes do limite, para a fila dos outros não esconder a que foi pedida.
+ */
+export async function loadDecisions(
+  db: Db,
+  input: {
+    orgId: string;
+    member: Viewer;
+    of: { agentId: string } | { taskId: string };
+    now?: Date;
+  },
+): Promise<{ approvals: MyDayApproval[]; questions: QuestionItem[] }> {
+  const { orgId, member, of } = input;
+  const now = input.now ?? new Date();
+  const { all } = await scopeAgents(db, orgId, member, 'team');
+  const viewer = await viewerContext(db, orgId, member);
+  const taskIds =
+    'taskId' in of ? await taskWithDescendants(db, orgId, of.taskId) : [];
+  const approvalScope =
+    'agentId' in of
+      ? eq(schema.approvals.agentId, of.agentId)
+      : inArray(schema.agentRuns.taskId, taskIds);
+  const questionScope =
+    'agentId' in of
+      ? eq(schema.agentQuestions.agentId, of.agentId)
+      : inArray(schema.agentRuns.taskId, taskIds);
+  const [approvals, questions] = await Promise.all([
+    loadApprovals(db, { orgId, member, now, all, viewer, approvalScope }),
+    loadQuestions(db, { orgId, now, all, viewer, questionScope }),
+  ]);
+  return { approvals, questions };
+}
+
+async function taskWithDescendants(db: Db, orgId: string, taskId: string) {
+  const [task] = await db
+    .select({ rootTaskId: schema.tasks.rootTaskId })
+    .from(schema.tasks)
+    .where(and(eq(schema.tasks.orgId, orgId), eq(schema.tasks.id, taskId)));
+  const tree = await db
+    .select({ id: schema.tasks.id, parentTaskId: schema.tasks.parentTaskId })
+    .from(schema.tasks)
+    .where(
+      and(
+        eq(schema.tasks.orgId, orgId),
+        eq(schema.tasks.rootTaskId, task?.rootTaskId ?? taskId),
+      ),
+    );
+  const ids = new Set([taskId]);
+  // `Set` visita os itens incluídos durante a volta: desce nível a nível
+  for (const id of ids)
+    for (const row of tree) if (row.parentTaskId === id) ids.add(row.id);
+  return [...ids];
 }
 
 async function loadBlocked(
@@ -313,27 +442,16 @@ async function loadBlocked(
   const since = new Date(now.getTime() - WEEK_MS);
 
   // Perguntas abertas: do agente do escopo ou feitas à pessoa; só quem pode responder (regra do gateway).
-  const questionScope = anyOf(
-    agentIn(schema.agentQuestions.agentId, agentIds),
-    mine ? eq(schema.agentQuestions.askedMemberId, member.id) : undefined,
-  );
-  const questionRows = questionScope
-    ? await db
-        .select({ row: schema.agentQuestions, taskId: schema.agentRuns.taskId })
-        .from(schema.agentQuestions)
-        .innerJoin(
-          schema.agentRuns,
-          eq(schema.agentQuestions.runId, schema.agentRuns.id),
-        )
-        .where(
-          and(
-            eq(schema.agentQuestions.orgId, orgId),
-            eq(schema.agentQuestions.status, 'pending'),
-            gt(schema.agentQuestions.expiresAt, now),
-            questionScope,
-          ),
-        )
-    : [];
+  const items: MyDayBlocked[] = await loadQuestions(db, {
+    orgId,
+    now,
+    all,
+    viewer,
+    questionScope: anyOf(
+      agentIn(schema.agentQuestions.agentId, agentIds),
+      mine ? eq(schema.agentQuestions.askedMemberId, member.id) : undefined,
+    ),
+  });
 
   // Tarefas bloqueadas: do agente do escopo; no escopo pessoal, também as criadas por ela ou dela.
   const taskScope = anyOf(
@@ -391,42 +509,6 @@ async function loadBlocked(
         )
     : [];
 
-  const questionTasks = await tasksById(
-    db,
-    orgId,
-    questionRows.flatMap(({ taskId }) => (taskId ? [taskId] : [])),
-  );
-  const items: MyDayBlocked[] = [];
-  for (const { row, taskId } of questionRows) {
-    const agent = all.get(row.agentId);
-    if (!agent) continue;
-    const canAnswer =
-      (row.channelId !== null && viewer.channels.has(row.channelId)) ||
-      (taskId !== null && viewer.seesTask(questionTasks.get(taskId)));
-    if (!canAnswer) continue;
-    const createdAt = row.createdAt.toISOString();
-    items.push({
-      kind: 'question',
-      id: row.id,
-      agent,
-      channelId: row.channelId,
-      taskId,
-      question: {
-        id: row.id,
-        runId: row.runId,
-        agentId: row.agentId,
-        channelId: row.channelId,
-        taskId,
-        question: row.question,
-        options: Array.isArray(row.options) ? (row.options as string[]) : [],
-        status: 'pending',
-        answer: null,
-        answeredBy: null,
-        createdAt,
-      },
-      createdAt,
-    });
-  }
   for (const task of taskRows) {
     if (!viewer.seesTask(task)) continue;
     const agent = task.assigneeAgentId
@@ -479,18 +561,13 @@ async function loadApprovals(
   ctx: {
     orgId: string;
     member: Viewer;
-    scope: MyDayScope;
     now: Date;
     all: Map<string, MyDayAgent>;
-    agentIds: string[];
     viewer: Awaited<ReturnType<typeof viewerContext>>;
+    approvalScope: SQL | undefined;
   },
 ): Promise<MyDayApproval[]> {
-  const { orgId, member, scope, now, all, agentIds, viewer } = ctx;
-  const approvalScope = anyOf(
-    agentIn(schema.approvals.agentId, agentIds),
-    scope === 'me' ? eq(schema.messages.authorMemberId, member.id) : undefined,
-  );
+  const { orgId, member, now, all, viewer, approvalScope } = ctx;
   if (!approvalScope) return [];
   const rows = await db
     .select({

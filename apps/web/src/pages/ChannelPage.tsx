@@ -806,9 +806,8 @@ export function ChannelView({
           api={api}
           orgId={orgId}
           isOwner={isOwner}
-          match={(item) =>
-            item.agentId === other.id && item.channelId !== channelId
-          }
+          of={{ agentId: other.id }}
+          exceptChannelId={channelId}
           onOpenTask={onOpenTask}
         />
       )}

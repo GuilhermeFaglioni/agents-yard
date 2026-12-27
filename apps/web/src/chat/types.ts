@@ -394,6 +394,12 @@ export type MyDayApproval = ApprovalDTO & {
   taskId: string | null;
   agent: MyDayAgent;
 };
+/** Passo 15 · 08: `GET /decisions` (pedidos e perguntas de um agente ou de uma tarefa). */
+export type DecisionsDTO = {
+  approvals: MyDayApproval[];
+  questions: Extract<MyDayBlocked, { kind: 'question' }>[];
+};
+export type DecisionsOf = { agentId: string } | { taskId: string };
 export type MyDayDelivery = {
   id: string;
   title: string;

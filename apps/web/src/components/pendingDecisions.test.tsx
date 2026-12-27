@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, mock } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
 import { ApiError, type ChatApi } from '../chat/api';
 import { createFakeChat } from '../chat/fakes';
-import type { MyDayDTO } from '../chat/types';
+import type { DecisionsDTO, DecisionsOf } from '../chat/types';
 import { ChannelView } from '../pages/ChannelPage';
 import { TaskFeedContext } from '../tasks/feedContext';
 import { channelFixture } from '../team/fixtures';
@@ -22,7 +22,7 @@ afterEach(cleanup);
 
 const yardie = { id: 'a1', name: 'Yardie', handle: 'yardie' };
 const at = '2026-12-27T19:20:00.000Z';
-type Approval = MyDayDTO['approvals'][number];
+type Approval = DecisionsDTO['approvals'][number];
 const approval = (over: Partial<Approval>): Approval => ({
   id: 'ap1',
   runId: 'r1',
@@ -44,7 +44,7 @@ const approval = (over: Partial<Approval>): Approval => ({
   createdAt: at,
   ...over,
 });
-const question: MyDayDTO['blocked'][number] = {
+const question: DecisionsDTO['questions'][number] = {
   kind: 'question',
   id: 'q1',
   agent: yardie,
@@ -64,17 +64,10 @@ const question: MyDayDTO['blocked'][number] = {
   } as never,
   createdAt: at,
 };
-const withDay = (day: Partial<MyDayDTO>, over: Partial<ChatApi> = {}) => {
-  const state: MyDayDTO = {
-    scope: 'team',
-    goals: [],
-    blocked: [],
-    approvals: [],
-    deliveries: [],
-    ...day,
-  };
+const withDay = (day: Partial<DecisionsDTO>, over: Partial<ChatApi> = {}) => {
+  const state: DecisionsDTO = { approvals: [], questions: [], ...day };
   const chat = createFakeChat();
-  const scopes: string[] = [];
+  const asked: DecisionsOf[] = [];
   const api = {
     ...chat.api,
     channels: async () => [
@@ -87,13 +80,13 @@ const withDay = (day: Partial<MyDayDTO>, over: Partial<ChatApi> = {}) => {
     ],
     messages: async () => ({ messages: [], runs: [] }),
     markRead: async () => {},
-    myDay: async (_o: string, scope?: 'me' | 'team') => {
-      scopes.push(scope ?? 'me');
+    decisions: async (_o: string, of: DecisionsOf) => {
+      asked.push(of);
       return structuredClone(state);
     },
     ...over,
   } as ChatApi;
-  return { api, state, scopes, realtime: chat.realtime };
+  return { api, state, asked, realtime: chat.realtime };
 };
 const dm = (
   s: ReturnType<typeof withDay>,
@@ -139,7 +132,6 @@ describe('decisões na DM do agente', () => {
       approvals: [
         approval({}),
         approval({ id: 'ap2', title: 'Da própria DM', channelId: 'd1' }),
-        approval({ id: 'ap3', title: 'De outro agente', agentId: 'a2' }),
       ],
     });
     const decideApproval = mock(async () => {
@@ -152,9 +144,7 @@ describe('decisões na DM do agente', () => {
     const box = await screen.findByRole('region', { name: T('pendingTitle') });
     expect(within(box).getByText('Enviar WhatsApp para Lele')).toBeTruthy();
     expect(within(box).queryByText('Da própria DM')).toBeNull();
-    expect(within(box).queryByText('De outro agente')).toBeNull();
-    // o dono decide pedidos de agentes de qualquer pessoa
-    expect(s.scopes).toContain('team');
+    expect(s.asked[0]).toEqual({ agentId: 'a1' });
     fireEvent.click(
       within(box).getByRole('button', { name: T('pendingOpenTask') }),
     );
@@ -181,7 +171,7 @@ describe('decisões na DM do agente', () => {
 
   it('A2: pergunta da tarefa sem canal é respondida ali', async () => {
     const answerQuestion = mock(async () => ({}) as never);
-    dm(withDay({ blocked: [question] }, { answerQuestion }));
+    dm(withDay({ questions: [question] }, { answerQuestion }));
     expect(await screen.findByText('Posso confirmar o horário?')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Sim' }));
     await waitFor(() => expect(answerQuestion).toHaveBeenCalled());
@@ -194,29 +184,27 @@ describe('decisões na DM do agente', () => {
 });
 
 describe('decisões no painel da tarefa', () => {
-  it('A3: aparece em Detalhes e em Atividade; a de outra tarefa não', async () => {
-    const s = withDay({
-      approvals: [
-        approval({}),
-        approval({ id: 'ap9', title: 'Outra tarefa', taskId: 't-outra' }),
-      ],
-    });
+  it('A3: aparece em Detalhes e em Atividade', async () => {
+    const s = withDay({ approvals: [approval({})] });
     for (const view of ['details', 'activity'] as const) {
       const r = panel(s, view);
       expect(await screen.findByText('Enviar WhatsApp para Lele')).toBeTruthy();
       expect(screen.getByRole('button', { name: T('approve') })).toBeTruthy();
-      expect(screen.queryByText('Outra tarefa')).toBeNull();
+      expect(s.asked.pop()).toEqual({ taskId: 't1' });
       r.unmount();
     }
   });
 });
 
 describe('tempo real', () => {
-  it('A8: approval.updated relê os envios do WhatsApp', () => {
+  it('A8: approval.updated relê os envios do WhatsApp e a paleta', () => {
     const qc = new QueryClient();
     const key = whatsappKeys.outbox('o1', 'c1');
+    const palette = ['pendingApprovals', 'o1'];
     qc.setQueryData(key, []);
+    qc.setQueryData(palette, []);
     applyDecisionEvent(qc, 'o1', { type: 'approval.updated' } as never);
     expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(palette)?.isInvalidated).toBe(true);
   });
 });
