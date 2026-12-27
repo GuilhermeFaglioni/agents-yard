@@ -403,7 +403,7 @@ describe('MachineHub', () => {
         id: status.id,
         orgId: 'org',
         providerId: 'provider',
-        status: 'disconnected',
+        status: 'failed',
         message: 'credential_failed',
       }),
     );
@@ -459,6 +459,62 @@ describe('MachineHub', () => {
     expect(
       (await db.select().from(schema.modelProviderLogins))[0]?.status,
     ).toBe('disconnected');
+  });
+  it('A9: conta que saiu fica desconectada, logout que falha mantém o estado e codex_missing encerra o pedido', async () => {
+    const { db, hub, socket } = await connectedHub({
+      available: true,
+      version: '0.179.0',
+    });
+    cleanup.push(() => db.$client.close());
+    await db.insert(schema.modelProviders).values({
+      id: 'provider',
+      orgId: 'org',
+      name: 'ChatGPT',
+      kind: 'chatgpt_subscription',
+    });
+    await db.insert(schema.modelProviderLogins).values({
+      providerId: 'provider',
+      machineId: 'machine',
+      orgId: 'org',
+      status: 'connected',
+    });
+    const reply = async (type: string, update: Record<string, string>) => {
+      const find = () =>
+        socket.sent.filter((value) => JSON.parse(value).type === type).at(-1);
+      await waitFor(() => Boolean(find()));
+      await hub.message(
+        socket,
+        JSON.stringify({
+          type: 'provider.login.update',
+          id: JSON.parse(find() ?? 'null').id,
+          orgId: 'org',
+          providerId: 'provider',
+          ...update,
+        }),
+      );
+    };
+    const stored = async () =>
+      (await db.select().from(schema.modelProviderLogins))[0]?.status;
+
+    const logout = hub.logoutProvider('machine', 'org', 'provider');
+    await reply('provider.logout', {
+      status: 'failed',
+      message: 'credential_failed',
+    });
+    expect(await logout).toEqual({ ok: false, code: 'logout_failed' });
+    expect(await stored()).toBe('connected');
+
+    const status = hub.providerStatus('machine', 'org', 'provider');
+    await reply('provider.status', { status: 'disconnected' });
+    await status;
+    expect(await stored()).toBe('disconnected');
+
+    const login = hub.startProviderLogin('machine', 'org', 'provider');
+    await reply('provider.login.start', {
+      status: 'failed',
+      message: 'codex_missing',
+    });
+    expect(await login).toEqual({ ok: false, code: 'codex_missing' });
   });
   it('A9: status e logout expiram em 30 s; queda falha login pendente', async () => {
     const { db, hub, socket, timers } = await connectedHub({
