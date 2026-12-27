@@ -154,7 +154,7 @@ describe('decisões na DM do agente', () => {
       expect(decideApproval).toHaveBeenCalledWith('o1', 'ap1', 'approve'),
     );
     await waitFor(() =>
-      expect(screen.queryByText('Enviar WhatsApp para Lele')).toBeNull(),
+      expect(screen.queryAllByText('Enviar WhatsApp para Lele').length).toBe(0),
     );
   });
 
