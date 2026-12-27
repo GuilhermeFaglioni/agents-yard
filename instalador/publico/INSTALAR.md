@@ -17,7 +17,7 @@ linguagem simples, no idioma dela, e diga o que vai fazer antes de cada etapa.
 ## 1. Baixar e ler o instalador
 
 ```bash
-curl -fsSL https://github.com/GuilhermeFaglioni/agents-yard-instalador/releases/latest/download/instalar.sh -o /tmp/instalar-agents-yard.sh
+curl -fsSL https://agentsyard.faglionidev.com/instalar/instalar.sh -o /tmp/instalar-agents-yard.sh
 ```
 
 Leia o arquivo antes de rodar e resuma para a pessoa: ele não usa `sudo`, não instala outros programas e grava só em

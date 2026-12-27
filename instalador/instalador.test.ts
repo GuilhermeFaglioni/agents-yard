@@ -482,9 +482,73 @@ it('A9: os scripts passam no bash do sistema', () => {
     'pacote/agents-yard',
     'pacote/runner.sh',
     'empacotar.sh',
+    'publicar-landing.sh',
   ])
     expect(rodar(['-n', join(aqui, arquivo)])).toEqual({
       codigo: 0,
       saida: '',
     });
+});
+
+it('A10: publicar na landing troca só instalar/ e o link do topo, e não envia sem --enviar', () => {
+  const origem = join(casa, 'origem');
+  const saida = join(casa, 'saida');
+  const git = (...args: string[]) =>
+    spawnSync('git', ['-C', origem, ...args], { encoding: 'utf8' }).stdout;
+  mkdirSync(join(origem, 'instalar'), { recursive: true });
+  mkdirSync(saida);
+  writeFileSync(join(origem, 'instalar/velho.txt'), 'x');
+  writeFileSync(
+    join(origem, 'index.html'),
+    '<style>\n</style><header class="nav"><a class="brand" href="#top">Y</a><button class="lang">EN</button></header>',
+  );
+  git('init', '-q', '-b', 'landing');
+  git('config', 'receive.denyCurrentBranch', 'ignore');
+  git('add', '-A');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'site');
+  const nomes = ['mac', 'linux'].flatMap((s) =>
+    ['arm64', 'amd64'].map((a) => `agents-yard-${s}-${a}.tar.gz`),
+  );
+  for (const nome of nomes) writeFileSync(join(saida, nome), nome);
+  writeFileSync(join(saida, 'VERSAO'), '2026.12.27\n');
+  writeFileSync(join(saida, 'instalar.sh'), '#!/bin/bash\n');
+  const somas = spawnSync('shasum', ['-a', '256', ...nomes], {
+    cwd: saida,
+    encoding: 'utf8',
+  }).stdout;
+  writeFileSync(join(saida, 'SHA256SUMS'), somas);
+  const publicar = (...args: string[]) =>
+    spawnSync('bash', [join(aqui, 'publicar-landing.sh'), ...args], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        AGENTS_YARD_SAIDA: saida,
+        AGENTS_YARD_ORIGEM: `file://${encodeURI(origem)}`,
+        GIT_AUTHOR_NAME: 't',
+        GIT_AUTHOR_EMAIL: 't@t',
+        GIT_COMMITTER_NAME: 't',
+        GIT_COMMITTER_EMAIL: 't@t',
+      },
+    });
+
+  expect(publicar('2026.1.1').status).toBe(1);
+  const antes = git('rev-parse', 'landing');
+  const seco = publicar('2026.12.27');
+  expect(seco.stderr).toBe('');
+  expect(seco.stdout).toContain('Nada foi enviado');
+  expect(git('rev-parse', 'landing')).toBe(antes);
+
+  expect(publicar('2026.12.27', '--enviar').stdout).toContain('Enviado');
+  const arquivos = git('ls-tree', '-r', '--name-only', 'landing');
+  expect(arquivos).toContain('instalar/INSTALAR.txt');
+  expect(arquivos).not.toContain('velho.txt');
+  expect(git('show', 'landing:index.html')).toContain(
+    '</a><a class="instalar" href="instalar/" data-en="Install">Instalar</a><button',
+  );
+  expect(publicar('2026.12.27', '--enviar').stdout).toContain('Nada mudou');
+
+  writeFileSync(join(saida, nomes[0] as string), 'adulterado');
+  const ruim = publicar('2026.12.27', '--enviar');
+  expect(ruim.status).toBe(1);
+  expect(ruim.stdout).toContain('não confere');
 });

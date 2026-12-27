@@ -6,12 +6,14 @@ Uma pessoa cola uma frase com um link no Claude Code (ou em outro agente de term
 rodando no próprio computador, sem acesso ao repositório. Também dá para instalar sem IA, com um comando.
 
 > Instale o Agents Yard no meu computador seguindo as instruções de
-> https://raw.githubusercontent.com/GuilhermeFaglioni/agents-yard-instalador/main/INSTALAR.md
+> https://agentsyard.faglionidev.com/instalar/INSTALAR.txt
 
 ## Decisões
 
-- **Repositório público só do instalador** (`agents-yard-instalador`): README, `INSTALAR.md`, `instalar.sh`, a
-  licença e os pacotes nas *releases*. O conteúdo nasce em `instalador/publico/`, neste repositório; o público é cópia.
+- **Tudo sai pela landing** (decisão do dono, 27/12/2026; antes seria um repositório público): a pasta `/instalar/` de
+  `agentsyard.faglionidev.com` tem a página, `INSTALAR.txt`, `instalar.sh`, a licença, `SHA256SUMS` e os quatro pacotes.
+  O conteúdo nasce em `instalador/publico/`; `instalador/publicar-landing.sh` grava na branch `landing`, que o Coolify
+  publica. Nada fica público no GitHub.
 - **O pacote tem o servidor minificado, a web já gerada, as migrações, o runner compilado e o comando.** Sem
   *source map*, sem fonte TypeScript ou Go, sem caminho da máquina que gerou. Minificado não é secreto: parte da
   lógica pode ser extraída, e o dono aceitou isso.
@@ -60,6 +62,9 @@ Windows sem WSL, instalação sem Docker, atualização automática, assinatura 
 - R8 (`INSTALAR.md`): diz ao agente para conferir a máquina, explicar e pedir permissão antes de instalar programas,
   ler o script antes de rodar, nunca pedir senha ou token no chat, e como testar e resolver as falhas comuns.
 - R9 (web): a tela "O WhatsApp ainda não está ligado" explica como ligar pelo comando.
+- R11 (landing): a página `/instalar/` mostra os requisitos, a frase com botão de copiar e o comando sem IA, em PT-BR e
+  EN-US; o topo da landing leva a ela. `publicar-landing.sh <versão>` recusa pacote que não confere com `SHA256SUMS`, com
+  outra versão ou sem os quatro arquivos, troca só a pasta `instalar/` e o link do topo, e só envia com `--enviar`.
 - R10: os scripts rodam no bash 3.2 do macOS.
 
 ## Critérios de aceite
@@ -74,6 +79,9 @@ Windows sem WSL, instalação sem Docker, atualização automática, assinatura 
 - A7. Reiniciar a máquina Linux traz tudo de volta. (R4)
 - A8. `parar`, `iniciar`, `status`, `nova-senha`, `desinstalar` e reinstalar com os dados preservados. (R6)
 - A9. Todos os scripts passam em `bash -n` com o bash 3.2. (R10)
+- A10. `publicar-landing.sh` numa cópia da branch: só `instalar/` e o link do topo mudam, repetir não duplica o link,
+  pacote adulterado é recusado e sem `--enviar` nada sai. (R11)
+- A11. Do ar: a soma de cada pacote baixado confere e `instalar.sh --conferir` roda. (R3, R11)
 
 ## Pontos de teste
 
