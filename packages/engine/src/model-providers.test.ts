@@ -78,6 +78,50 @@ describe('destino', () => {
 });
 
 describe('cadastro', () => {
+  it('A1: assinatura ChatGPT não pede chave nem endereço e lista computadores', async () => {
+    const subscription = await createModelProvider(f.db, f.orgId, {
+      name: 'Assinatura ChatGPT',
+      kind: 'chatgpt_subscription' as never,
+      model: 'gpt-5.2',
+    });
+    expect(subscription).toMatchObject({
+      kind: 'chatgpt_subscription',
+      hasKey: false,
+      model: 'gpt-5.2',
+      serves: { agents: true, decisions: false },
+      logins: [
+        {
+          machineId: expect.any(String),
+          machineName: 'local',
+          online: false,
+          codex: false,
+          status: 'disconnected',
+          email: null,
+          plan: null,
+          message: null,
+        },
+      ],
+    });
+    expect(
+      await code(
+        createModelProvider(f.db, f.orgId, {
+          name: 'Invalid key',
+          kind: 'chatgpt_subscription' as never,
+          key: KEY,
+        }),
+      ),
+    ).toBe('invalid_body');
+    expect(
+      await code(
+        createModelProvider(f.db, f.orgId, {
+          name: 'Invalid address',
+          kind: 'chatgpt_subscription' as never,
+          baseUrl: 'https://example.test',
+        }),
+      ),
+    ).toBe('invalid_body');
+  });
+
   it('A2: guarda a chave cifrada e nunca a devolve', async () => {
     const created = await anthropic();
     expect(created).toMatchObject({
@@ -453,6 +497,45 @@ describe('turno do agente', () => {
       errorCode: 'provider_rejected',
     });
     expect(turns).toEqual([]);
+  });
+
+  it('A10: assinatura sem login no computador falha antes de chamar o cérebro', async () => {
+    await f.engine.updateAgent(f.orgId, f.yardieId, {
+      model: 'claude-opus-5-5',
+    });
+    const subscription = await createModelProvider(f.db, f.orgId, {
+      name: 'Assinatura ChatGPT',
+      kind: 'chatgpt_subscription' as never,
+      model: 'gpt-5.2',
+    });
+    await updateModelSettings(f.db, f.orgId, {
+      agentProviderId: subscription.id,
+    });
+    const failed = await run();
+    expect(failed).toMatchObject({
+      status: 'failed',
+      errorCode: 'provider_rejected',
+    });
+    expect(turns).toEqual([]);
+
+    const [agent] = await f.db
+      .select({ machineId: schema.agents.machineId })
+      .from(schema.agents)
+      .where(eq(schema.agents.id, f.yardieId));
+    if (!agent?.machineId) throw new Error('A10: agent has no machine');
+    await f.db.insert(schema.modelProviderLogins).values({
+      providerId: subscription.id,
+      machineId: agent.machineId,
+      orgId: f.orgId,
+      status: 'connected',
+    });
+    await run();
+    expect(turns[0]?.provider).toEqual({
+      id: subscription.id,
+      kind: 'chatgpt_subscription',
+      model: 'gpt-5.2',
+    });
+    expect(turns[0]?.agent.model).toBe('gpt-5.2');
   });
 });
 

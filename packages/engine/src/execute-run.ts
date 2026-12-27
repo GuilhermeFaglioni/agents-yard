@@ -2634,10 +2634,18 @@ export function createRunHandlers({
       })),
     );
     const agentProvider = await resolveAgentProvider(db, agent);
+    const codexProvider =
+      agentProvider?.ok === true &&
+      agentProvider.provider.kind === 'chatgpt_subscription';
+    const codexCliNotice =
+      codexProvider && promptCliLinks.length
+        ? '\n\nCLIs conectados não funcionam neste motor.'
+        : '';
     const sessionPromptHash = createHash('sha256')
       .update(
         JSON.stringify({
-          systemPrompt: systemPrompt + finalCliPrompt,
+          systemPrompt:
+            systemPrompt + (codexProvider ? codexCliNotice : finalCliPrompt),
           tools,
           skills,
           connections: promptConnections,
@@ -3147,13 +3155,15 @@ export function createRunHandlers({
           : []),
       ]),
     ].sort((a, b) => b.length - a.length);
-    const cliTools = linkedCli.map(({ tool }) => ({
-      id: tool.id,
-      name: tool.name,
-      command: tool.command,
-      description: tool.description,
-      ...(tool.presetKey ? { presetKey: tool.presetKey } : {}),
-    }));
+    const cliTools = codexProvider
+      ? []
+      : linkedCli.map(({ tool }) => ({
+          id: tool.id,
+          name: tool.name,
+          command: tool.command,
+          description: tool.description,
+          ...(tool.presetKey ? { presetKey: tool.presetKey } : {}),
+        }));
     // Ensaio (GUI-53, R3): nenhum MCP confiável, todo pedido passa pela permissão do gateway.
     const rehearsal = taskWorkspace?.rehearsal === true;
     const trustedTools = {
@@ -3161,7 +3171,7 @@ export function createRunHandlers({
         .filter(({ server }) => server.trusted && !rehearsal)
         .map(({ server }) => server.id),
       cliCommands: linkedCli
-        .filter(({ tool }) => tool.trusted)
+        .filter(({ tool }) => !codexProvider && tool.trusted)
         .map(({ tool }) => tool.command),
     };
     const cliPrompt = formatCliPrompt(
@@ -3185,10 +3195,10 @@ export function createRunHandlers({
           });
     const turnSystemPrompt =
       systemPrompt +
-      cliPrompt +
+      (codexProvider ? codexCliNotice : cliPrompt) +
       envInstructionsPrompt +
       (screenTurn?.prompt ? `\n\n${screenTurn.prompt}` : '');
-    const turnAttachments = await loadTurnAttachments(
+    const loadedAttachments = await loadTurnAttachments(
       db,
       context.attachmentPlan,
       // modelo sem visão pode recusar o turno inteiro: vai só o arquivo
@@ -3197,6 +3207,13 @@ export function createRunHandlers({
         agentProvider.provider.kind === 'anthropic_compatible'
       ),
     );
+    const turnAttachments = codexProvider
+      ? loadedAttachments.map((attachment) =>
+          attachment.mediaType === 'application/pdf'
+            ? { ...attachment, inline: false }
+            : attachment,
+        )
+      : loadedAttachments;
     const turn: BrainTurn = {
       orgId: run.orgId,
       runId,
@@ -3250,7 +3267,7 @@ export function createRunHandlers({
       },
       tools,
       ...(mcpServers.length ? { mcpServers } : {}),
-      ...(Object.keys(env).length ? { env } : {}),
+      ...(!codexProvider && Object.keys(env).length ? { env } : {}),
       ...(cliTools.length ? { cliTools } : {}),
       trustedTools,
       ...(agentProvider?.ok ? { provider: agentProvider.provider } : {}),
@@ -3265,13 +3282,15 @@ export function createRunHandlers({
               rootTaskId: started.rootTaskId,
               repoUrl: devTeamSettings.repoUrl,
               baseBranch: devTeamSettings.baseBranch,
-              ...(devTeamSettings.gitCredentialCliId
+              ...(!codexProvider && devTeamSettings.gitCredentialCliId
                 ? { credentialCliId: devTeamSettings.gitCredentialCliId }
                 : {}),
-              ...(gitCredentialTool
+              ...(!codexProvider && gitCredentialTool
                 ? { credentialCliCommand: gitCredentialTool.command }
                 : {}),
-              ...(gitCredentialEnv ? { credentialEnv: gitCredentialEnv } : {}),
+              ...(!codexProvider && gitCredentialEnv
+                ? { credentialEnv: gitCredentialEnv }
+                : {}),
             },
           }
         : {}),
@@ -3322,7 +3341,12 @@ export function createRunHandlers({
       agentProvider?.ok === false
         ? {
             code: 'provider_rejected',
-            message: 'Model provider key cannot be read',
+            message:
+              agentProvider.reason === 'login_required'
+                ? 'ChatGPT subscription is not connected on this computer'
+                : agentProvider.reason === 'provider_missing'
+                  ? 'Model provider was not found'
+                  : 'Model provider key cannot be read',
             retryable: false,
           }
         : undefined;
@@ -3371,7 +3395,8 @@ export function createRunHandlers({
     if (
       budgetMode === 'switch_model' &&
       budgetCheck.exceeded &&
-      agent.budgetFallbackModel
+      agent.budgetFallbackModel &&
+      !codexProvider
     )
       turn.agent.model = agent.budgetFallbackModel;
     const publishToolStep = async (

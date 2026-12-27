@@ -1062,3 +1062,16 @@ publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa
   A prova não iniciou modelo nem fez chamada real. Sem push, PR ou merge.
 - Não verificado: login com conta real, turno com modelo real e execução em Windows/WSL2. Rotas e hub do login seguem
   na fatia seguinte.
+
+## Assinatura ChatGPT pelo Codex · servidor e engine (passo 15 · 04, 27/12/2026)
+
+- R5/R6 concluídos na branch `feat/chatgpt-subscription-login`, iniciada em `22431974`. Migração `0072` registra
+  `model_provider_logins` por provedor/computador com FKs compostas e cascade. O hub valida quadros de login, protege
+  estado mais novo contra resposta antiga, aplica 15 min ao login e 30 s a status/logout; a API restringe mutações ao
+  dono, oculta o código dos membros e publica `models.updated` para a organização.
+- Engine resolve `chatgpt_subscription` com `provider.id`, exige login do computador do agente, preserva o modelo do
+  provedor padrão, não embute PDF e omite CLIs do turno com aviso quando há vínculo. Login ausente falha como
+  `provider_rejected` antes de chamar o cérebro.
+- Verificado em Bun: db 61/0, engine 681/0, server 411/0; `bun run typecheck`; Biome com `--diagnostic-level=error`
+  nos 17 arquivos TS/JSON tocados. Hub de login e rotas também foram repetidos isoladamente após o hardening final.
+- Não usado: conta real ou login real do Codex. R7 (web) e R8 (implantação) permanecem nas fatias próprias.

@@ -592,6 +592,7 @@ export function createBrowserRealtime({
         return;
       }
       if (
+        reference.type === 'models.updated' ||
         reference.type === 'mcp_server.updated' ||
         reference.type === 'mcp_server.deleted' ||
         reference.type === 'mcp_oauth.updated' ||
@@ -599,7 +600,11 @@ export function createBrowserRealtime({
         reference.type === 'cli_tool.deleted'
       ) {
         await enqueue(`org:${reference.orgId}`, async () =>
-          sendToOrg(reference.orgId, async () => JSON.stringify(reference)),
+          sendToOrg(reference.orgId, async () =>
+            reference.type === 'models.updated'
+              ? JSON.stringify({ type: reference.type, orgId: reference.orgId })
+              : JSON.stringify(reference),
+          ),
         );
         return;
       }

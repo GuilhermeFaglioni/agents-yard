@@ -187,19 +187,23 @@ export const channelReads = pgTable(
   },
   (table) => [primaryKey({ columns: [table.channelId, table.memberId] })],
 );
-export const machines = pgTable('machines', {
-  id: text('id').primaryKey(),
-  orgId: text('org_id')
-    .notNull()
-    .references(() => organizations.id),
-  name: text('name').notNull(),
-  tokenHash: text('token_hash').notNull().unique(),
-  online: boolean('online').notNull().default(false),
-  protocolVersion: integer('protocol_version'),
-  lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
-  capabilities: jsonb('capabilities'),
-  createdAt: createdAt(),
-});
+export const machines = pgTable(
+  'machines',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id),
+    name: text('name').notNull(),
+    tokenHash: text('token_hash').notNull().unique(),
+    online: boolean('online').notNull().default(false),
+    protocolVersion: integer('protocol_version'),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+    capabilities: jsonb('capabilities'),
+    createdAt: createdAt(),
+  },
+  (table) => [unique('machines_id_org_unique').on(table.id, table.orgId)],
+);
 export const gitWorktreeCleanups = pgTable(
   'git_worktree_cleanups',
   {
@@ -422,7 +426,41 @@ export const modelProviders = pgTable(
     unique('model_providers_id_org_unique').on(table.id, table.orgId),
     check(
       'model_providers_kind_check',
-      sql`${table.kind} in ('anthropic', 'claude_subscription', 'anthropic_compatible', 'openai_compatible', 'jev')`,
+      sql`${table.kind} in ('anthropic', 'claude_subscription', 'anthropic_compatible', 'openai_compatible', 'jev', 'chatgpt_subscription')`,
+    ),
+  ],
+);
+
+/** Passo 15 · 04: estado persistido do login da assinatura por provedor e computador. */
+export const modelProviderLogins = pgTable(
+  'model_provider_logins',
+  {
+    providerId: text('provider_id').notNull(),
+    machineId: text('machine_id').notNull(),
+    orgId: text('org_id').notNull(),
+    status: text('status').notNull(),
+    email: text('email'),
+    plan: text('plan'),
+    message: text('message'),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.providerId, table.machineId] }),
+    foreignKey({
+      name: 'model_provider_logins_provider_org_fk',
+      columns: [table.providerId, table.orgId],
+      foreignColumns: [modelProviders.id, modelProviders.orgId],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'model_provider_logins_machine_org_fk',
+      columns: [table.machineId, table.orgId],
+      foreignColumns: [machines.id, machines.orgId],
+    }).onDelete('cascade'),
+    check(
+      'model_provider_logins_status_check',
+      sql`${table.status} in ('connected', 'disconnected', 'failed')`,
     ),
   ],
 );

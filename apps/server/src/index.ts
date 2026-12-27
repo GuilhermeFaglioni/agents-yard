@@ -142,6 +142,7 @@ const gateway = createToolGateway({
         return;
       }
       if (event.type === 'mcp_oauth.updated') return eventBus.publish(event);
+      if (event.type === 'models.updated') return eventBus.publish(event);
       if (event.type === 'agent.rule.updated') return eventBus.publish(event);
       if (event.type === 'agent.goal.updated') return eventBus.publish(event);
       if (
@@ -417,7 +418,7 @@ const app = createApp({
   auth,
   engine: { ...engine, gateway },
   embedder,
-  models: { decisionFromEnv: decisionLayer.primaryId },
+  models: { decisionFromEnv: decisionLayer.primaryId, providerHub: hub },
   eventBus,
   fileOperation: hub.fileOperation,
   cliCheck: hub.cliCheck,
