@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -16,7 +17,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-const protocolVersion = 13
+const protocolVersion = 14
 
 // maxFrameBytes cobre 15 MB de anexos em base64 mais o resto do turno (passo 15 · 03).
 const maxFrameBytes = 32 << 20
@@ -68,6 +69,7 @@ func defaultCapabilities() helloCapabilitiesWire {
 
 type helloExecutorsWire struct {
 	Claude executorInfo `json:"claude"`
+	Codex  executorInfo `json:"codex"`
 }
 
 type welcomeFrame struct {
@@ -178,7 +180,23 @@ type migrationConflictFrame struct {
 	ActivePath string `json:"activePath"`
 }
 
+type providerLoginRequestFrame struct {
+	Type       string `json:"type"`
+	ID         string `json:"id"`
+	OrgID      string `json:"orgId"`
+	ProviderID string `json:"providerId"`
+}
+
+type providerLoginCancelFrame struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+}
+
 func dialAndHandshake(ctx context.Context, address, token string, claude executorInfo) (*websocket.Conn, error) {
+	return dialAndHandshakeWithCodex(ctx, address, token, claude, executorInfo{})
+}
+
+func dialAndHandshakeWithCodex(ctx context.Context, address, token string, claude, codex executorInfo) (*websocket.Conn, error) {
 	u, err := url.Parse(address)
 	if err != nil {
 		return nil, fmt.Errorf("parse runner URL: %w", err)
@@ -198,6 +216,7 @@ func dialAndHandshake(ctx context.Context, address, token string, claude executo
 		OS: runtime.GOOS, Arch: runtime.GOARCH, RunnerVersion: runnerVersion,
 	}
 	hello.Executors.Claude = claude
+	hello.Executors.Codex = codex
 	hello.Capabilities = capabilitiesProvider()
 	if err := conn.Write(ctx, websocket.MessageText, mustJSON(hello)); err != nil {
 		conn.Close(websocket.StatusInternalError, "hello failed")
@@ -211,7 +230,7 @@ func dialAndHandshake(ctx context.Context, address, token string, claude executo
 	var welcome welcomeFrame
 	if err := json.Unmarshal(data, &welcome); err != nil || welcome.Type != "welcome" || welcome.ProtocolVersion != protocolVersion || welcome.MachineID == "" {
 		conn.Close(websocket.StatusPolicyViolation, "invalid welcome")
-		return nil, fmt.Errorf("invalid v11 welcome")
+		return nil, fmt.Errorf("invalid v14 welcome")
 	}
 	return conn, nil
 }
@@ -327,6 +346,8 @@ func runConnectionWithPingInterval(ctx context.Context, conn *websocket.Conn, pi
 	defer cancelConnection()
 	manager := newTurnManager(connectionCtx, writer)
 	defer manager.close()
+	providerLogins := newCodexProviderLoginManager(os.Getenv("CODEX_BIN"))
+	defer providerLogins.close()
 	reads := make(chan incomingMessage, 1)
 	go func() {
 		for {
@@ -438,6 +459,31 @@ func runConnectionWithPingInterval(ctx context.Context, conn *websocket.Conn, pi
 				var result mcpResultFrame
 				if json.Unmarshal(message.data, &result) == nil {
 					manager.resolveMCP(result)
+				}
+			case "provider.login.start", "provider.logout", "provider.status":
+				var request providerLoginRequestFrame
+				if json.Unmarshal(message.data, &request) != nil || request.ID == "" || request.OrgID == "" || request.ProviderID == "" {
+					continue
+				}
+				go func(request providerLoginRequestFrame) {
+					writerEmit := func(update providerLoginUpdateFrame) error { return writer.write(connectionCtx, update) }
+					switch request.Type {
+					case "provider.login.start":
+						_ = providerLogins.start(connectionCtx, request.ID, request.OrgID, request.ProviderID, writerEmit)
+					case "provider.logout":
+						_ = providerLogins.logout(connectionCtx, request.ID, request.OrgID, request.ProviderID, writerEmit)
+					case "provider.status":
+						_ = providerLogins.status(connectionCtx, request.ID, request.OrgID, request.ProviderID, writerEmit)
+					}
+				}(request)
+			case "provider.login.cancel":
+				var request providerLoginCancelFrame
+				if json.Unmarshal(message.data, &request) == nil && request.ID != "" {
+					go func(id string) {
+						_ = providerLogins.cancel(connectionCtx, id, func(update providerLoginUpdateFrame) error {
+							return writer.write(connectionCtx, update)
+						})
+					}(request.ID)
 				}
 			case "screen.watch", "screen.control", "screen.input", "screen.stop", "browser.help.resolved", "browser.profile.delete", "evidence.stored", "capabilities.refresh":
 				routeScreenFrame(manager.browser, manager.desktop, envelope.Type, message.data)

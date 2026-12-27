@@ -966,17 +966,22 @@ describe('MachineHub', () => {
     hub.open(v12);
     await hub.message(v12, JSON.stringify(hello(token, 12)));
     expect(v12.closed[0]?.code).toBe(1008);
+    // Passo 15 · 04, A1: o v13 não conhece o executor Codex e o login por código.
+    const v13 = new FakeSocket();
+    hub.open(v13);
+    await hub.message(v13, JSON.stringify(hello(token, 13)));
+    expect(v13.closed[0]?.code).toBe(1008);
     const socket1 = new FakeSocket();
     hub.open(socket1);
     await hub.message(socket1, JSON.stringify(hello(token)));
     expect(JSON.parse(socket1.sent[0] ?? 'null')).toEqual({
       type: 'welcome',
-      protocolVersion: 13,
+      protocolVersion: 14,
       machineId: 'machine',
     });
     expect((await db.select().from(schema.machines))[0]).toMatchObject({
       online: true,
-      protocolVersion: 13,
+      protocolVersion: 14,
     });
     now += 1;
     await hub.message(socket1, JSON.stringify({ type: 'ping', ts: 25 }));
@@ -1606,7 +1611,7 @@ describe('MachineHub', () => {
   });
 });
 
-function hello(token: string, protocolVersion: number = 13) {
+function hello(token: string, protocolVersion: number = 14) {
   return {
     type: 'hello',
     token,

@@ -440,6 +440,9 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 	if ctx.Err() != nil {
 		return failTurn("canceled", "turn canceled", false)
 	}
+	if turn.Provider != nil && turn.Provider.Kind == "chatgpt_subscription" {
+		return runCodexTurn(ctx, turn, emit, idleTimeout, exchange, migration)
+	}
 	if turn.Verify && turn.OrgID == "" {
 		return failTurn("protocol", "verify requires an organization workspace", false)
 	}
@@ -471,109 +474,14 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 	if iso != nil && turn.OrgID == "" {
 		return failTurn("protocol", "isolation requires an organization workspace", false)
 	}
-	var workDir string
-	var err error
-	var addDirs []string
-	var taskDirs []string
-	var privateSkillsRoot string
-	if turn.OrgID != "" {
-		runnerHome := os.Getenv("RUNNER_HOME")
-		if runnerHome == "" {
-			runnerHome = filepath.Join(userHome(), ".agents-yard-runner")
-		}
-		if turn.Verify && len(turn.Skills) > 0 {
-			return failTurn("protocol", "verify cannot mount persistent skills", false)
-		}
-		if turn.Verify {
-			// Verification must not prepare, chmod, migrate, or prune anything in the
-			// persistent runner home. It reads only the already-existing source roots.
-			if len(turn.VerifyRoots) == 0 {
-				return failTurn("protocol", "verify requires at least one source root", false)
-			}
-			for _, relative := range turn.VerifyRoots {
-				if err := validateVerifyRoot(turn.OrgID, relative); err != nil {
-					return failTurn("protocol", err.Error(), false)
-				}
-			}
-			runnerHomeAbs, absErr := filepath.Abs(runnerHome)
-			if absErr != nil {
-				return failTurn("protocol", "invalid runner home", false)
-			}
-			verifyDir, cleanup, copyErr := copyVerifyRoots(runnerHomeAbs, turn.VerifyRoots)
-			if copyErr != nil {
-				return failTurn("protocol", copyErr.Error(), false)
-			}
-			defer cleanup()
-			workDir, addDirs, taskDirs = verifyDir, []string{verifyDir}, nil
-			if err := os.Mkdir(filepath.Join(verifyDir, ".tmp"), 0700); err != nil {
-				return failTurn("unknown", "could not prepare verifier temporary directory", false)
-			}
-			turn.Prompt = rewriteVerifyPaths(turn.Prompt, runnerHomeAbs, verifyDir, turn.VerifyRoots)
-		} else {
-			var totalSkillBytes int
-			for _, skill := range turn.Skills {
-				for _, file := range skill.Files {
-					totalSkillBytes += len(file.Content)
-					if totalSkillBytes > 1024*1024 {
-						return failTurn("protocol", "turn skills exceed 1 MiB", false)
-					}
-				}
-			}
-			var warning *workspace.MigrationWarning
-			workDir, addDirs, taskDirs, warning, err = workspace.PrepareExecution(
-				runnerHome, turn.OrgID, turn.Agent.ID, turn.Agent.Handle, turn.CWD, turn.AddDirs,
-			)
-			if err != nil {
-				return failTurn("protocol", err.Error(), false)
-			}
-			if warning != nil && migration != nil {
-				if err := migration(*warning); err != nil {
-					return failTurn("unknown", "could not report agent folder migration conflict", true)
-				}
-			}
-			if len(turn.Skills) > 0 {
-				privateSkillsRoot, err = createPrivateSessionSkillsDirectory(
-					runnerHome, turn.OrgID, turn.Agent.ID, turn.SessionKey,
-				)
-				if err != nil {
-					return failTurn("protocol", err.Error(), false)
-				}
-				if err := rebuildPrivateSessionSkills(ctx, privateSkillsRoot, turn.Skills); err != nil {
-					if errors.Is(err, context.DeadlineExceeded) {
-						return failTurn("timeout", "turn timed out while waiting for skills", true)
-					}
-					if errors.Is(err, context.Canceled) {
-						return failTurn("canceled", "turn canceled while waiting for skills", false)
-					}
-					return failTurn("protocol", err.Error(), false)
-				}
-				addDirs = append(addDirs, privateSkillsRoot)
-				defer func() { _ = cleanupPrivateSessionSkills(privateSkillsRoot) }()
-			}
-			turn.Prompt = rewriteTurnSkillPaths(turn.Prompt, privateSkillsRoot, turn.Skills)
-			turn.SystemPrompt = rewriteTurnSkillPaths(turn.SystemPrompt, privateSkillsRoot, turn.Skills)
-		}
-	} else {
-		if len(turn.Skills) > 0 {
-			return failTurn("protocol", "skills require an organization workspace", false)
-		}
-		// Older in-process tests can still exercise the executor without a protocol turn.
-		workDir, err = agentWorkDir(turn.Agent)
-		if err != nil {
-			return failTurn("protocol", err.Error(), false)
-		}
-		if err := os.MkdirAll(workDir, 0700); err != nil {
-			return failTurn("unknown", "could not create agent working directory", false)
-		}
-		if err := os.Chmod(workDir, 0700); err != nil {
-			return failTurn("unknown", "could not protect agent working directory", false)
-		}
-		addDirs, err = prepareTaskDirs(turn.AddDirs)
-		if err != nil {
-			return failTurn("protocol", err.Error(), false)
-		}
-		taskDirs = addDirs
+	prepared, preparationResult := prepareTurnWorkspace(ctx, turn, migration)
+	if prepared == nil {
+		return preparationResult
 	}
+	defer prepared.cleanup()
+	turn = prepared.Turn
+	workDir, addDirs, taskDirs, privateSkillsRoot := prepared.WorkDir, prepared.AddDirs, prepared.TaskDirs, prepared.PrivateSkillsRoot
+	var err error
 	var isolated *turnIsolation
 	if iso != nil {
 		private, shared, classifyErr := classifyIsolationDirs(iso.home, turn.OrgID, turn.Agent.ID, workDir, addDirs, privateSkillsRoot, turn.Verify)
@@ -1275,58 +1183,13 @@ func createSandboxSettingsFileModeForTurnAndPrivateDirWithMcp(orgID, agentID str
 	if hasGlobMeta(runnerHome) {
 		return "", fmt.Errorf("sandbox: RUNNER_HOME contains glob metacharacters")
 	}
-	// Bloqueia o caminho como configurado e, se for diferente, o resolvido por symlink.
-	runnerHomes := []string{runnerHome}
-	if resolved, e := filepath.EvalSymlinks(runnerHome); e == nil && resolved != runnerHome {
-		runnerHomes = append(runnerHomes, resolved)
-	}
-	denyRead := []string{
-		"~/.ssh", "~/.aws", "~/.config/gcloud", "~/.config/gh", "~/.config/glab-cli", "~/.config/stripe", "~/.claude", "~/.gnupg",
-		"~/.vercel", "~/.supabase", "~/.fly", "~/Library/Application Support/com.vercel.cli",
-		"~/.netrc", "~/.npmrc", "~/.pypirc", "~/.docker", "~/.kube", "~/.gitconfig", "~/.git-credentials",
-		"<RUNNER_HOME>/config.json", "<RUNNER_HOME>/git", "<RUNNER_HOME>/run",
-	}
-	expanded := make([]string, 0, len(denyRead)+3)
-	for _, path := range denyRead {
-		switch {
-		case strings.HasPrefix(path, "~/"):
-			expanded = append(expanded, filepath.Join(userHome(), strings.TrimPrefix(path, "~/")))
-		case strings.HasPrefix(path, "<RUNNER_HOME>/"):
-			for _, root := range runnerHomes {
-				expanded = append(expanded, filepath.Join(root, strings.TrimPrefix(path, "<RUNNER_HOME>/")))
-			}
-		default:
-			expanded = append(expanded, path)
-		}
-	}
-	denyRead = expanded
 	extra, err := extraDenyRead()
 	if err != nil {
 		return "", err
 	}
-	denyRead = append(denyRead, extra...)
-	if orgID != "" {
-		orgsRoot := filepath.Join(runnerHome, "orgs")
-		orgs, err := os.ReadDir(orgsRoot)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("sandbox: cannot read organization directories: %w", err)
-		}
-		for _, org := range orgs {
-			if org.Name() != orgID {
-				denyRead = append(denyRead, filepath.Join(orgsRoot, org.Name()))
-			}
-		}
-		denyRead = append(denyRead, filepath.Join(orgsRoot, orgID, "skills"))
-		agentsRoot := filepath.Join(orgsRoot, orgID, "agents")
-		agentEntries, err := os.ReadDir(agentsRoot)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("sandbox: cannot read agent directories: %w", err)
-		}
-		for _, entry := range agentEntries {
-			if entry.Name() != agentID {
-				denyRead = append(denyRead, filepath.Join(agentsRoot, entry.Name()))
-			}
-		}
+	denyRead, err := sandboxDenyReadPaths(runnerHome, orgID, agentID)
+	if err != nil {
+		return "", err
 	}
 	settings := struct {
 		AutoMemoryEnabled bool                            `json:"autoMemoryEnabled"`
@@ -1455,6 +1318,71 @@ func createSandboxSettingsFileModeForTurnAndPrivateDirWithMcp(orgID, agentID str
 		return "", err
 	}
 	return path, nil
+}
+
+// sandboxDenyReadPaths is the shared secret, sibling-organization and sibling-agent deny map used by each engine.
+func sandboxDenyReadPaths(runnerHome, orgID, agentID string) ([]string, error) {
+	userHome, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(userHome) {
+		return nil, fmt.Errorf("sandbox: home do usuário indisponível")
+	}
+	runnerHome, err = filepath.Abs(runnerHome)
+	if err != nil || hasGlobMeta(runnerHome) {
+		return nil, fmt.Errorf("sandbox: invalid RUNNER_HOME")
+	}
+	runnerHomes := []string{runnerHome}
+	if resolved, e := filepath.EvalSymlinks(runnerHome); e == nil && resolved != runnerHome {
+		runnerHomes = append(runnerHomes, resolved)
+	}
+	denyRead := []string{
+		"~/.ssh", "~/.aws", "~/.config/gcloud", "~/.config/gh", "~/.config/glab-cli", "~/.config/stripe", "~/.claude", "~/.gnupg",
+		"~/.vercel", "~/.supabase", "~/.fly", "~/Library/Application Support/com.vercel.cli",
+		"~/.netrc", "~/.npmrc", "~/.pypirc", "~/.docker", "~/.kube", "~/.gitconfig", "~/.git-credentials",
+		"<RUNNER_HOME>/config.json", "<RUNNER_HOME>/git", "<RUNNER_HOME>/run",
+	}
+	expanded := make([]string, 0, len(denyRead)+3)
+	for _, entry := range denyRead {
+		switch {
+		case strings.HasPrefix(entry, "~/"):
+			expanded = append(expanded, filepath.Join(userHome, strings.TrimPrefix(entry, "~/")))
+		case strings.HasPrefix(entry, "<RUNNER_HOME>/"):
+			for _, root := range runnerHomes {
+				expanded = append(expanded, filepath.Join(root, strings.TrimPrefix(entry, "<RUNNER_HOME>/")))
+			}
+		default:
+			expanded = append(expanded, entry)
+		}
+	}
+	extra, err := extraDenyRead()
+	if err != nil {
+		return nil, err
+	}
+	expanded = append(expanded, extra...)
+	if orgID == "" {
+		return expanded, nil
+	}
+	orgsRoot := filepath.Join(runnerHome, "orgs")
+	orgs, err := os.ReadDir(orgsRoot)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("sandbox: cannot read organization directories: %w", err)
+	}
+	for _, org := range orgs {
+		if org.Name() != orgID {
+			expanded = append(expanded, filepath.Join(orgsRoot, org.Name()))
+		}
+	}
+	expanded = append(expanded, filepath.Join(orgsRoot, orgID, "skills"))
+	agentsRoot := filepath.Join(orgsRoot, orgID, "agents")
+	agentEntries, err := os.ReadDir(agentsRoot)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("sandbox: cannot read agent directories: %w", err)
+	}
+	for _, entry := range agentEntries {
+		if entry.Name() != agentID {
+			expanded = append(expanded, filepath.Join(agentsRoot, entry.Name()))
+		}
+	}
+	return expanded, nil
 }
 
 func prepareTaskDirs(addDirs []string) ([]string, error) {

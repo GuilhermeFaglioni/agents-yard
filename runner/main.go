@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+
+	"github.com/coder/websocket"
 )
 
 func main() {
@@ -27,6 +29,8 @@ func main() {
 	if token == "" {
 		log.Fatal("RUNNER_TOKEN é obrigatório")
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	unlockRunnerHome, err := acquireRunnerHomeLockAndSweep(runnerHome())
 	if err != nil {
 		log.Fatal("could not start runner: ", err)
@@ -37,9 +41,11 @@ func main() {
 	}
 	bin := os.Getenv("CLAUDE_BIN")
 	claude := detectClaude(bin)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	if err := runSupervisor(ctx, address, token, claude, dialAndHandshake, sleepContext, jitterBackoff); err != nil && ctx.Err() == nil {
+	codex := detectCodex(os.Getenv("CODEX_BIN"))
+	dial := func(ctx context.Context, address, token string, claude executorInfo) (*websocket.Conn, error) {
+		return dialAndHandshakeWithCodex(ctx, address, token, claude, codex)
+	}
+	if err := runSupervisor(ctx, address, token, claude, dial, sleepContext, jitterBackoff); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
 	}
 }

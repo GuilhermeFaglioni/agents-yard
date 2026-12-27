@@ -135,8 +135,8 @@ func TestA8TurnToolsAndAddDirsMatchV8ProtocolSchemaFields(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if schema.Title != "Agents Yard runner protocol v11" || !ok || tools.Type != "array" || tools.Items.Type != "string" || slices.Contains(schema.Defs.BrainTurnWire.Required, "tools") || !addDirsOK || addDirs.Type != "array" || addDirs.Items.Type != "string" || slices.Contains(schema.Defs.BrainTurnWire.Required, "addDirs") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "orgId") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "cwd") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "followUp") {
-		t.Fatalf("A13: Go turn fields differ from the v11 schema: %+v", schema)
+	if schema.Title != "Agents Yard runner protocol v14" || !ok || tools.Type != "array" || tools.Items.Type != "string" || slices.Contains(schema.Defs.BrainTurnWire.Required, "tools") || !addDirsOK || addDirs.Type != "array" || addDirs.Items.Type != "string" || slices.Contains(schema.Defs.BrainTurnWire.Required, "addDirs") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "orgId") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "cwd") || !slices.Contains(schema.Defs.BrainTurnWire.Required, "followUp") {
+		t.Fatalf("A13: Go turn fields differ from the v14 schema: %+v", schema)
 	}
 
 	encoded, err := json.Marshal(brainTurnWire{OrgID: "org-1", CWD: "orgs/org-1/workspace", Tools: []string{"Read", "Glob", "Grep"}, AddDirs: []string{"orgs/org-1/workspace", "tasks/0193abcd1234"}})
@@ -327,4 +327,57 @@ func keys(values map[string]json.RawMessage) []string {
 
 func helloExecutors(claude executorInfo) helloExecutorsWire {
 	return helloExecutorsWire{Claude: claude}
+}
+
+func TestA1CodexProtocolFramesMatchV14Schema(t *testing.T) {
+	codex := executorInfo{Available: true, Version: stringPtr("0.179.0")}
+	executorsJSON, err := json.Marshal(helloExecutorsWire{Claude: executorInfo{}, Codex: codex})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var executors wireprotocol.HelloExecutors
+	if err := json.Unmarshal(executorsJSON, &executors); err != nil || executors.Codex == nil || !executors.Codex.Available || executors.Codex.Version == nil || *executors.Codex.Version != "0.179.0" {
+		t.Fatalf("A1: generated hello executors rejected Codex metadata: %s (%v)", executorsJSON, err)
+	}
+
+	providerJSON, err := json.Marshal(modelProviderWire{Kind: "chatgpt_subscription", ID: "provider-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var provider wireprotocol.ModelProviderWire
+	if err := json.Unmarshal(providerJSON, &provider); err != nil || provider.Id == nil || *provider.Id != "provider-1" || provider.Kind != wireprotocol.ModelProviderWireKindChatgptSubscription {
+		t.Fatalf("A1: generated model provider rejected Codex subscription: %s (%v)", providerJSON, err)
+	}
+
+	frames := []struct {
+		name   string
+		value  any
+		target any
+	}{
+		{"provider.login.start", providerLoginRequestFrame{Type: "provider.login.start", ID: "login-1", OrgID: "org-1", ProviderID: "provider-1"}, &wireprotocol.ProviderLoginStart{}},
+		{"provider.login.cancel", providerLoginCancelFrame{Type: "provider.login.cancel", ID: "login-1"}, &wireprotocol.ProviderLoginCancel{}},
+		{"provider.logout", providerLoginRequestFrame{Type: "provider.logout", ID: "logout-1", OrgID: "org-1", ProviderID: "provider-1"}, &wireprotocol.ProviderLogout{}},
+		{"provider.status", providerLoginRequestFrame{Type: "provider.status", ID: "status-1", OrgID: "org-1", ProviderID: "provider-1"}, &wireprotocol.ProviderStatus{}},
+		{"provider.login.update", providerLoginUpdateFrame{Type: "provider.login.update", ID: "login-1", OrgID: "org-1", ProviderID: "provider-1", Status: "connected", Email: "p***@example.test"}, &wireprotocol.ProviderLoginUpdate{}},
+	}
+	for _, frame := range frames {
+		t.Run(frame.name, func(t *testing.T) {
+			data, err := json.Marshal(frame.value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(data, frame.target); err != nil {
+				t.Fatalf("A1: generated Go frame rejected %s: %s (%v)", frame.name, data, err)
+			}
+		})
+	}
+
+	var invalid wireprotocol.ProviderLoginStart
+	if err := json.Unmarshal([]byte(`{"type":"provider.login.start","id":"login-1","orgId":"../org","providerId":"provider-1"}`), &invalid); err == nil {
+		t.Fatal("A1: generated Go frame accepted an unsafe org path component")
+	}
+	var invalidStatus wireprotocol.ProviderLoginUpdate
+	if err := json.Unmarshal([]byte(`{"type":"provider.login.update","id":"login-1","orgId":"org-1","providerId":"provider-1","status":"accepted"}`), &invalidStatus); err == nil {
+		t.Fatal("A1: generated Go frame accepted an unknown login status")
+	}
 }
