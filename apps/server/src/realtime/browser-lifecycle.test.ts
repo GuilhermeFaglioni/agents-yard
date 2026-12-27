@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { type Db, newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
+import { createAuth } from '../auth';
+import { createTestSession } from '../test-auth';
 import { createBrowserRealtime } from './browser';
 import { createMemoryEventBus } from './events';
 
@@ -22,6 +24,81 @@ const fakeSocket = () => {
 const req = new Request('http://localhost/api/ws?orgId=o1');
 
 describe('ciclo de vida do socket do navegador', () => {
+  it('A9: models.updated chega a todos os membros da org sem dados do login', async () => {
+    const db = await createTestDb();
+    databases.push(db);
+    const ownerSession = await createTestSession(db);
+    const memberSession = await createTestSession(db);
+    const outsiderSession = await createTestSession(db);
+    const orgId = newId();
+    const outsiderOrgId = newId();
+    await db.insert(schema.organizations).values([
+      { id: orgId, name: 'Org', slug: orgId },
+      { id: outsiderOrgId, name: 'Outside', slug: outsiderOrgId },
+    ]);
+    await db.insert(schema.members).values([
+      {
+        id: newId(),
+        orgId,
+        userId: ownerSession.user.id,
+        role: 'owner',
+      },
+      {
+        id: newId(),
+        orgId,
+        userId: memberSession.user.id,
+        role: 'member',
+      },
+      {
+        id: newId(),
+        orgId: outsiderOrgId,
+        userId: outsiderSession.user.id,
+        role: 'owner',
+      },
+    ]);
+    const auth = createAuth({
+      db,
+      secret: 'test-secret-that-is-at-least-32-characters-long',
+      baseURL: 'http://localhost:3000',
+      trustedOrigins: ['http://localhost:3000'],
+      rateLimit: false,
+    });
+    const eventBus = createMemoryEventBus();
+    const realtime = createBrowserRealtime({
+      db,
+      auth,
+      engine: {} as never,
+      eventBus,
+    });
+    await realtime.ready;
+    const frames = [[], [], []] as string[][];
+    const sockets = frames.map((received) => ({
+      send: (frame: string) => received.push(frame),
+      close() {},
+    }));
+    for (const [socket, session, targetOrgId] of [
+      [sockets[0], ownerSession, orgId],
+      [sockets[1], memberSession, orgId],
+      [sockets[2], outsiderSession, outsiderOrgId],
+    ] as const)
+      await realtime.open(
+        socket,
+        new Request(`http://localhost/api/ws?orgId=${targetOrgId}`, {
+          headers: { cookie: session.cookie },
+        }),
+      );
+
+    await eventBus.publish({ type: 'models.updated', orgId });
+    expect(frames[0]?.map((frame) => JSON.parse(frame))).toEqual([
+      { type: 'models.updated', orgId },
+    ]);
+    expect(frames[1]?.map((frame) => JSON.parse(frame))).toEqual([
+      { type: 'models.updated', orgId },
+    ]);
+    expect(frames[2]).toEqual([]);
+    await realtime.closeAll();
+  });
+
   it('erro inesperado no open fecha o socket com 1011 e não o deixa pendente', async () => {
     const auth = {
       api: {

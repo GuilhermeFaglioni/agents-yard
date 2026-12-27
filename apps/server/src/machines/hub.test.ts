@@ -255,6 +255,24 @@ describe('MachineHub', () => {
     turnController.abort();
     await turnNext;
   });
+  it('A1: hello v14 aceita Codex opcional e guarda disponibilidade por máquina', async () => {
+    const { db, socket, hub } = await connectedHub({
+      available: true,
+      version: '0.179.0',
+    });
+    cleanup.push(() => db.$client.close());
+    expect(socket.closed).toEqual([]);
+    expect(socket.sent.map((value) => JSON.parse(value))).toContainEqual({
+      type: 'welcome',
+      protocolVersion: 14,
+      machineId: 'machine',
+    });
+    expect(
+      (
+        hub as unknown as { codexAvailable(machineId: string): boolean }
+      ).codexAvailable('machine'),
+    ).toBe(true);
+  });
   it('routes file operations through the oldest canonical machine when several exist', async () => {
     const { db, hub, socket } = await connectedHub();
     cleanup.push(() => db.$client.close());
@@ -1611,7 +1629,11 @@ describe('MachineHub', () => {
   });
 });
 
-function hello(token: string, protocolVersion: number = 14) {
+function hello(
+  token: string,
+  protocolVersion: number = 14,
+  codex?: { available: boolean; version: string | null },
+) {
   return {
     type: 'hello',
     token,
@@ -1619,7 +1641,10 @@ function hello(token: string, protocolVersion: number = 14) {
     os: 'linux',
     arch: 'x64',
     runnerVersion: 'test',
-    executors: { claude: { available: true, version: '1' } },
+    executors: {
+      claude: { available: true, version: '1' },
+      ...(codex ? { codex } : {}),
+    },
     capabilities: {
       browser: { installed: false },
       desktop: {
@@ -1632,7 +1657,10 @@ function hello(token: string, protocolVersion: number = 14) {
   };
 }
 
-async function connectedHub() {
+async function connectedHub(codex?: {
+  available: boolean;
+  version: string | null;
+}) {
   const db = await createTestDb();
   const token = 'secret-token';
   const tokenHash = await Bun.CryptoHasher.hash('sha256', token, 'hex');
@@ -1646,7 +1674,7 @@ async function connectedHub() {
   const hub = createMachineHub({ db, timers });
   const socket = new FakeSocket();
   hub.open(socket);
-  await hub.message(socket, JSON.stringify(hello(token)));
+  await hub.message(socket, JSON.stringify(hello(token, 14, codex)));
   return { db, hub, socket, timers };
 }
 
