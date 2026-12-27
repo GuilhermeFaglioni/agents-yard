@@ -1512,6 +1512,40 @@ it('A10: cartão cuja chamada acabou (queda do runner ou reinício) não pode ma
   }
 });
 
+it('A10: chamada que o hub já encerrou não cria cartão', async () => {
+  const f = await createEngineFixture();
+  try {
+    const ctx = await runningContext(f);
+    ctx.mcpServers = [{ id: 'calendar-id', name: 'calendar' }];
+    const gateway = createToolGateway({
+      db: f.db,
+      queue: f.queue,
+      events: { publish: () => {} },
+      mcpElicitationTimeoutMs: 30,
+    });
+    const reply = await elicit(gateway).requestMcpElicitation(
+      ctx,
+      'atrasada',
+      {
+        mcp_server_name: 'calendar',
+        message: 'Confirmar esta ação?',
+        mode: 'form',
+        requested_schema: { type: 'object', properties: {} },
+      },
+      () => false,
+    );
+    expect(hookOutput(reply).hookSpecificOutput.action).toBe('cancel');
+    expect(
+      await f.db
+        .select()
+        .from(schema.approvals)
+        .where(eq(schema.approvals.runId, ctx.runId)),
+    ).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
 it('A8: sem id, a negativa de uma chamada não é afirmada para outra do mesmo conector', async () => {
   const f = await createEngineFixture();
   try {
@@ -1550,7 +1584,7 @@ it('A8: sem id, a negativa de uma chamada não é afirmada para outra do mesmo c
         }),
       ).hookSpecificOutput.additionalContext;
       expect(context).toStartWith('Only if this tool result says');
-      expect(context).toContain('denied');
+      expect(context).toContain('possibly for another call');
     }
   } finally {
     await f.close();

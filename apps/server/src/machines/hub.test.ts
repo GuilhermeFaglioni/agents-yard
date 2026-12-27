@@ -98,6 +98,7 @@ describe('MachineHub', () => {
     });
     const timers = new ManualTimers();
     let activeCall: (() => boolean) | undefined;
+    let ordinaryActive: (() => boolean) | undefined;
     const hub = createMachineHub({
       db: fixture.db,
       timers,
@@ -113,6 +114,7 @@ describe('MachineHub', () => {
           );
           return { type: 'mcp.result', id: call.id, ok: true, result };
         }
+        ordinaryActive = isActive;
         return new Promise(() => {});
       },
     });
@@ -207,6 +209,9 @@ describe('MachineHub', () => {
         );
       }),
     ).toBe(false);
+    // A10: o prazo do hub encerra a chamada dele, e só a dele.
+    expect(ordinaryActive?.()).toBe(false);
+    expect(activeCall?.()).toBe(true);
     expect(approvals).toHaveLength(1);
 
     fakeNow += 15_000;
@@ -235,9 +240,7 @@ describe('MachineHub', () => {
       hookSpecificOutput: { action: 'accept', content: {} },
     });
     expect(fakeNow - start).toBe(45_000);
-    // A10: a queda do runner encerra a chamada, e o gateway fica sabendo.
-    expect(activeCall?.()).toBe(true);
-    hub.close(socket);
+    // A10: respondida, a chamada acabou.
     expect(activeCall?.()).toBe(false);
     turnController.abort();
     await turnNext;
