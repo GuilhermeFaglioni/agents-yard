@@ -267,7 +267,7 @@ hub = createMachineHub({
       home: request.home,
     });
   },
-  mcpCall: async (call, turn) => {
+  mcpCall: async (call, turn, isActive) => {
     const ctx = turn.turnCtx;
     if (!ctx)
       return {
@@ -302,7 +302,13 @@ hub = createMachineHub({
         call.kind === 'list'
           ? { tools: await gateway.listTools(ctx) }
           : call.kind === 'permission'
-            ? await dispatchMcpPermission(gateway, ctx, call, sessionSkillsRoot)
+            ? await dispatchMcpPermission(
+                gateway,
+                ctx,
+                call,
+                sessionSkillsRoot,
+                isActive,
+              )
             : await gateway.call(ctx, {
                 name: call.name ?? '',
                 input: call.input,

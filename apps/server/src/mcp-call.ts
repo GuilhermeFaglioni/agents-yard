@@ -6,27 +6,25 @@ type McpPermissionGateway = Pick<
   'permission' | 'requestMcpElicitation' | 'mcpElicitationResult'
 >;
 
-const MCP_HOOK_AUTHENTICATED_FIELD = '__yard_hook_authenticated';
+const HOOK_NAMES = ['mcp__yard__elicitation', 'mcp__yard__elicitation_result'];
 
-function verifiedHookInput(call: McpCall) {
-  if (
-    call.name !== 'mcp__yard__elicitation' &&
-    call.name !== 'mcp__yard__elicitation_result'
-  )
-    return call.input;
-  if (call.kind !== 'permission')
-    throw new Error('Reserved MCP hook requires runner authentication');
-  if (
-    call.input === null ||
-    typeof call.input !== 'object' ||
-    Array.isArray(call.input) ||
-    (call.input as Record<string, unknown>)[MCP_HOOK_AUTHENTICATED_FIELD] !==
-      true
-  )
-    throw new Error('Reserved MCP hook requires runner authentication');
-  const input = { ...(call.input as Record<string, unknown>) };
-  delete input[MCP_HOOK_AUTHENTICATED_FIELD];
-  return input;
+/**
+ * O runner só usa este formato de id depois de conferir o segredo do hook (R14). O agente escolhe o conteúdo da
+ * chamada, nunca o id do quadro; um runner antigo monta sempre `<turno>-<n>`.
+ */
+export function isAuthenticatedMcpHook(call: {
+  id?: unknown;
+  turnId?: unknown;
+  kind?: unknown;
+  name?: unknown;
+}) {
+  return (
+    call.kind === 'permission' &&
+    typeof call.name === 'string' &&
+    HOOK_NAMES.includes(call.name) &&
+    typeof call.id === 'string' &&
+    call.id.startsWith(`hook:${call.turnId}-`)
+  );
 }
 
 export function dispatchMcpPermission(
@@ -34,12 +32,14 @@ export function dispatchMcpPermission(
   ctx: TurnCtx,
   call: McpCall,
   sessionSkillsRoot?: string,
+  isActive?: () => boolean,
 ) {
-  const input = verifiedHookInput(call);
+  if (HOOK_NAMES.includes(call.name ?? '') && !isAuthenticatedMcpHook(call))
+    throw new Error('Reserved MCP hook requires runner authentication');
   if (call.name === 'mcp__yard__elicitation')
-    return gateway.requestMcpElicitation(ctx, call.id, input);
+    return gateway.requestMcpElicitation(ctx, call.id, call.input, isActive);
   if (call.name === 'mcp__yard__elicitation_result')
-    return gateway.mcpElicitationResult(ctx, input);
+    return gateway.mcpElicitationResult(ctx, call.input);
   return gateway.permission(ctx, {
     tool: call.name ?? '',
     input: call.input,

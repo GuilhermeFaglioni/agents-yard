@@ -26,6 +26,7 @@ import type {
 } from '@agents-yard/protocol';
 import { PROTOCOL_VERSION } from '@agents-yard/protocol';
 import { and, asc, eq, lte, sql } from 'drizzle-orm';
+import { isAuthenticatedMcpHook } from '../mcp-call';
 import type { EventReference } from '../realtime/events';
 
 export interface RunnerSocket {
@@ -77,7 +78,6 @@ export class MachineFileError extends Error {
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 const MCP_CALL_TIMEOUT_MS = 30_000;
 const MCP_ELICITATION_HUB_TIMEOUT_MS = 240_000;
-const MCP_HOOK_AUTHENTICATED_FIELD = '__yard_hook_authenticated';
 const FRAME_MAX_BASE64 = 273068;
 const EVIDENCE_MAX_BYTES = 1024 * 1024;
 const PERMISSION_STATES = ['granted', 'denied', 'unknown'];
@@ -311,7 +311,12 @@ export function createMachineHub({
 }: {
   screen?: ScreenFrameSink;
   db: Db;
-  mcpCall?: (call: McpCall, turn: BrainTurn) => Promise<McpResult> | McpResult;
+  /** `isActive`: o turno e a conexão que fizeram a chamada ainda existem. */
+  mcpCall?: (
+    call: McpCall,
+    turn: BrainTurn,
+    isActive: () => boolean,
+  ) => Promise<McpResult> | McpResult;
   cliAuthorize?: (
     request: {
       runId: string;
@@ -1050,16 +1055,13 @@ export function createMachineHub({
       }
       let timeoutHandle: unknown;
       try {
-        const callInput =
-          frame.input !== null &&
-          typeof frame.input === 'object' &&
-          !Array.isArray(frame.input)
-            ? (frame.input as Record<string, unknown>)
-            : null;
         const authenticatedElicitation =
-          frame.kind === 'permission' &&
           frame.name === 'mcp__yard__elicitation' &&
-          callInput?.[MCP_HOOK_AUTHENTICATED_FIELD] === true;
+          isAuthenticatedMcpHook(frame);
+        const isActive = () =>
+          pending.get(frame.turnId as string) === p &&
+          !p.done &&
+          sockets.get(machineId) === socket;
         const timeout = new Promise<McpResult>((resolve) => {
           timeoutHandle = timers.setTimeout(
             () =>
@@ -1079,7 +1081,7 @@ export function createMachineHub({
         });
         const request = mcpCall
           ? Promise.resolve().then(() =>
-              mcpCall(frame as unknown as McpCall, turn),
+              mcpCall(frame as unknown as McpCall, turn, isActive),
             )
           : Promise.resolve({
               type: 'mcp.result',

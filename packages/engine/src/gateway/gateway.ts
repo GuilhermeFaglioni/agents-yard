@@ -1301,7 +1301,13 @@ const SCREEN_APPROVAL_TTL = 10 * 60_000;
 const HELP_TTL = 30 * 60_000;
 const MCP_ELICITATION_TIMEOUT = 230_000;
 const MCP_ELICITATION_APPROVAL_TYPE = '__yard_internal_mcp_elicitation__';
-const MCP_HOOK_AUTHENTICATED_FIELD = '__yard_hook_authenticated';
+/** Entre leituras do cartão; a pessoa não percebe a diferença e o banco não sofre. */
+const MCP_ELICITATION_POLL = 500;
+/**
+ * Cartões com uma chamada esperando neste processo (R15). Depois de queda do runner ou reinício do servidor o cartão
+ * some daqui, e a decisão é recusada.
+ */
+const liveMcpElicitations = new Map<string, () => boolean>();
 const MCP_ELICITATION_REPORTED = {
   approved: 'yard_mcp_elicitation:approved',
   denied: 'yard_mcp_elicitation:denied',
@@ -2114,6 +2120,7 @@ export function createToolGateway(deps: {
     ctx: TurnCtx,
     requestId: string,
     rawInput: unknown,
+    isActive: () => boolean = () => true,
   ) {
     const input = asRecord(rawInput);
     const serverName = strictText(input.mcp_server_name, 100);
@@ -2251,77 +2258,93 @@ export function createToolGateway(deps: {
     )
       return elicitationHookReply('cancel');
 
-    const approval = await approvalDTO(db, result.approval);
-    await events.publish({
-      type: 'approval.updated',
-      orgId: ctx.orgId,
-      channelId: ctx.channelId,
-      taskId: approval.taskId,
-      approval,
-    });
-    if (result.kind === 'expired') return elicitationHookReply('cancel');
+    const live = result.approval;
+    liveMcpElicitations.set(live.id, isActive);
+    try {
+      const approval = await approvalDTO(db, result.approval);
+      await events.publish({
+        type: 'approval.updated',
+        orgId: ctx.orgId,
+        channelId: ctx.channelId,
+        taskId: approval.taskId,
+        approval,
+      });
+      if (result.kind === 'expired') return elicitationHookReply('cancel');
 
-    const deadline = result.approval.expiresAt.getTime();
-    while (true) {
-      const [[run], [current]] = await Promise.all([
-        db
-          .select({
-            status: schema.agentRuns.status,
-            turnSeq: schema.agentRuns.turnSeq,
-          })
-          .from(schema.agentRuns)
-          .where(
-            and(
-              eq(schema.agentRuns.id, ctx.runId),
-              eq(schema.agentRuns.orgId, ctx.orgId),
+      const deadline = result.approval.expiresAt.getTime();
+      while (true) {
+        const [[run], [current]] = await Promise.all([
+          db
+            .select({
+              status: schema.agentRuns.status,
+              turnSeq: schema.agentRuns.turnSeq,
+            })
+            .from(schema.agentRuns)
+            .where(
+              and(
+                eq(schema.agentRuns.id, ctx.runId),
+                eq(schema.agentRuns.orgId, ctx.orgId),
+              ),
             ),
-          ),
-        db
-          .select()
-          .from(schema.approvals)
-          .where(eq(schema.approvals.id, result.approval.id)),
-      ]);
-      if (run?.status !== 'running' || run?.turnSeq !== ctx.turnSeq) {
-        await expireMcpElicitation(result.approval.id, 'inactive');
-        await markMcpElicitationResult(result.approval.id, 'not_received');
-        return elicitationHookReply('cancel');
-      }
-      if (current?.status === 'approved') {
-        await markMcpElicitationResult(result.approval.id, 'approved');
-        return elicitationHookReply('accept', form?.ok ? form.content : {});
-      }
-      if (current?.status === 'denied') {
-        await markMcpElicitationResult(result.approval.id, 'denied');
-        return elicitationHookReply('decline');
-      }
-      if (current?.status === 'expired') {
-        await markMcpElicitationResult(result.approval.id, 'not_received');
-        return elicitationHookReply('cancel');
-      }
-      if (clock().getTime() >= deadline) {
-        const settled = await expireMcpElicitation(
-          result.approval.id,
-          'timeout',
-        );
-        if (settled.active && settled.status === 'approved') {
+          db
+            .select()
+            .from(schema.approvals)
+            .where(eq(schema.approvals.id, result.approval.id)),
+        ]);
+        if (
+          !isActive() ||
+          run?.status !== 'running' ||
+          run?.turnSeq !== ctx.turnSeq
+        ) {
+          await expireMcpElicitation(result.approval.id, 'inactive');
+          await markMcpElicitationResult(result.approval.id, 'not_received');
+          return elicitationHookReply('cancel');
+        }
+        if (current?.status === 'approved') {
           await markMcpElicitationResult(result.approval.id, 'approved');
           return elicitationHookReply('accept', form?.ok ? form.content : {});
         }
-        if (settled.active && settled.status === 'denied') {
+        if (current?.status === 'denied') {
           await markMcpElicitationResult(result.approval.id, 'denied');
           return elicitationHookReply('decline');
         }
-        if (settled.active && settled.status === 'pending') {
-          await mcpElicitationWait(
-            Math.min(50, Math.max(1, deadline - clock().getTime())),
-          );
-          continue;
+        if (current?.status === 'expired') {
+          await markMcpElicitationResult(result.approval.id, 'not_received');
+          return elicitationHookReply('cancel');
         }
-        return elicitationHookReply('cancel');
+        if (clock().getTime() >= deadline) {
+          const settled = await expireMcpElicitation(
+            result.approval.id,
+            'timeout',
+          );
+          if (settled.active && settled.status === 'approved') {
+            await markMcpElicitationResult(result.approval.id, 'approved');
+            return elicitationHookReply('accept', form?.ok ? form.content : {});
+          }
+          if (settled.active && settled.status === 'denied') {
+            await markMcpElicitationResult(result.approval.id, 'denied');
+            return elicitationHookReply('decline');
+          }
+          if (settled.active && settled.status === 'pending') {
+            await mcpElicitationWait(
+              Math.min(
+                MCP_ELICITATION_POLL,
+                Math.max(1, deadline - clock().getTime()),
+              ),
+            );
+            continue;
+          }
+          return elicitationHookReply('cancel');
+        }
+        await mcpElicitationWait(
+          Math.min(
+            MCP_ELICITATION_POLL,
+            Math.max(1, deadline - clock().getTime()),
+          ),
+        );
       }
-      await mcpElicitationWait(
-        Math.min(50, Math.max(1, deadline - clock().getTime())),
-      );
+    } finally {
+      liveMcpElicitations.delete(live.id);
     }
   }
 
@@ -2475,20 +2498,31 @@ export function createToolGateway(deps: {
         const hasStoredElicitationId = sameServer.some((row) =>
           validHookId(asRecord(row.input).elicitationId),
         );
-        const candidates =
-          toolUseId && hasStoredToolUseId
+        const byToolUse = Boolean(toolUseId) && hasStoredToolUseId;
+        const byElicitation =
+          !byToolUse && Boolean(elicitationId) && hasStoredElicitationId;
+        const candidates = byToolUse
+          ? sameServer.filter(
+              (row) => validHookId(asRecord(row.input).toolUseId) === toolUseId,
+            )
+          : byElicitation
             ? sameServer.filter(
                 (row) =>
-                  validHookId(asRecord(row.input).toolUseId) === toolUseId,
+                  validHookId(asRecord(row.input).elicitationId) ===
+                  elicitationId,
               )
-            : elicitationId && hasStoredElicitationId
-              ? sameServer.filter(
-                  (row) =>
-                    validHookId(asRecord(row.input).elicitationId) ===
-                    elicitationId,
-                )
-              : sameServer;
+            : sameServer;
         if (!candidates.length) return null;
+        if (!byToolUse && !byElicitation) {
+          // Sem vínculo confiável o resultado pode ser de outra chamada: não consome, e o aviso é condicional.
+          const outcomes = new Set(candidates.map((row) => row.systemReason));
+          if (outcomes.size > 1) return { kind: 'ambiguous' as const };
+          return {
+            kind: outcomes.has(MCP_ELICITATION_REPORTED.denied)
+              ? ('maybeDenied' as const)
+              : ('maybeNotReceived' as const),
+          };
+        }
         const ids = candidates.map((row) => row.id);
         const claimed = await tx
           .update(schema.approvals)
@@ -2520,9 +2554,13 @@ export function createToolGateway(deps: {
           ? 'The person explicitly denied this MCP confirmation in Agents Yard. Report that decision and do not retry automatically.'
           : consumed?.kind === 'notReceived'
             ? 'The MCP confirmation did not receive a response from the person in Agents Yard. Do not say the person declined it and do not retry automatically.'
-            : consumed?.kind === 'ambiguous'
-              ? 'An MCP confirmation result is available, but it could not be correlated with one request. Do not claim that the person denied it; report only the connector result and do not retry automatically.'
-              : null;
+            : consumed?.kind === 'maybeDenied'
+              ? 'Only if this tool result says the confirmation was declined or canceled: the person denied it in Agents Yard, so report that and do not retry automatically. Otherwise ignore this note.'
+              : consumed?.kind === 'maybeNotReceived'
+                ? 'Only if this tool result says the confirmation was declined or canceled: it did not receive a response from the person in Agents Yard, so do not say the person declined it and do not retry automatically. Otherwise ignore this note.'
+                : consumed?.kind === 'ambiguous'
+                  ? 'An MCP confirmation result is available, but it could not be correlated with one request. Do not claim that the person denied it; report only the connector result and do not retry automatically.'
+                  : null;
     }
     return {
       hookSpecificOutput: {
@@ -6572,7 +6610,11 @@ export function createToolGateway(deps: {
         );
       if (row.toolName === MCP_ELICITATION_APPROVAL_TYPE) {
         const elicitation = asRecord(row.input);
-        if (run?.status !== 'running' || run.turnSeq !== elicitation.turnSeq) {
+        if (
+          !liveMcpElicitations.get(row.id)?.() ||
+          run?.status !== 'running' ||
+          run.turnSeq !== elicitation.turnSeq
+        ) {
           const [expired] = await tx
             .update(schema.approvals)
             .set({

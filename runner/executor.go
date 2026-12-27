@@ -85,12 +85,11 @@ type claudeHookEntry struct {
 }
 
 const (
-	mcpHookSecretField        = "yard_hook_secret"
-	mcpHookAuthenticatedField = "__yard_hook_authenticated"
-	mcpHookElicitationName    = "mcp__yard__elicitation"
-	mcpHookResultName         = "mcp__yard__elicitation_result"
-	mcpHookTimeout            = 245
-	mcpRunnerCallTimeout      = 5 * time.Minute
+	mcpHookSecretField     = "yard_hook_secret"
+	mcpHookElicitationName = "mcp__yard__elicitation"
+	mcpHookResultName      = "mcp__yard__elicitation_result"
+	mcpHookTimeout         = 245
+	mcpRunnerCallTimeout   = 5 * time.Minute
 )
 
 func mcpElicitationHookSettings(servers []mcpServerWire, hookSecret string) map[string][]claudeHookSettings {
@@ -193,13 +192,12 @@ func authorizeMcpHookCall(kind, name string, input any, hookSecret string) (any,
 	if !hasSecret || lengthMatches&secretMatches != 1 {
 		return nil, fmt.Errorf("unauthorized reserved MCP hook")
 	}
-	forwarded := make(map[string]any, len(values)+1)
+	forwarded := make(map[string]any, len(values))
 	for key, value := range values {
-		if key != mcpHookSecretField && key != mcpHookAuthenticatedField {
+		if key != mcpHookSecretField {
 			forwarded[key] = value
 		}
 	}
-	forwarded[mcpHookAuthenticatedField] = true
 	return forwarded, nil
 }
 

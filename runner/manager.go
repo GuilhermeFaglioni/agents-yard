@@ -221,9 +221,19 @@ func (manager *turnManager) resolveCLIAuthorization(result cliAuthorizedFrame) {
 	}
 }
 
+// mcpCallID marca os hooks de confirmação. Eles só chegam aqui depois de authorizeMcpHookCall conferir o segredo, e o
+// agente não controla o id: é por ele que o servidor sabe que o pedido é legítimo.
+func mcpCallID(turnID, kind, name string, seq uint64) string {
+	id := fmt.Sprintf("%s-%d", turnID, seq)
+	if kind == "permission" && isReservedMcpHookName(name) {
+		return "hook:" + id
+	}
+	return id
+}
+
 func (manager *turnManager) callMCPWithTimeout(ctx context.Context, turnID, token, kind, name string, input any, workdir string, timeout time.Duration) (json.RawMessage, error) {
 	// Contador atômico: chamadas concorrentes no mesmo turno nunca colidem.
-	id := fmt.Sprintf("%s-%d", turnID, manager.mcpSeq.Add(1))
+	id := mcpCallID(turnID, kind, name, manager.mcpSeq.Add(1))
 	ch := make(chan mcpResultFrame, 1)
 	manager.mu.Lock()
 	if manager.closed {
