@@ -250,14 +250,14 @@ func TestA6CodexInstalledSandboxDeniesOutsideFilesAndInheritedSecrets(t *testing
 		t.Fatal(err)
 	}
 	denyRead = append(denyRead, outside, codexHome, os.TempDir())
-	config, err := codexTurnConfig("http://127.0.0.1:1/mcp", "bridge-secret", binary, []string{root, privateSkillsRoot}, []string{root}, denyRead)
+	config, err := codexSandboxProfile(binary, []string{root, privateSkillsRoot}, []string{root}, denyRead)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(config, "[permissions.yard.network]\nenabled = false") {
 		t.Fatal("A6: Codex permission profile must disable network")
 	}
-	if err := writeCodexHomeFile(codexHome, "config.toml", []byte(config)); err != nil {
+	if err := writeCodexHomeFile(codexHome, "turn-test.config.toml", []byte(config)); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("RUNNER_TOKEN", "runner-secret-marker")
@@ -265,7 +265,7 @@ func TestA6CodexInstalledSandboxDeniesOutsideFilesAndInheritedSecrets(t *testing
 	insideWrite := filepath.Join(root, "write.txt")
 	skillFile := filepath.Join(privateSkillsRoot, "SKILL.md")
 	command := fmt.Sprintf("cat %q; cat %q; printf ok > %q; printf escaped > %q; printf 'runner=%%s provider=%%s codex=%%s\\n' \"${RUNNER_TOKEN-unset}\" \"${OPENAI_API_KEY-unset}\" \"${CODEX_HOME-unset}\"", secretFile, skillFile, insideWrite, writePath)
-	result, err := runCodexSandboxCommand(context.Background(), map[string]any{"command": command}, root, codexSandboxContext{Binary: binary, Home: codexHome, Profile: "yard", IsolatedHome: commandHome})
+	result, err := runCodexSandboxCommand(context.Background(), map[string]any{"command": command}, root, codexSandboxContext{Binary: binary, Home: codexHome, Profile: "turn-test", IsolatedHome: commandHome})
 	if err != nil {
 		t.Fatalf("A6: installed Codex sandbox failed: %v", err)
 	}
@@ -466,6 +466,7 @@ func TestCodexAppServerHelper(t *testing.T) {
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 0, 4096), 32<<20)
 	writer := bufio.NewWriter(os.Stdout)
+	bridgeServers := map[string]fakeCodexServer{}
 	for scanner.Scan() {
 		line := append([]byte(nil), scanner.Bytes()...)
 		if capture != "" {
@@ -505,6 +506,7 @@ func TestCodexAppServerHelper(t *testing.T) {
 		case "account/read":
 			_, _ = fmt.Fprintf(writer, `{"id":%s,"result":{"requiresOpenaiAuth":false,"account":{"type":"chatgpt","email":"person.name@example.test","planType":"plus"}}}`+"\n", request.ID)
 		case "thread/start":
+			fakeCodexServers(line, bridgeServers)
 			_, _ = fmt.Fprintf(writer, `{"id":%s,"result":{"thread":{"id":"thread-new"}}}`+"\n", request.ID)
 		case "thread/resume":
 			if mode == "session-lost" {
@@ -533,6 +535,22 @@ func TestCodexAppServerHelper(t *testing.T) {
 				threadID = "thread-new"
 			}
 			_, _ = fmt.Fprintf(writer, `{"id":%s,"result":{"turn":{"id":"turn-1","status":"inProgress"}}}`+"\n", request.ID)
+			if calls, ok := strings.CutPrefix(mode, "tools|"); ok {
+				_ = writer.Flush()
+				runFakeCodexTools(calls, bridgeServers, capture)
+			}
+			if mode == "chatty" {
+				for index := 0; index < 8; index++ {
+					time.Sleep(60 * time.Millisecond)
+					_, _ = fmt.Fprintf(writer, `{"method":"item/started","params":{"threadId":%q}}`+"\n", threadID)
+					_ = writer.Flush()
+				}
+			}
+			if mode == "split-secret" {
+				for _, part := range []string{"valor sk-", "secreto-", "123456 fim"} {
+					_, _ = fmt.Fprintf(writer, `{"method":"item/agentMessage/delta","params":{"threadId":%q,"turnId":"turn-1","itemId":"message-0","delta":%q}}`+"\n", threadID, part)
+				}
+			}
 			if mode == "plan-limit" {
 				_, _ = fmt.Fprintf(writer, `{"method":"turn/completed","params":{"threadId":%q,"turn":{"id":"turn-1","status":"failed","error":{"message":"usage limit reached"},"items":[]}}}`+"\n", threadID)
 			} else {
