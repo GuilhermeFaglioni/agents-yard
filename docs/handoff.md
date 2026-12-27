@@ -959,5 +959,22 @@ Próxima: fase "Próximo" (GUI-53, 61, 62) e o resto do backlog que dependia dos
 - Limites conhecidos: `anexos/` só cresce (o dono apaga pela tela Arquivos) e PDF longo aberto pelo caminho precisa do
   `poppler-utils` na máquina do runner.
 
+## Primeiro acesso e instalador público (passo 15 · 05 e 06, 26/12/2026)
+
+- Pedido do dono: um link que qualquer pessoa cola na IA para instalar, sem acesso ao repositório, e um cadastro de
+  verdade no lugar da senha gerada no `.env`. Specs `specs/passo-15/05-primeiro-acesso.md` e `06-instalador.md`.
+- Conta: `/setup#code=…` cria o dono (`setup-routes.ts`), `conta-cli.ts` gera os links de cadastro e de senha nova,
+  Configurações → Conta troca a senha. Telas em `apps/web/src/account/`. O seed continua só para dev, testes e a
+  máquina já instalada com `SEED_PASSWORD`. No notebook, `agents-yard nova-senha` vem de `deploy/agents-yard`.
+- Instalador: `instalador/publico/` é a fonte do repositório público `agents-yard-instalador`; `instalador/pacote/` vai
+  dentro do pacote. Gerar: `bash instalador/empacotar.sh AAAA.M.D` (num Mac). O pacote não leva fonte nem source map.
+- Volta de versão (instalador e `deploy/aplicar.sh`): o banco trocado pela cópia fica guardado em `copias/descartado-*`
+  ou `backups/descartado-*`; se não der para guardar, não restaura. `estado/em-andamento` do instalador tem duas linhas
+  (versão que valia e cópia). Três rodadas de revisão independente; as correções da terceira foram conferidas com
+  testes e uma atualização cortada de verdade no Mac, sem uma quarta revisão.
+- `RUNNER_DENY_READ` tira `config/` e `copias/` do alcance do Bash dos agentes.
+- O bun 1.4.4 ignora `bun --cwd X run Y` e sai com 0: usar `bun run --cwd X Y`.
+- Fora: convites, Windows sem WSL, assinatura da Apple, atualização automática. WSL não foi testado de verdade.
+
 Próxima: resto do backlog (GUI-47, 48, 57, 58, 59, 63–67). Fora destas fatias e ainda em aberto: ensaio antes de
 publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa, tempo real da caixa para membros.

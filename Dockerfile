@@ -6,8 +6,8 @@ COPY packages ./packages
 COPY tsconfig.json biome.json ./
 COPY Dockerfile ./
 RUN --mount=type=cache,target=/root/.bun/install/cache bun install --frozen-lockfile
-RUN bun --cwd apps/web run build
-RUN bun --cwd apps/server run build
+RUN bun run --cwd apps/web build
+RUN bun run --cwd apps/server build
 
 FROM oven/bun:1
 WORKDIR /app

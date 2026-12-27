@@ -1,9 +1,9 @@
-import { createHash } from 'node:crypto';
 import type { Db } from '@agents-yard/db';
-import { schema, seedWorkspace } from '@agents-yard/db';
+import { schema } from '@agents-yard/db';
 import { hashPassword, verifyPassword } from 'better-auth/crypto';
 import { and, eq } from 'drizzle-orm';
 import { createAuth } from './auth';
+import { createOwnerWorkspace } from './workspace';
 
 export async function seedDevWorkspace({
   db,
@@ -79,24 +79,12 @@ export async function seedDevWorkspace({
       .update(schema.account)
       .set({ password: await hashPassword(password), updatedAt: new Date() })
       .where(eq(schema.account.id, credential.id));
-  const workspace = await seedWorkspace(db, {
+  const workspace = await createOwnerWorkspace({
+    db,
     ownerUserId: existing.id,
-    runnerTokenHash: createHash('sha256').update(runnerToken).digest('hex'),
+    runnerToken,
     timezone,
   });
-  const instructions =
-    'Você pode criar e editar arquivos na sua pasta de trabalho e rodar comandos para realizar tarefas. Use ask_user quando faltar uma informação que só a pessoa pode fornecer. Explique brevemente o que estiver fazendo e aguarde aprovação para ações sensíveis.';
-  await db
-    .update(schema.agents)
-    .set({
-      instructions,
-      description:
-        'Bot do workspace: conhece o Agents Yard, responde quando ninguém foi chamado e repassa ao agente certo',
-      role: 'workspace_bot',
-      model: process.env.SEED_AGENT_MODEL || null,
-      effort: process.env.SEED_AGENT_EFFORT || 'low',
-    })
-    .where(eq(schema.agents.id, workspace.agentId));
   log(`Dev login: ${email} / ${password}`);
   log(
     `Runner: cd runner && RUNNER_TOKEN=${runnerToken} RUNNER_URL=${baseURL.replace(/^http/, 'ws')}/api/runner go run .`,

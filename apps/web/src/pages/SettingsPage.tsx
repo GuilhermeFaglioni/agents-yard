@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { AccountApi } from '../account/api';
+import { ChangePasswordRow } from '../account/ChangePassword';
 import type { ChatApi } from '../chat/api';
 import { ConnectorsSection } from '../components/ConnectorsSettings';
 import { PersonAvatar } from '../components/PersonAvatar';
@@ -310,6 +312,7 @@ export function SettingsView({
   push,
   mcpTokens,
   models,
+  account,
 }: {
   api: ChatApi;
   orgId: string;
@@ -335,6 +338,8 @@ export function SettingsView({
   mcpTokens?: McpTokensApi;
   /** Modelos de IA (passo 15 · 02): API dos provedores (padrão: a real). */
   models?: ModelsApi;
+  /** Conta (passo 15 · 05): troca de senha (padrão: a real). */
+  account?: AccountApi;
 }) {
   const { t } = useTranslation();
   const mobile = useSettingsMobile();
@@ -476,6 +481,9 @@ export function SettingsView({
                         <SettingsRow label={t('settingsEmail')}>
                           <span className="val">{user.email}</span>
                         </SettingsRow>
+                        <ChangePasswordRow
+                          {...(account ? { api: account } : {})}
+                        />
                       </SettingsGroup>
                     </>
                   )}

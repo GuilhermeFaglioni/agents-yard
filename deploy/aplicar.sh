@@ -39,6 +39,29 @@ runner_online() {
   done
   return 1
 }
+tem_maquina() { # só diz que não há com uma contagem válida igual a zero; na dúvida, o runner é conferido
+  local i n
+  for ((i = 0; i < 5; i++)); do
+    n=$(sql "$1" 'select count(*) from machines' 2>/dev/null) || n=
+    case $n in
+      0) return 1 ;;
+      '' | *[!0-9]*) sleep 2 ;;
+      *) return 0 ;;
+    esac
+  done
+  return 0
+}
+# O servidor novo pode ter recebido mensagens antes de falhar: o banco descartado fica guardado, e sem isso não se
+# restaura por cima. Sem banco (restauração cortada no meio), não há o que guardar.
+guardar_descartado() { # guardar_descartado <commit>
+  local existe destino
+  existe=$(compose "$1" exec -T postgres psql -U agents_yard -d postgres -Atqc \
+    "select count(*) from pg_database where datname = 'agents_yard'" </dev/null) || return 1
+  [ "$existe" != 0 ] || return 0
+  destino="$RAIZ/backups/descartado-$(date +%Y%m%d-%H%M%S)-${commit:0:8}.dump"
+  copiar_banco "$1" "$destino" || return 1
+  echo "Banco descartado guardado em $destino" >&2
+}
 restaurar() { # restaurar <commit>: banco igual à cópia
   compose "$1" exec -T postgres dropdb -U agents_yard --force --if-exists agents_yard </dev/null &&
     compose "$1" exec -T postgres createdb -U agents_yard agents_yard </dev/null &&
@@ -62,7 +85,7 @@ voltar() {
   compose "$commit" stop server
   if [ "$migrou" = 1 ]; then
     echo '== voltando o banco' >&2
-    if ! restaurar "$anterior"; then
+    if ! { guardar_descartado "$anterior" && restaurar "$anterior"; }; then
       # Não sobe código antigo sobre banco incompleto; a cópia fica guardada.
       anotar "$commit" falhou 'voltar o banco'
       echo "ERRO GRAVE: o banco não voltou. Cópia em $copia" >&2
@@ -115,7 +138,7 @@ if [ -s estado/em-andamento ] && [ -s "$(cat estado/em-andamento)" ]; then
   copia=$(cat estado/em-andamento)
   migrou=1
   [ -z "$anterior" ] || compose "$commit" stop server
-  restaurar "$commit"
+  guardar_descartado "$commit" && restaurar "$commit" || false
 else
   copia="$RAIZ/backups/antes-$(date +%Y%m%d-%H%M%S)-${commit:0:8}.dump"
   copiar_banco "$commit" "$copia"
@@ -130,8 +153,8 @@ rc=0
 compose "$commit" run --rm -T --no-deps --workdir /app/packages/db server bun run migrate </dev/null || rc=$?
 [ "$(migracoes "$commit")" = "$antes" ] || migrou=1
 [ "$rc" = 0 ]
-if [ -z "$anterior" ]; then
-  # O seed escreve a senha na saída; ela já está em app.env.
+if [ -z "$anterior" ] && grep -qE '^SEED_PASSWORD=.+$' "$APP_ENV"; then
+  # Compatibilidade com instalações antigas preparadas com seed.
   compose "$commit" run --rm -T --no-deps server bun apps/server/src/seed-cli.ts </dev/null >/dev/null
 fi
 
@@ -146,10 +169,14 @@ mv -T atual.novo atual
 systemctl daemon-reload
 sql "$commit" 'update machines set online = false'
 systemctl restart agents-yard-runner
-if ! runner_online "$commit"; then
-  journalctl -u agents-yard-runner -n 30 --no-pager >&2 || true
-  [ -z "$anterior" ] || ln -sfn "releases/$anterior" atual
-  false
+if tem_maquina "$commit"; then
+  if ! runner_online "$commit"; then
+    journalctl -u agents-yard-runner -n 30 --no-pager >&2 || true
+    [ -z "$anterior" ] || ln -sfn "releases/$anterior" atual
+    false
+  fi
+else
+  echo 'Sem máquina cadastrada; o runner entra depois do primeiro cadastro.'
 fi
 
 trap - ERR
@@ -160,8 +187,10 @@ echo "== no ar: $commit"
 set +e
 bash -n "$VERSAO_DIR/deploy/atualizar" && install -m 755 "$VERSAO_DIR/deploy/atualizar" "$RAIZ/bin/.atualizar" &&
   mv "$RAIZ/bin/.atualizar" "$RAIZ/bin/atualizar"
+install -m 755 "$VERSAO_DIR/deploy/agents-yard" /usr/local/bin/agents-yard
 systemctl enable --now agents-yard-atualizar.timer agents-yard-backup.timer
 ls -1t backups/antes-*.dump 2>/dev/null | tail -n +11 | xargs -r rm -f
+ls -1t backups/descartado-*.dump 2>/dev/null | tail -n +6 | xargs -r rm -f
 ls -1t releases | grep -vxe "$commit" -e "${anterior:-nenhuma}" | tail -n +2 | while read -r velha; do
   rm -rf "releases/${velha:?}"
   docker image rm "agents-yard:$velha"
