@@ -66,6 +66,8 @@ conversa e limpa a janela de agrupamento.
 `processWhatsappAgentReplies` cria uma tarefa para o agente dono com o histórico recente (até 20
 mensagens, marcadas como conteúdo de terceiros), a memória do contato e as instruções de resposta.
 A tarefa nasce com origem `app_event` e some do canal (`hidden`).
+Uma resposta por vez (27/12/2026): com o agente ainda trabalhando numa resposta desta conversa, a janela é adiada; se a
+resposta anterior espera aprovação de envio, a tarefa dela é cancelada (e o pedido vence) e a nova responde tudo junto.
 
 ## Ferramentas no gateway
 
@@ -87,7 +89,8 @@ conversa liberada: `whatsapp_send_text` (`conversationId` ou `contact`, `text`),
 7. senão, envio direto.
 
 A aprovação usa o cartão existente, decidido só pelo dono da org (`decider_scope = owner`). Aprovado, quem envia é a
-fila: a retomada diz isso ao agente, e repetir o mesmo envio na mesma execução não gera outro envio nem outro pedido.
+fila: a retomada diz isso ao agente, e repetir o mesmo envio na mesma execução não gera outro envio nem outro pedido,
+mesmo em chamadas simultâneas.
 
 **R11 — Dúvida vira pergunta.** As instruções da tarefa mandam o agente usar `ask_user` quando
 estiver em dúvida ou o assunto for sensível, em vez de responder ao contato.
@@ -114,4 +117,6 @@ Eu, agentes) e o acesso dos agentes (Bloqueado, Com aprovação, Automático), c
 - **A8** (R12): a tela envia, agenda, cancela e troca dono e acesso.
 - **A10** (R10): no automático, a primeira resposta a um contato sai sem aprovação; assunto sensível continua pedindo.
 - **A11** (R10): depois da aprovação, a retomada manda não reenviar, e repetir o envio na mesma execução não duplica.
+- **A12** (R8): mensagem nova durante a resposta adia a tarefa; com envio esperando aprovação, a tarefa nova substitui a
+  anterior e só um pedido fica de pé.
 - **A9** (R5): envio agendado só sai depois da hora marcada.

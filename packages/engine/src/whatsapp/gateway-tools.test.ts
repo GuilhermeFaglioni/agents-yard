@@ -168,6 +168,24 @@ describe('ferramentas do WhatsApp', () => {
     expect(await outbox(s)).toHaveLength(3);
   });
 
+  it('A11: chamadas simultâneas iguais geram um envio só', async () => {
+    const s = await setup();
+    await updateWhatsappConversationSettings(s.db, s.orgId, s.conversationId, {
+      ownerKind: 'agent',
+      ownerAgentId: s.yardieId,
+      agentAccess: 'auto',
+    });
+    const call = () =>
+      s.gateway.call(s.ctx, {
+        name: 'whatsapp_send_text',
+        input: { conversationId: s.conversationId, text: 'Oi!' },
+      });
+    await Promise.all([call(), call(), call()]);
+    // primeiro contato no automático: sai direto, sem pedido, uma vez
+    expect((await outbox(s)).map((r) => r.status)).toEqual(['scheduled']);
+    expect(await s.db.select().from(schema.approvals)).toEqual([]);
+  });
+
   it('A11: a retomada avisa que o envio aprovado já é da fila', () => {
     const row = {
       toolName: 'whatsapp_send_text',

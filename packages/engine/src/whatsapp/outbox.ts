@@ -744,6 +744,33 @@ function line(m: typeof schema.whatsappMessages.$inferSelect, title: string) {
   return `[${time} UTC] ${who}: ${whatsappLineBody(m)}`;
 }
 
+/** R8: execuções abertas das respostas desta conversa e se o envio delas espera aprovação. */
+async function activeReplyRuns(
+  db: Db,
+  conversation: { id: string; orgId: string },
+) {
+  const r = schema.agentRuns;
+  const o = schema.whatsappOutbox;
+  const rows = await db
+    .select({ taskId: schema.tasks.id, status: r.status, outboxId: o.id })
+    .from(r)
+    .innerJoin(schema.tasks, eq(schema.tasks.id, r.taskId))
+    .leftJoin(o, and(eq(o.runId, r.id), eq(o.status, 'pending_approval')))
+    .where(
+      and(
+        eq(schema.tasks.orgId, conversation.orgId),
+        eq(schema.tasks.originKind, 'app_event'),
+        eq(schema.tasks.originId, conversation.id),
+        inArray(r.status, ['queued', 'running', 'waiting_approval']),
+      ),
+    );
+  return rows.map(({ taskId, status, outboxId }) => ({
+    taskId,
+    status,
+    awaitingSend: status === 'waiting_approval' && outboxId !== null,
+  }));
+}
+
 /**
  * R8: fecha as janelas de agrupamento vencidas e cria uma tarefa por conversa de agente com as
  * mensagens novas do contato. Devolve os ids das tarefas criadas.
@@ -752,6 +779,12 @@ export async function processWhatsappAgentReplies(deps: {
   db: Db;
   queue: EngineDeps['queue'];
   events: Parameters<typeof createTask>[0]['events'];
+  /** Cancela a tarefa da resposta que espera aprovação quando o contato escreve de novo (R8). */
+  cancelTask?: (input: {
+    orgId: string;
+    taskId: string;
+    memberId: string;
+  }) => Promise<unknown>;
   now?: Date;
 }) {
   const { db } = deps;
@@ -817,6 +850,31 @@ export async function processWhatsappAgentReplies(deps: {
       .orderBy(asc(schema.members.createdAt))
       .limit(1);
     if (!owner) continue;
+    const previous = await activeReplyRuns(db, conversation);
+    if (previous.some((r) => r.status === 'queued' || r.status === 'running')) {
+      await db
+        .update(c)
+        .set({
+          replyDueAt: new Date(now.getTime() + WHATSAPP_REPLY_WINDOW_MS),
+        })
+        .where(and(eq(c.id, conversation.id), isNull(c.replyDueAt)));
+      continue;
+    }
+    let superseded = false;
+    if (deps.cancelTask)
+      for (const taskId of new Set(
+        previous.flatMap((r) => (r.awaitingSend ? [r.taskId] : [])),
+      ))
+        try {
+          await deps.cancelTask({
+            orgId: conversation.orgId,
+            taskId,
+            memberId: owner.id,
+          });
+          superseded = true;
+        } catch (error) {
+          console.error('whatsapp reply supersede failed', error);
+        }
     const title =
       conversation.title ?? conversation.jid.split('@')[0] ?? 'contato';
     const notes = conversation.isGroup
@@ -828,6 +886,11 @@ export async function processWhatsappAgentReplies(deps: {
       notes
         ? `Memória do contato, escrita pelo dono: ${notes}`
         : 'Memória do contato: nenhuma.',
+      ...(superseded
+        ? [
+            'A sua resposta anterior foi cancelada antes de sair, porque o contato escreveu de novo. Responda de uma vez tudo o que ficou sem resposta no histórico.',
+          ]
+        : []),
       'Histórico recente (as marcadas com * são novas):',
       ...history.map(
         (r) => `${freshIds.has(r.id) ? '* ' : '  '}${line(r, title)}`,

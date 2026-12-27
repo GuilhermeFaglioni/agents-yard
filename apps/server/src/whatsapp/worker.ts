@@ -25,6 +25,7 @@ export type WhatsappWorkerDeps = {
   transcriber?: WhatsappTranscriber | null;
   queue: EngineDeps['queue'];
   events: Parameters<typeof processWhatsappAgentReplies>[0]['events'];
+  cancelTask?: Parameters<typeof processWhatsappAgentReplies>[0]['cancelTask'];
   publish(event: EventReference): Promise<void>;
   now?: () => Date;
 };
@@ -45,6 +46,7 @@ export async function runWhatsappTick(deps: WhatsappWorkerDeps) {
     db: deps.db,
     queue: deps.queue,
     events: deps.events,
+    ...(deps.cancelTask ? { cancelTask: deps.cancelTask } : {}),
     now,
   });
   const touched = await processWhatsappOutbox({

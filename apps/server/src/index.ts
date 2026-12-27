@@ -406,6 +406,7 @@ const whatsappWorker = whatsappConfig.deps
       transcriber: whatsappConfig.deps.transcriber ?? null,
       queue,
       events: engineEvents,
+      cancelTask: (input) => engine.cancelTask(input),
       publish: (event) => eventBus.publish(event),
     })
   : undefined;

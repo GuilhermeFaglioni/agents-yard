@@ -1024,3 +1024,7 @@ publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa
 - Agora a conversa automática do próprio agente não pede no primeiro contato (assunto sensível e grupo continuam
   pedindo), a retomada manda não reenviar e repetir o mesmo envio na mesma execução não cria outro. Spec
   `specs/whatsapp/02-envio-e-agente.md` (R10, A10, A11).
+- Uma resposta por vez por conversa (R8, A12): mensagem nova adia enquanto o agente trabalha e substitui a resposta que
+  espera aprovação (`cancelTask` no ciclo do WhatsApp). Chamadas do WhatsApp da mesma execução rodam em fila no gateway.
+- Limites que já existiam e ficam: se o provedor aceitar e a gravação local falhar, o envio aparece como falho e pode ser
+  repetido; dois arquivos com mesmo nome e legenda na mesma execução disputam a mesma aprovação.

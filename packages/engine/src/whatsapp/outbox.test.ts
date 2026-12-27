@@ -427,6 +427,86 @@ describe('conversa de agente', () => {
     ).toEqual([]);
   });
 
+  it('A12: uma resposta por vez: adia enquanto trabalha e substitui a que espera aprovação', async () => {
+    const f = await setup();
+    await updateWhatsappConversationSettings(f.db, f.orgId, f.conversationId, {
+      ownerKind: 'agent',
+      ownerAgentId: f.yardieId,
+      agentAccess: 'approval',
+    });
+    const canceled: string[] = [];
+    let at = Date.now();
+    const write = (id: string) =>
+      applyWhatsappEvents(f.db, f.orgId, [
+        {
+          type: 'message',
+          history: false,
+          message: msg(id, { sentAt: new Date(at) }),
+        },
+      ]);
+    const tick = () => {
+      at += 10_000;
+      return processWhatsappAgentReplies({
+        ...f,
+        events: pub(f),
+        now: new Date(at),
+        cancelTask: async ({ taskId }) => void canceled.push(taskId),
+      });
+    };
+    await write('IN2');
+    const [first] = await tick();
+    const [run] = await f.db
+      .select()
+      .from(schema.agentRuns)
+      .where(eq(schema.agentRuns.taskId, first!));
+
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'running' })
+      .where(eq(schema.agentRuns.id, run!.id));
+    await write('IN3');
+    expect(await tick()).toEqual([]);
+    expect(canceled).toEqual([]);
+
+    // terminou pedindo aprovação do envio: a mensagem adiada substitui o pedido
+    const approvalId = newId();
+    await f.db.insert(schema.approvals).values({
+      id: approvalId,
+      orgId: f.orgId,
+      runId: run!.id,
+      agentId: f.yardieId,
+      toolName: 'whatsapp_send_text',
+      input: {},
+      actionHash: 'h',
+      title: 'Enviar WhatsApp',
+      detail: 'Oi!',
+      deciderScope: 'owner',
+      expiresAt: new Date(Date.now() + 86_400_000),
+    });
+    await queueWhatsappMessage(f.db, {
+      orgId: f.orgId,
+      conversationId: f.conversationId,
+      text: 'Oi!',
+      origin: 'agent',
+      agentId: f.yardieId,
+      runId: run!.id,
+      approvalId,
+      status: 'pending_approval',
+    });
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: 'waiting_approval' })
+      .where(eq(schema.agentRuns.id, run!.id));
+    const [second] = await tick();
+    expect(second).toBeTruthy();
+    expect(canceled).toEqual([first!]);
+    const [task] = await f.db
+      .select()
+      .from(schema.tasks)
+      .where(eq(schema.tasks.id, second!));
+    expect(task?.eventContext).toContain('resposta anterior foi cancelada');
+  });
+
   it('A6/A7: conversa sem agente não gera tarefa; assumir cancela envios do agente', async () => {
     const f = await setup();
     await applyWhatsappEvents(f.db, f.orgId, [

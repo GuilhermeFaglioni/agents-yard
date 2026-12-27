@@ -4735,7 +4735,27 @@ export function createToolGateway(deps: {
   }
 
   /** WhatsApp (GUI-54, R9 e R10): a política decide; a aprovação usa o cartão de sempre. */
+  const whatsappTurns = new Map<string, Promise<unknown>>();
+  /** Uma chamada por vez em cada execução: a checagem de envio repetido precisa ver a anterior na fila. */
   async function callWhatsappTool(
+    ctx: TurnCtx,
+    name: WhatsappToolName,
+    input: unknown,
+  ) {
+    const before = whatsappTurns.get(ctx.runId) ?? Promise.resolve();
+    const mine = before
+      .catch(() => {})
+      .then(() => runWhatsappCall(ctx, name, input));
+    whatsappTurns.set(ctx.runId, mine);
+    try {
+      return await mine;
+    } finally {
+      if (whatsappTurns.get(ctx.runId) === mine)
+        whatsappTurns.delete(ctx.runId);
+    }
+  }
+
+  async function runWhatsappCall(
     ctx: TurnCtx,
     name: WhatsappToolName,
     input: unknown,
