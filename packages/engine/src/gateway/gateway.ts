@@ -1363,6 +1363,9 @@ export function approvalDeliveryLine(
     const label = VALIDITY_LABEL[row.validity ?? ''] ?? row.validity ?? '';
     return `Aprovado por ${person}: sessão de desktop por ${label}${opts.until ? ` (válida até ${opts.until})` : ''}. Use as ferramentas desktop_*.`;
   }
+  // Quem envia o que foi aprovado é a fila do WhatsApp, não o agente.
+  if (row.status === 'approved' && row.toolName === 'whatsapp_send_text')
+    return `Aprovado por ${person}: ${row.title}. O sistema já está enviando essa mensagem. Não envie de novo; siga com o que falta ou conclua.`;
   return row.status === 'approved'
     ? `Aprovado por ${person}: ${row.title}. Pode executar agora.`
     : row.status === 'denied'

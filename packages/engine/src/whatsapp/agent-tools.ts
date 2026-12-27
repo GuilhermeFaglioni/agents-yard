@@ -10,6 +10,7 @@ import {
   eq,
   gte,
   ilike,
+  inArray,
   isNull,
   lte,
   ne,
@@ -385,6 +386,30 @@ export async function runWhatsappTool(
   const described = media
     ? `[${media.kind}: ${media.fileName}]${text ? ` ${text}` : ''}`
     : text;
+  // Mesmo envio na mesma execução (ex.: depois da aprovação): já está na fila ou já saiu.
+  const o = schema.whatsappOutbox;
+  const [repeated] = await db
+    .select({ status: o.status })
+    .from(o)
+    .where(
+      and(
+        eq(o.orgId, ctx.orgId),
+        eq(o.runId, ctx.runId),
+        eq(o.conversationId, conversation.id),
+        eq(o.body, text),
+        media ? eq(o.mediaKey, media.key) : isNull(o.mediaKey),
+        inArray(o.status, ['pending_approval', 'scheduled', 'sending', 'sent']),
+      ),
+    )
+    .limit(1);
+  if (repeated)
+    return {
+      content:
+        repeated.status === 'pending_approval'
+          ? `Essa mensagem para ${title} já espera a aprovação do dono. Não envie de novo; diga que está esperando.`
+          : `Essa mensagem para ${title} já foi enviada ou está na fila. Não envie de novo; siga com o que falta ou conclua.`,
+      isError: false,
+    };
   const now = options.now ?? new Date();
   const limits = options.limits ?? DEFAULT_WHATSAPP_SEND_LIMITS;
   const m = schema.whatsappMessages;

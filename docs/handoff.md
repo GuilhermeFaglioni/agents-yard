@@ -1015,3 +1015,12 @@ publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa
   duas gravações (já era assim); dono fora do canal privado da tarefa só vê o pedido de WhatsApp ao reabrir a tela; mais de
   50 pedidos do mesmo agente cortam a lista; a paleta de membro comum não lista pedidos decidíveis só por ver a tarefa.
 - Não conferido no navegador nem com WhatsApp real.
+
+## WhatsApp: automático e envio repetido (27/12/2026)
+
+- Relato do dono: no automático o agente pedia permissão a cada mensagem e a resposta saiu duas vezes. Causas: a regra de
+  primeiro contato valia no automático enquanto nada tivesse saído; e a retomada dizia "Pode executar agora", embora a
+  fila já enviasse o texto aprovado.
+- Agora a conversa automática do próprio agente não pede no primeiro contato (assunto sensível e grupo continuam
+  pedindo), a retomada manda não reenviar e repetir o mesmo envio na mesma execução não cria outro. Spec
+  `specs/whatsapp/02-envio-e-agente.md` (R10, A10, A11).
