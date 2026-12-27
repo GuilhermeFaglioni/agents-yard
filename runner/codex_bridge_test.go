@@ -483,3 +483,28 @@ func TestA7CodexInstalledCannotWriteWithoutPermission(t *testing.T) {
 		t.Fatalf("A7: permissões pedidas=%v", asked)
 	}
 }
+
+func TestA6BwrapKeepsOnlyDeniesItCanMount(t *testing.T) {
+	base := t.TempDir()
+	make := func(parts ...string) string {
+		path := filepath.Join(append([]string{base}, parts...)...)
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	work, skills := make("org", "a"), make("run", "skills", "s1")
+	private, inner := make("org", "a", "segredo"), make("org", "a", "segredo", "dentro")
+	outside, missing := make("cofre"), filepath.Join(base, "nao-existe")
+	kept := bwrapDenies(
+		map[string]bool{filepath.Join(base, "run"): true, private: true, inner: true, outside: true, missing: true},
+		map[string]string{work: "write", skills: "read"},
+	)
+	if len(kept) != 2 || !kept[private] || !kept[outside] {
+		t.Fatalf("A6: bloqueios=%v", kept)
+	}
+	// Com uma pasta liberada por fora, tirar o bloqueio abriria o resto dela: ele fica.
+	if kept := bwrapDenies(map[string]bool{filepath.Join(base, "run"): true}, map[string]string{base: "read", skills: "read"}); len(kept) != 1 {
+		t.Fatalf("A6: bloqueio dentro de pasta liberada sumiu: %v", kept)
+	}
+}

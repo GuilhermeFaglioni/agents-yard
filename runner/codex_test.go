@@ -59,7 +59,7 @@ func TestA3CodexTimeoutKillsTheWholeProcessGroup(t *testing.T) {
 	t.Setenv("RUNNER_HOME", home)
 	result := runTurnWithTimeout(context.Background(), codexTestTurn(), func(brainEvent) error { return nil }, 120*time.Millisecond)
 	if result.Error == nil || result.Error.Code != "timeout" {
-		t.Fatalf("A3: timed out Codex turn result=%+v", result)
+		t.Fatalf("A3: timed out Codex turn result=%+v error=%+v", result, result.Error)
 	}
 	time.Sleep(450 * time.Millisecond)
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
@@ -224,6 +224,9 @@ func TestA6CodexInstalledSandboxDeniesOutsideFilesAndInheritedSecrets(t *testing
 	binary, err := exec.LookPath(bin)
 	if err != nil {
 		t.Skip("Codex is not installed")
+	}
+	if binary, err = filepath.EvalSymlinks(binary); err != nil {
+		t.Fatal(err)
 	}
 	root, outside, codexHome, runnerHome := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	commandHome := filepath.Join(root, ".yard-command-home")
@@ -520,7 +523,7 @@ func TestCodexAppServerHelper(t *testing.T) {
 				child := exec.Command("/bin/sh", "-c", fmt.Sprintf("sleep 0.3; touch %q", marker))
 				_ = child.Start()
 				_ = writer.Flush()
-				select {}
+				time.Sleep(time.Hour) // `select {}` vira deadlock no Linux e derruba o processo
 			}
 			if mode == "provider-rejected" {
 				_, _ = fmt.Fprintf(writer, `{"id":%s,"error":{"code":-32000,"message":"not logged in"}}`+"\n", request.ID)

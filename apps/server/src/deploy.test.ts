@@ -80,3 +80,19 @@ it.each([
     for (const l of chamadas) expect(l).toContain('guardar_descartado');
   },
 );
+
+it('passo 15 · 04, R8: Codex em versão fixa, com soma, instalado antes de interromper os agentes', () => {
+  const read = (path: string) =>
+    readFileSync(new URL(`../../../deploy/${path}`, import.meta.url), 'utf8');
+  expect(read('codex-versao')).toMatch(
+    /^\d+\.\d+\.\d+\nx86_64 [0-9a-f]{64}\naarch64 [0-9a-f]{64}\n$/,
+  );
+  const install = apply.indexOf('/deploy/codex.sh"');
+  expect(install).toBeGreaterThan(0);
+  expect(install).toBeLessThan(apply.indexOf("passo 'esperar agentes'"));
+  // O atalho mora na pasta da versão: voltar de versão volta o Codex junto.
+  expect(read('codex.sh')).toContain('"$versao_dir/bin/codex"');
+  expect(read('systemd/agents-yard-runner.service')).toContain(
+    'CODEX_BIN=/opt/agents-yard/atual/bin/codex',
+  );
+});
