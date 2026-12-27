@@ -142,6 +142,7 @@ function api(over: Partial<WhatsappApi> = {}): WhatsappApi {
     }),
     outbox: async () => [],
     cancelOutbox: async () => {},
+    decideApproval: async () => {},
     agents: async () => [{ id: 'a1', name: 'Yardie' }],
     digest: async () => digestOf(),
     setDigestHour: async () => {},
@@ -341,10 +342,10 @@ describe('WhatsApp · fatia 2 · tela (GUI-54)', () => {
             conversationId: 'c1',
             kind: 'text',
             body: 'resposta do agente',
-            status: 'pending_approval',
+            status: 'scheduled',
             origin: 'agent',
             agentId: 'a1',
-            approvalId: 'ap1',
+            approvalId: null,
             scheduledAt: '2026-12-18T15:00:00.000Z',
             sentAt: null,
             errorCode: null,
@@ -355,9 +356,7 @@ describe('WhatsApp · fatia 2 · tela (GUI-54)', () => {
     expect(
       await screen.findByText(T('whatsappAgentAnswers', { name: 'Yardie' })),
     ).toBeTruthy();
-    expect(
-      screen.getByText(new RegExp(T('whatsappOutbox_pending_approval'))),
-    ).toBeTruthy();
+    expect(screen.getByText(/resposta do agente/)).toBeTruthy();
     fireEvent.click(
       screen.getByRole('button', { name: T('whatsappCancelSend') }),
     );
@@ -387,6 +386,63 @@ describe('WhatsApp · fatia 2 · tela (GUI-54)', () => {
         ownerAgentId: 'a1',
       }),
     );
+  });
+});
+
+describe('WhatsApp · decisão na conversa (passo 15 · 08)', () => {
+  const waiting = (id: string) => ({
+    id,
+    conversationId: 'c1',
+    kind: 'text' as const,
+    body: `resposta ${id}`,
+    status: 'pending_approval' as const,
+    origin: 'agent' as const,
+    agentId: 'a1',
+    approvalId: `ap-${id}`,
+    scheduledAt: '2026-12-18T15:00:00.000Z',
+    sentAt: null,
+    errorCode: null,
+  });
+  it('A4: aprova e nega no lugar de cancelar; erro deixa tentar de novo', async () => {
+    let fail = true;
+    const decideApproval = mock(async () => {
+      if (fail) throw Object.assign(new Error('x'), { status: 500 });
+    });
+    mount(api({ decideApproval, outbox: async () => [waiting('x1')] }));
+    fireEvent.click(await screen.findByRole('button', { name: /Ana Souza/ }));
+    const approve = await screen.findByRole('button', { name: T('approve') });
+    expect(
+      screen.queryByRole('button', { name: T('whatsappCancelSend') }),
+    ).toBeNull();
+    fireEvent.click(approve);
+    expect(await screen.findByText(T('actionFailed'))).toBeTruthy();
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: T('approve') }));
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: T('approve') })).toBeNull(),
+    );
+    expect(decideApproval).toHaveBeenLastCalledWith('o1', 'ap-x1', 'approve');
+  });
+  it('A4: negar', async () => {
+    const decideApproval = mock(async () => {});
+    mount(api({ decideApproval, outbox: async () => [waiting('x2')] }));
+    fireEvent.click(await screen.findByRole('button', { name: /Ana Souza/ }));
+    fireEvent.click(await screen.findByRole('button', { name: T('deny') }));
+    await waitFor(() =>
+      expect(decideApproval).toHaveBeenCalledWith('o1', 'ap-x2', 'deny'),
+    );
+  });
+  it('A4: já decidido em outro lugar relê a lista', async () => {
+    let rows = [waiting('x3')];
+    const decideApproval = mock(async () => {
+      rows = [];
+      throw Object.assign(new Error('x'), { status: 409 });
+    });
+    mount(api({ decideApproval, outbox: async () => rows }));
+    fireEvent.click(await screen.findByRole('button', { name: /Ana Souza/ }));
+    fireEvent.click(await screen.findByRole('button', { name: T('approve') }));
+    await waitFor(() => expect(screen.queryByText('resposta x3')).toBeNull());
+    expect(screen.queryByText(T('actionFailed'))).toBeNull();
   });
 });
 

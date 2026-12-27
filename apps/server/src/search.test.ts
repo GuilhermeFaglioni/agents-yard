@@ -398,6 +398,7 @@ describe('GET /approvals/pending (GUI-26)', () => {
     expect(forBia[0] as unknown).toEqual({
       id: biaOwn,
       channelId: geral,
+      taskId: null,
       agent: { id: f.agentId, name: 'Yardie' },
       title: expect.stringMatching(/^Rodar /),
       risk: 'low',
@@ -405,5 +406,18 @@ describe('GET /approvals/pending (GUI-26)', () => {
     expect((await list(f.ownerCookie)).map((a) => a.id).sort()).toEqual(
       [biaOwn, ownerOwn, ownerScope, secret].sort(),
     );
+    // passo 15 · 08, A6: tarefa sem canal (WhatsApp) também entra, só para quem decide.
+    const semCanal = await approval(geral, bia.id, {
+      channelId: null,
+      deciderScope: 'owner',
+      toolName: 'whatsapp_send_text',
+    });
+    await approval(geral, bia.id, { channelId: null, toolName: 'add_rule' });
+    expect(
+      ((await list(f.ownerCookie)) as { id: string; channelId?: unknown }[])
+        .filter((a) => a.channelId === null)
+        .map((a) => a.id),
+    ).toEqual([semCanal]);
+    expect((await list(bia.cookie)).map((a) => a.id)).toEqual([biaOwn]);
   });
 });

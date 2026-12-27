@@ -305,6 +305,32 @@ describe('aprovação', () => {
     return approvalId;
   }
 
+  it('passo 15 · 08 A5: arquivo que espera aprovação aparece na lista da conversa', async () => {
+    const f = await setup();
+    await queueWhatsappMessage(f.db, {
+      orgId: f.orgId,
+      conversationId: f.conversationId,
+      text: '',
+      origin: 'agent',
+      agentId: f.yardieId,
+      status: 'pending_approval',
+      media: {
+        key: 'k',
+        kind: 'document',
+        mime: 'application/pdf',
+        fileName: 'proposta.pdf',
+        size: 10,
+      },
+    });
+    expect(
+      (await listWhatsappOutbox(f.db, f.orgId, f.conversationId)).map((r) => [
+        r.kind,
+        r.media?.fileName,
+        r.status,
+      ]),
+    ).toEqual([['media', 'proposta.pdf', 'pending_approval']]);
+  });
+
   it('A5: aprovada libera o envio; negada cancela', async () => {
     const f = await setup();
     const runId = await runFor(f);

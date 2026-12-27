@@ -189,6 +189,30 @@ describe('ações e páginas (A7)', () => {
   });
 });
 
+describe('pedido sem canal (passo 15 · 08)', () => {
+  it('A7: abre a tarefa; sem tarefa nem canal, o "Meu dia"', () => {
+    const base = {
+      agent: { id: 'a1', name: 'Yardie' },
+      title: 'Enviar WhatsApp',
+      risk: null,
+      channelId: null,
+    };
+    const items = paletteCommands({
+      t: i18n.t.bind(i18n),
+      isOwner: true,
+      approvals: [
+        { ...base, id: 'ap1', taskId: 't7' },
+        { ...base, id: 'ap2', taskId: null },
+      ],
+      actions: { newChannel() {}, newDm() {}, toggleTheme() {} },
+    });
+    expect(items.find((i) => i.id === 'review-ap1')?.href).toBe(
+      '/tasks?task=t7',
+    );
+    expect(items.find((i) => i.id === 'review-ap2')?.href).toBe('/my-day');
+  });
+});
+
 describe('busca no servidor (A8)', () => {
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const results = paletteItemsFromSearch(
