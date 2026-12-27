@@ -311,7 +311,7 @@ export function createMachineHub({
 }: {
   screen?: ScreenFrameSink;
   db: Db;
-  /** `isActive`: o turno e a conexão que fizeram a chamada ainda existem. */
+  /** `isActive`: a chamada ainda espera resposta (sem prazo vencido, fim de turno ou queda da conexão). */
   mcpCall?: (
     call: McpCall,
     turn: BrainTurn,
@@ -1054,17 +1054,20 @@ export function createMachineHub({
           ).catch(() => {});
       }
       let timeoutHandle: unknown;
+      let answered = false;
       try {
         const authenticatedElicitation =
           frame.name === 'mcp__yard__elicitation' &&
           isAuthenticatedMcpHook(frame);
         const isActive = () =>
+          !answered &&
           pending.get(frame.turnId as string) === p &&
           !p.done &&
           sockets.get(machineId) === socket;
         const timeout = new Promise<McpResult>((resolve) => {
           timeoutHandle = timers.setTimeout(
-            () =>
+            () => {
+              answered = true;
               resolve({
                 type: 'mcp.result',
                 id: frame.id as string,
@@ -1073,7 +1076,8 @@ export function createMachineHub({
                   code: 'timeout',
                   message: 'MCP tool request timed out',
                 },
-              }),
+              });
+            },
             authenticatedElicitation
               ? MCP_ELICITATION_HUB_TIMEOUT_MS
               : MCP_CALL_TIMEOUT_MS,
@@ -1093,6 +1097,7 @@ export function createMachineHub({
               },
             } as McpResult);
         const result = await Promise.race([request, timeout]);
+        answered = true;
         if (timeoutHandle !== undefined) timers.clearTimeout(timeoutHandle);
         if (
           pending.get(frame.turnId) === p &&

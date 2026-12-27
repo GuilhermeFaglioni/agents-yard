@@ -242,6 +242,16 @@ describe('MachineHub', () => {
     expect(fakeNow - start).toBe(45_000);
     // A10: respondida, a chamada acabou.
     expect(activeCall?.()).toBe(false);
+    // A10: a queda do runner também encerra a chamada que ainda esperava.
+    void hub.message(
+      socket,
+      JSON.stringify(
+        callFrame('ordinary-call-2', 'mcp__calendar__ordinary_tool', {}),
+      ),
+    );
+    await waitFor(() => ordinaryActive?.() === true);
+    await hub.close(socket);
+    expect(ordinaryActive?.()).toBe(false);
     turnController.abort();
     await turnNext;
   });

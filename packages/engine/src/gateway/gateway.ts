@@ -2160,6 +2160,8 @@ export function createToolGateway(deps: {
     });
     const result = await db.transaction(async (tx) => {
       await lockRun(tx, ctx.runId);
+      // A espera pela trava pode ter passado do prazo do hub: sem chamada viva não nasce cartão.
+      if (!isActive()) return { kind: 'inactive' as const };
       const [run] = await tx
         .select()
         .from(schema.agentRuns)
@@ -2555,9 +2557,9 @@ export function createToolGateway(deps: {
           : consumed?.kind === 'notReceived'
             ? 'The MCP confirmation did not receive a response from the person in Agents Yard. Do not say the person declined it and do not retry automatically.'
             : consumed?.kind === 'maybeDenied'
-              ? 'Only if this tool result says the confirmation was declined or canceled: the person denied it in Agents Yard, so report that and do not retry automatically. Otherwise ignore this note.'
+              ? 'Only if this tool result says the confirmation was declined or canceled: the person denied a confirmation from this connector in this turn, possibly for another call. Report what the connector said, do not state who declined it, and do not retry automatically. Otherwise ignore this note.'
               : consumed?.kind === 'maybeNotReceived'
-                ? 'Only if this tool result says the confirmation was declined or canceled: it did not receive a response from the person in Agents Yard, so do not say the person declined it and do not retry automatically. Otherwise ignore this note.'
+                ? 'Only if this tool result says the confirmation was declined or canceled: a confirmation from this connector got no response in this turn, possibly for another call. Do not say the person declined it and do not retry automatically. Otherwise ignore this note.'
                 : consumed?.kind === 'ambiguous'
                   ? 'An MCP confirmation result is available, but it could not be correlated with one request. Do not claim that the person denied it; report only the connector result and do not retry automatically.'
                   : null;

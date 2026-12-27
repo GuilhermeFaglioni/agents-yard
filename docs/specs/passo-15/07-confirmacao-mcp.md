@@ -40,7 +40,7 @@ Levar a confirmação síncrona do MCP à conversa do Agents Yard e devolver ao 
 - **R13.** Decisão humana e expiração disputam uma transição condicional única no banco. Só a transição vencedora de `pending` pode ser observada como decisão. Um cartão `approved` só causa retorno `accept` enquanto a chamada autenticada continua ativa; perda de conexão entre a persistência e a entrega pelo WebSocket pode impedir a entrega, e essa é a limitação residual documentada.
 
 - **R14.** O servidor reconhece o hook autenticado pelo id do quadro `mcp.call` (`hook:<turno>-<n>`), montado pelo runner só depois de conferir o segredo. O agente não controla esse id, então um runner antigo não consegue autenticar um pedido forjado. O conteúdo da chamada nunca serve de prova.
-- **R15.** O cartão só pode ser decidido enquanto a chamada que o criou espera a resposta neste processo do servidor. Fim do turno, queda do runner e reinício do servidor invalidam o cartão na hora: a decisão seguinte é recusada e ele expira.
+- **R15.** O cartão só pode ser decidido enquanto a chamada que o criou espera a resposta neste processo do servidor. Prazo do hub vencido, fim do turno, queda do runner e reinício do servidor invalidam o cartão na hora: a decisão seguinte é recusada e ele expira.
 
 ## Critérios de aceite
 
@@ -66,7 +66,7 @@ Levar a confirmação síncrona do MCP à conversa do Agents Yard e devolver ao 
 
 ## Decisões
 
-- Um MCP em stdio roda como processo local do mesmo usuário e pode ler o arquivo de settings, como qualquer arquivo desse usuário. Risco aceito: é um programa que o dono instalou, o máximo que consegue é pôr o nome de outro conector num cartão, e nada é aceito sem a pessoa.
+- Um MCP em stdio roda como processo local do mesmo usuário e pode ler o arquivo de settings, como qualquer arquivo desse usuário. Risco aceito: é um programa que o dono instalou, o máximo que consegue é pôr o nome de outro conector num cartão ou ocupar a única vaga de confirmação da execução, e nada é aceito sem a pessoa.
 
 - A solicitação MCP recebe um segundo cartão mesmo quando a política de ferramentas já liberou a chamada. Elicitation é uma pergunta do servidor sobre aquela ação e não pode ser inferida da permissão geral para usar o MCP.
 - O suporte inicial cobre apenas confirmação vazia ou booleana, que o cartão atual representa sem formulário novo. Outros campos e modo URL são cancelados com explicação.

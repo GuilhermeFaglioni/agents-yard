@@ -977,6 +977,8 @@ publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa
 - Segunda revisão corrigida: o cartão só pode ser decidido enquanto a chamada espera neste processo (queda do runner ou
   reinício do servidor o invalidam), o servidor reconhece o hook pelo id do quadro (`hook:<turno>-<n>`), que o agente não
   controla, e o aviso ao agente é condicional quando não dá para saber de qual chamada é o resultado.
+- Terceira revisão corrigida: o prazo do hub também encerra a chamada (sem chamada viva não nasce nem se decide cartão) e
+  o aviso sem vínculo nunca diz quem recusou. Estas últimas correções foram conferidas só com testes, sem nova revisão.
 - Limite: uma confirmação por vez em cada execução; a segunda simultânea é cancelada com motivo.
 - Verificação: regressão do runner, gateway e web ficou vermelha antes da correção e passou depois. Engine 653/0; servidor 377/0; `bun run typecheck` passou; `go vet ./...` e `go test ./...` passaram. Biome nos arquivos tocados passou com 0 erros e 6 avisos antigos em linhas não alteradas.
 - Web completo: 1451 passaram e o teste já existente “editor em canvas · A8” falhou em três execuções completas (inclusive com timeout maior); o arquivo isolado passou 5/5. A causa aparenta ser contenção/tempo do teste de canvas, que não foi alterado nesta fatia.
