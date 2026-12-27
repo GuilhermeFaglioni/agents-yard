@@ -1,4 +1,4 @@
-# Licença de uso do Agents Yard
+﻿# Licença de uso do Agents Yard
 
 Copyright (c) 2026 Guilherme Faglioni. Todos os direitos reservados.
 

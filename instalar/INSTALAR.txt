@@ -1,4 +1,4 @@
-# Instalar o Agents Yard: instruções para o agente de IA
+﻿# Instalar o Agents Yard: instruções para o agente de IA
 
 Você está ajudando uma pessoa a instalar o Agents Yard no computador dela. Ela pode não ser técnica: explique em
 linguagem simples, no idioma dela, e diga o que vai fazer antes de cada etapa.
