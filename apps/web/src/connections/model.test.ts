@@ -376,10 +376,12 @@ describe('parseMcpApproval', () => {
     expect(parseMcpApproval(appr('mcp__github__create_issue'))).toEqual({
       server: 'github',
       tool: 'create_issue',
+      elicitation: false,
     });
     expect(parseMcpApproval(appr('mcp__git.hub-2__a__b'))).toEqual({
       server: 'git.hub-2',
       tool: 'a__b',
+      elicitation: false,
     });
   });
   it('outras aprovações não são MCP', () => {

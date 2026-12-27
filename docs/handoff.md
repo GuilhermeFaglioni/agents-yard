@@ -978,3 +978,25 @@ Próxima: fase "Próximo" (GUI-53, 61, 62) e o resto do backlog que dependia dos
 
 Próxima: resto do backlog (GUI-47, 48, 57, 58, 59, 63–67). Fora destas fatias e ainda em aberto: ensaio antes de
 publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa, tempo real da caixa para membros.
+
+## Passo 15 · fatia 07 — confirmação MCP (26/12/2026)
+
+- Branch `fix/confirmacao-mcp`, criada a partir de `origin/main`. Spec e testes foram commitados antes da correção: `98d8dba2` (`docs: especifica confirmação de elicitation MCP`) e `32f499c3` (`test: cobre confirmação de elicitation MCP`).
+- Causa provada no Claude Code 2.1.354: em modo `-p`, uma elicitation MCP sem hook recebe `action: cancel`; o servidor responde “The user declined the confirmation request.”. A permissão normal `mcp__calendar__delete_event` chegou ao Yard e foi aprovada, mas não responde à elicitation. O hook `Elicitation` do Claude roteado a `yard.permission` devolve a resposta MCP. Stdio e HTTP tiveram o mesmo comportamento.
+- Feito: runner gera hooks `Elicitation` e `PostToolUse` para MCPs externos do turno, usando os quadros existentes `mcp.call`. Engine cria um cartão separado, aguarda a decisão, retorna `accept`/`decline`/`cancel` e instrui o agente sobre negação explícita ou ausência de resposta. URL e esquemas fora do suporte cancelam com motivo. Mensagem externa é limitada e aparece como texto simples. `ApprovalCard` mantém PT-BR e EN-US. Nenhum arquivo/versionamento de protocolo mudou.
+- Revisão independente corrigida (branch `fix/confirmacao-mcp-2`): o hub espera 240 s só pela confirmação autenticada (o
+  resto segue em 30 s); os hooks levam um segredo por turno, conferido e removido no runner, e o arquivo de settings é
+  negado ao Bash (`denyRead`) e ao Read (`permissions.deny`, porque o `denyRead` não vale para o Read); tipo próprio de
+  aprovação, que não colide com ferramenta real nem entra na retomada; o cartão mostra conector, ferramenta, campo e
+  valor enviado; aviso neutro quando dois resultados não podem ser distinguidos.
+- Prova com o Claude Code real e MCP falso (stdio e HTTP): aceitar (inclusive após 46 s) e recusar chegaram certos, e o
+  agente não conseguiu usar o nome reservado nem ler o segredo. Google Agenda real não foi testado.
+- Segunda revisão corrigida: o cartão só pode ser decidido enquanto a chamada espera neste processo (queda do runner ou
+  reinício do servidor o invalidam), o servidor reconhece o hook pelo id do quadro (`hook:<turno>-<n>`), que o agente não
+  controla, e o aviso ao agente é condicional quando não dá para saber de qual chamada é o resultado.
+- Terceira revisão corrigida: o prazo do hub também encerra a chamada (sem chamada viva não nasce nem se decide cartão) e
+  o aviso sem vínculo nunca diz quem recusou. Estas últimas correções foram conferidas só com testes, sem nova revisão.
+- Limite: uma confirmação por vez em cada execução; a segunda simultânea é cancelada com motivo.
+- Verificação: regressão do runner, gateway e web ficou vermelha antes da correção e passou depois. Engine 653/0; servidor 377/0; `bun run typecheck` passou; `go vet ./...` e `go test ./...` passaram. Biome nos arquivos tocados passou com 0 erros e 6 avisos antigos em linhas não alteradas.
+- Web completo: 1451 passaram e o teste já existente “editor em canvas · A8” falhou em três execuções completas (inclusive com timeout maior); o arquivo isolado passou 5/5. A causa aparenta ser contenção/tempo do teste de canvas, que não foi alterado nesta fatia.
+- Claude real + MCPs falsos, `claude-haiku-5-5`, sem agenda real: stdio/accept, stdio/decline, HTTP/accept, HTTP/decline passaram. O MCP falso registrou os quatro pedidos e as quatro respostas; a permissão normal também passou. Não foram testados OAuth real, Google Calendar real, espera real de 230 s nem interação com navegador; a UI foi coberta por teste de componente.

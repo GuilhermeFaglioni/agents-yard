@@ -19,6 +19,7 @@ import { createAuth } from './auth';
 import { env, trustedOriginsFor } from './env';
 import { createMachineHub } from './machines/hub';
 import { createRunnerBrain } from './machines/runner-brain';
+import { dispatchMcpPermission } from './mcp-call';
 import { createPushDispatcher } from './push/dispatcher';
 import type { PushRouteDeps } from './push/routes';
 import { parseVapidConfig, sendPush } from './push/webpush';
@@ -266,7 +267,7 @@ hub = createMachineHub({
       home: request.home,
     });
   },
-  mcpCall: async (call, turn) => {
+  mcpCall: async (call, turn, isActive) => {
     const ctx = turn.turnCtx;
     if (!ctx)
       return {
@@ -301,13 +302,13 @@ hub = createMachineHub({
         call.kind === 'list'
           ? { tools: await gateway.listTools(ctx) }
           : call.kind === 'permission'
-            ? await gateway.permission(ctx, {
-                tool: call.name ?? '',
-                input: call.input,
-                workdir: call.workdir,
-                home: call.home,
-                ...(sessionSkillsRoot ? { sessionSkillsRoot } : {}),
-              })
+            ? await dispatchMcpPermission(
+                gateway,
+                ctx,
+                call,
+                sessionSkillsRoot,
+                isActive,
+              )
             : await gateway.call(ctx, {
                 name: call.name ?? '',
                 input: call.input,

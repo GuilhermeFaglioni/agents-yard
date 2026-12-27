@@ -61,6 +61,16 @@ export function ApprovalCard({
   const [wantedRule, setWantedRule] = useState(false);
   const pending = approval.status === 'pending';
   const addRule = parseAddRule(approval);
+  const mcp = parseMcpApproval(approval);
+  const mcpElicitation = mcp?.elicitation === true;
+  const mcpElicitationReasons: Record<string, string> = {
+    yard_mcp_elicitation_url_unsupported: t('approvalMcpUrlUnsupported'),
+    yard_mcp_elicitation_schema_unsupported: t('approvalMcpSchemaUnsupported'),
+    yard_mcp_elicitation_message_invalid: t('approvalMcpMessageInvalid'),
+    yard_mcp_elicitation_not_received: t('approvalMcpNotReceived'),
+    yard_mcp_elicitation_duplicate: t('approvalMcpDuplicate'),
+    yard_mcp_elicitation_limit: t('approvalMcpLimit'),
+  };
   const [dialog, setDialog] = useState(false);
   const desktop = isDesktopApproval(approval);
   const browserTool = isBrowserApproval(approval);
@@ -75,7 +85,7 @@ export function ApprovalCard({
   const startDeny = () => {
     // pedido add_rule: negar é só não salvar; não há o que "lembrar"
     // pedido add_rule e ferramentas de navegador: negar é direto (não há regra a lembrar)
-    if (addRule || browserTool) return decide('deny');
+    if (addRule || browserTool || mcpElicitation) return decide('deny');
     setRule(
       t('ruleDenyPrefill', {
         what: oneLine(approval.detail || approval.title, 400),
@@ -89,7 +99,9 @@ export function ApprovalCard({
     decide('deny', remember ? { rememberRule: text } : undefined);
   };
   const who = approval.decidedBy?.name;
-  const mcp = parseMcpApproval(approval);
+  const mcpReason = mcpElicitation
+    ? mcpElicitationReasons[approval.reason ?? '']
+    : undefined;
   return (
     <section
       className={`ay-card ay-appr ${approval.status}`}
@@ -121,9 +133,53 @@ export function ApprovalCard({
           {approval.detail}
         </p>
       ) : mcp ? (
-        <p className="ay-card-detail mcp">
-          <code>{`${mcp.server} › ${mcp.tool}`}</code>
-        </p>
+        <>
+          {mcpElicitation ? (
+            <>
+              <p className="ay-card-detail mcp">
+                <small>{t('approvalMcpMessageByConnector')}</small>
+                <br />
+                <span>{approval.detail}</span>
+              </p>
+              <dl className="ay-card-context mcp-elicitation-context">
+                <dt>{t('approvalMcpConnector')}</dt>
+                <dd>{mcp.server}</dd>
+                {mcp.tool && (
+                  <>
+                    <dt>{t('approvalMcpTool')}</dt>
+                    <dd>
+                      <code>{mcp.tool}</code>
+                    </dd>
+                  </>
+                )}
+                {approval.mcpElicitation?.field && (
+                  <>
+                    <dt>{t('approvalMcpField')}</dt>
+                    <dd>{approval.mcpElicitation.field.name}</dd>
+                    {approval.mcpElicitation.field.title && (
+                      <>
+                        <dt>{t('approvalMcpFieldTitle')}</dt>
+                        <dd>{approval.mcpElicitation.field.title}</dd>
+                      </>
+                    )}
+                    {approval.mcpElicitation.field.description && (
+                      <>
+                        <dt>{t('approvalMcpFieldDescription')}</dt>
+                        <dd>{approval.mcpElicitation.field.description}</dd>
+                      </>
+                    )}
+                    <dt>{t('approvalMcpValueSent')}</dt>
+                    <dd>{t('approvalMcpBooleanYes')}</dd>
+                  </>
+                )}
+              </dl>
+            </>
+          ) : (
+            <p className="ay-card-detail mcp">
+              <code>{`${mcp.server} › ${mcp.tool}`}</code>
+            </p>
+          )}
+        </>
       ) : (
         <pre className="ay-card-detail">{approval.detail}</pre>
       )}
@@ -140,7 +196,7 @@ export function ApprovalCard({
           {approval.reason && (
             <>
               <dt>{t('approvalReason')}</dt>
-              <dd>{approval.reason}</dd>
+              <dd>{mcpReason ?? approval.reason}</dd>
             </>
           )}
           {approval.risk && (
@@ -270,14 +326,20 @@ export function ApprovalCard({
           </div>
           {more && mcp && (
             <p className="ay-card-more">
-              <span>{t('approvalMcpDetails', { server: mcp.server })}</span>{' '}
-              <button
-                type="button"
-                className="ay-lnk"
-                onClick={() => onOpenMcpSettings?.()}
-              >
-                {t('approvalMcpSettingsLink')}
-              </button>
+              {mcpElicitation ? (
+                t('approvalMcpElicitationDetails')
+              ) : (
+                <>
+                  <span>{t('approvalMcpDetails', { server: mcp.server })}</span>{' '}
+                  <button
+                    type="button"
+                    className="ay-lnk"
+                    onClick={() => onOpenMcpSettings?.()}
+                  >
+                    {t('approvalMcpSettingsLink')}
+                  </button>
+                </>
+              )}
             </p>
           )}
           {more && (

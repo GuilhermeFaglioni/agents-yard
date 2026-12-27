@@ -637,6 +637,7 @@ async function collectDeliveries(tx: Tx, runId: string): Promise<Delivery[]> {
     return zone;
   };
   for (const row of approvals) {
+    if (row.toolName === '__yard_internal_mcp_elicitation__') continue;
     if (row.deliveredAt || row.status === 'pending') continue;
     let person = 'Uma pessoa';
     if (row.decidedByMemberId) {
@@ -3285,6 +3286,7 @@ export function createRunHandlers({
         channelId: run.channelId,
         triggerMemberId: trigger.authorMemberId,
         turnSeq: run.turnSeq,
+        mcpServers: mcpServers.map(({ id, name }) => ({ id, name })),
         trustedMcpServers: linkedMcp
           .filter(({ server }) => server.trusted && !rehearsal)
           .map(({ server }) => ({ id: server.id, name: server.name })),

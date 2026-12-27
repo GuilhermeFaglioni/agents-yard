@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { schema } from '@agents-yard/db';
+import { newId, schema } from '@agents-yard/db';
 import { createTestDb } from '@agents-yard/db/testing';
+import { createToolGateway, type TurnCtx } from '@agents-yard/engine';
+import { eq } from 'drizzle-orm';
+import { createEngineFixture } from '../../../../packages/engine/src/test-utils';
+import { dispatchMcpPermission } from '../mcp-call';
 import { createMachineHub, type RunnerSocket } from './hub';
 
 class FakeSocket implements RunnerSocket {
@@ -25,6 +29,232 @@ afterEach(async () => {
 });
 
 describe('MachineHub', () => {
+  it('A9: chamada MCP comum expira em 30 s e elicitation autenticada recebe decisão aos 45 s', async () => {
+    const fixture = await createEngineFixture();
+    cleanup.push(() => fixture.close());
+    const triggerMessageId = newId();
+    const runId = newId();
+    await fixture.db.insert(schema.messages).values({
+      id: triggerMessageId,
+      orgId: fixture.orgId,
+      channelId: fixture.channelId,
+      authorKind: 'member',
+      authorMemberId: fixture.memberId,
+      body: 'Confirme a solicitação do conector.',
+      hop: 0,
+    });
+    await fixture.db.insert(schema.agentRuns).values({
+      id: runId,
+      orgId: fixture.orgId,
+      agentId: fixture.yardieId,
+      channelId: fixture.channelId,
+      triggerMessageId,
+      status: 'running',
+      hop: 1,
+      turnSeq: 1,
+      transcript: { version: 1, turns: [] },
+    });
+    const ctx: TurnCtx = {
+      orgId: fixture.orgId,
+      runId,
+      agentId: fixture.yardieId,
+      channelId: fixture.channelId,
+      triggerMemberId: fixture.memberId,
+      turnSeq: 1,
+      mcpServers: [{ id: 'calendar-id', name: 'calendar' }],
+    };
+    const start = Date.now();
+    let fakeNow = start;
+    const gatewayWaiter: { wake: (() => void) | null } = { wake: null };
+    const approvals: Array<{ id: string }> = [];
+    let resolveApproval!: (approval: { id: string }) => void;
+    const approvalPublished = new Promise<{ id: string }>((resolve) => {
+      resolveApproval = resolve;
+    });
+    const gateway = createToolGateway({
+      db: fixture.db,
+      queue: fixture.queue,
+      clock: () => new Date(fakeNow),
+      mcpElicitationTimeoutMs: 230_000,
+      mcpElicitationWait: () =>
+        new Promise<void>((resolve) => {
+          gatewayWaiter.wake = resolve;
+        }),
+      events: {
+        publish(event: never) {
+          const item = event as {
+            type: string;
+            approval?: { id: string; status: string };
+          };
+          if (
+            item.type === 'approval.updated' &&
+            item.approval?.status === 'pending'
+          ) {
+            approvals.push(item.approval);
+            resolveApproval(item.approval);
+          }
+        },
+      },
+    });
+    const timers = new ManualTimers();
+    let activeCall: (() => boolean) | undefined;
+    let ordinaryActive: (() => boolean) | undefined;
+    const hub = createMachineHub({
+      db: fixture.db,
+      timers,
+      mcpCall: async (call, _turn, isActive) => {
+        if (call.name === 'mcp__yard__elicitation') {
+          activeCall = isActive;
+          const result = await dispatchMcpPermission(
+            gateway,
+            ctx,
+            call,
+            undefined,
+            isActive,
+          );
+          return { type: 'mcp.result', id: call.id, ok: true, result };
+        }
+        ordinaryActive = isActive;
+        return new Promise(() => {});
+      },
+    });
+    const [machine] = await fixture.db.select().from(schema.machines);
+    if (!machine) throw new Error('A9: runner machine missing');
+    const runnerToken = 'integration-runner-token';
+    await fixture.db
+      .update(schema.machines)
+      .set({
+        tokenHash: await Bun.CryptoHasher.hash('sha256', runnerToken, 'hex'),
+      })
+      .where(eq(schema.machines.id, machine.id));
+    const socket = new FakeSocket();
+    hub.open(socket);
+    await hub.message(socket, JSON.stringify(hello(runnerToken)));
+    const turn = {
+      ...brainTurn(),
+      orgId: fixture.orgId,
+      runId,
+      toolToken: 'integration-turn-token',
+    };
+    const turnController = new AbortController();
+    const turnIterator = hub
+      .request(machine.id, turn, turnController.signal)
+      [Symbol.asyncIterator]();
+    const turnNext = turnIterator.next();
+    await waitFor(() =>
+      socket.sent.some((value) => JSON.parse(value).type === 'request'),
+    );
+    const turnRequest = JSON.parse(
+      socket.sent.find((value) => JSON.parse(value).type === 'request') ??
+        'null',
+    ) as { id: string };
+    const callFrame = (id: string, name: string, input: unknown) => ({
+      type: 'mcp.call',
+      id,
+      turnId: turnRequest.id,
+      toolToken: 'integration-turn-token',
+      kind: 'permission',
+      name,
+      input,
+      workdir: '/tmp/agent',
+      home: '/tmp/home',
+    });
+    const ordinary = hub.message(
+      socket,
+      JSON.stringify(
+        callFrame('ordinary-call', 'mcp__calendar__ordinary_tool', {}),
+      ),
+    );
+    const elicitation = hub.message(
+      socket,
+      JSON.stringify(
+        callFrame(`hook:${turnRequest.id}-2`, 'mcp__yard__elicitation', {
+          mcp_server_name: 'calendar',
+          message: 'Confirm this connector request?',
+          mode: 'form',
+          requested_schema: { type: 'object', properties: {} },
+        }),
+      ),
+    );
+    const approval = await approvalPublished;
+    await waitFor(() => gatewayWaiter.wake !== null);
+    fakeNow += 30_000;
+    timers.advance(30_000);
+    const wakeAtThirty = gatewayWaiter.wake as (() => void) | null;
+    gatewayWaiter.wake = null;
+    wakeAtThirty?.();
+    await waitFor(() => gatewayWaiter.wake !== null);
+    await ordinary;
+    const ordinaryResult = socket.sent
+      .map(
+        (value) =>
+          JSON.parse(value) as {
+            type: string;
+            id?: string;
+            error?: { code?: string };
+          },
+      )
+      .find(
+        (frame) => frame.type === 'mcp.result' && frame.id === 'ordinary-call',
+      );
+    expect(ordinaryResult).toMatchObject({
+      type: 'mcp.result',
+      error: { code: 'timeout' },
+    });
+    expect(
+      socket.sent.some((value) => {
+        const frame = JSON.parse(value) as { type: string; id?: string };
+        return (
+          frame.type === 'mcp.result' && frame.id === `hook:${turnRequest.id}-2`
+        );
+      }),
+    ).toBe(false);
+    // A10: o prazo do hub encerra a chamada dele, e só a dele.
+    expect(ordinaryActive?.()).toBe(false);
+    expect(activeCall?.()).toBe(true);
+    expect(approvals).toHaveLength(1);
+
+    fakeNow += 15_000;
+    timers.advance(15_000);
+    await gateway.decideApproval({
+      orgId: fixture.orgId,
+      approvalId: approval.id,
+      memberId: fixture.memberId,
+      decision: 'approve',
+    });
+    const wakeAtFortyFive = gatewayWaiter.wake as (() => void) | null;
+    gatewayWaiter.wake = null;
+    wakeAtFortyFive?.();
+    await elicitation;
+    const elicitationResult = socket.sent
+      .map(
+        (value) =>
+          JSON.parse(value) as { type: string; id?: string; result?: unknown },
+      )
+      .find(
+        (frame) =>
+          frame.type === 'mcp.result' &&
+          frame.id === `hook:${turnRequest.id}-2`,
+      );
+    expect(elicitationResult?.result).toMatchObject({
+      hookSpecificOutput: { action: 'accept', content: {} },
+    });
+    expect(fakeNow - start).toBe(45_000);
+    // A10: respondida, a chamada acabou.
+    expect(activeCall?.()).toBe(false);
+    // A10: a queda do runner também encerra a chamada que ainda esperava.
+    void hub.message(
+      socket,
+      JSON.stringify(
+        callFrame('ordinary-call-2', 'mcp__calendar__ordinary_tool', {}),
+      ),
+    );
+    await waitFor(() => ordinaryActive?.() === true);
+    await hub.close(socket);
+    expect(ordinaryActive?.()).toBe(false);
+    turnController.abort();
+    await turnNext;
+  });
   it('routes file operations through the oldest canonical machine when several exist', async () => {
     const { db, hub, socket } = await connectedHub();
     cleanup.push(() => db.$client.close());

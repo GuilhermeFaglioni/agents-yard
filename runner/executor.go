@@ -4,7 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,6 +65,142 @@ type mcpServerWire struct {
 	Args      []string          `json:"args,omitempty"`
 	Env       map[string]string `json:"env,omitempty"`
 }
+
+type claudeHookSettings struct {
+	Matcher string            `json:"matcher"`
+	Hooks   []claudeHookEntry `json:"hooks"`
+}
+
+type claudePermissionSettings struct {
+	Deny []string `json:"deny"`
+}
+
+type claudeHookEntry struct {
+	Type      string         `json:"type"`
+	Server    string         `json:"server"`
+	Tool      string         `json:"tool"`
+	Input     map[string]any `json:"input"`
+	Timeout   int            `json:"timeout,omitempty"`
+	OnFailure string         `json:"onFailure,omitempty"`
+}
+
+const (
+	mcpHookSecretField     = "yard_hook_secret"
+	mcpHookElicitationName = "mcp__yard__elicitation"
+	mcpHookResultName      = "mcp__yard__elicitation_result"
+	mcpHookTimeout         = 245
+	mcpRunnerCallTimeout   = 5 * time.Minute
+)
+
+func mcpElicitationHookSettings(servers []mcpServerWire, hookSecret string) map[string][]claudeHookSettings {
+	settings := map[string][]claudeHookSettings{}
+	for _, server := range servers {
+		if !validExternalMCPServerName(server.Name) {
+			continue
+		}
+		settings["Elicitation"] = append(settings["Elicitation"], claudeHookSettings{
+			Matcher: "^" + regexp.QuoteMeta(server.Name) + "$",
+			Hooks: []claudeHookEntry{{
+				Type:      "mcp_tool",
+				Server:    "yard",
+				Tool:      "permission",
+				Timeout:   mcpHookTimeout,
+				OnFailure: "block",
+				Input: map[string]any{
+					"tool_name": mcpHookElicitationName,
+					"input": map[string]any{
+						"mcp_server_name":  "${mcp_server_name}",
+						"message":          "${message}",
+						"mode":             "${mode}",
+						"url":              "${url}",
+						"elicitation_id":   "${elicitation_id}",
+						"requested_schema": "${requested_schema}",
+						"mcp_tool_name":    "${tool_name}",
+						"tool_use_id":      "${tool_use_id}",
+						mcpHookSecretField: hookSecret,
+					},
+				},
+			}},
+		})
+		settings["PostToolUse"] = append(settings["PostToolUse"], claudeHookSettings{
+			Matcher: "^mcp__" + regexp.QuoteMeta(server.Name) + "__.*$",
+			Hooks: []claudeHookEntry{{
+				Type:      "mcp_tool",
+				Server:    "yard",
+				Tool:      "permission",
+				Timeout:   10,
+				OnFailure: "continue",
+				Input: map[string]any{
+					"tool_name": mcpHookResultName,
+					"input": map[string]any{
+						"hook_event_name":  "PostToolUse",
+						"tool_name":        "${tool_name}",
+						"tool_use_id":      "${tool_use_id}",
+						"elicitation_id":   "${elicitation_id}",
+						mcpHookSecretField: hookSecret,
+					},
+				},
+			}},
+		})
+	}
+	if len(settings["Elicitation"]) == 0 {
+		delete(settings, "Elicitation")
+	}
+	if len(settings["PostToolUse"]) == 0 {
+		delete(settings, "PostToolUse")
+	}
+	return settings
+}
+
+func newMcpHookSecret() (string, error) {
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(secret), nil
+}
+
+func hasExternalMCPServer(servers []mcpServerWire) bool {
+	for _, server := range servers {
+		if validExternalMCPServerName(server.Name) {
+			return true
+		}
+	}
+	return false
+}
+
+func isReservedMcpHookName(name string) bool {
+	return name == mcpHookElicitationName || name == mcpHookResultName
+}
+
+func authorizeMcpHookCall(kind, name string, input any, hookSecret string) (any, error) {
+	if !isReservedMcpHookName(name) {
+		return input, nil
+	}
+	if kind != "permission" || hookSecret == "" {
+		return nil, fmt.Errorf("unauthorized reserved MCP hook")
+	}
+	values, ok := input.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("unauthorized reserved MCP hook")
+	}
+	provided, hasSecret := values[mcpHookSecretField].(string)
+	providedBytes := make([]byte, len(hookSecret))
+	copy(providedBytes, provided)
+	lengthMatches := subtle.ConstantTimeEq(int32(len(provided)), int32(len(hookSecret)))
+	secretMatches := subtle.ConstantTimeCompare(providedBytes, []byte(hookSecret))
+	if !hasSecret || lengthMatches&secretMatches != 1 {
+		return nil, fmt.Errorf("unauthorized reserved MCP hook")
+	}
+	forwarded := make(map[string]any, len(values))
+	for key, value := range values {
+		if key != mcpHookSecretField {
+			forwarded[key] = value
+		}
+	}
+	return forwarded, nil
+}
+
 type cliToolWire struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
@@ -304,6 +443,20 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 	if turn.Verify && turn.OrgID == "" {
 		return failTurn("protocol", "verify requires an organization workspace", false)
 	}
+	hookSecret := ""
+	if hasExternalMCPServer(turn.McpServers) {
+		var secretErr error
+		hookSecret, secretErr = newMcpHookSecret()
+		if secretErr != nil {
+			return failTurn("unknown", "could not create MCP hook secret", false)
+		}
+		const minimumMcpHookIdleTimeout = 260 * time.Second
+		if idleTimeout < minimumMcpHookIdleTimeout {
+			idleTimeout = minimumMcpHookIdleTimeout
+		}
+		secretValues = append(secretValues, hookSecret)
+		slices.SortFunc(secretValues, func(a, b string) int { return len(b) - len(a) })
+	}
 	bin := os.Getenv("CLAUDE_BIN")
 	if bin == "" {
 		bin = "claude"
@@ -489,7 +642,7 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 	if turn.Verify {
 		sandboxSettingsPath, err = createVerifySandboxSettingsFile(turn.OrgID, writeDirs...)
 	} else {
-		sandboxSettingsPath, err = createSandboxSettingsFileForTurnWithPrivateDir(turn, turn.OrgID, wrapper, privateSkillsRoot, writeDirs...)
+		sandboxSettingsPath, err = createSandboxSettingsFileForTurnWithPrivateDirAndSecret(turn, turn.OrgID, wrapper, privateSkillsRoot, hookSecret, writeDirs...)
 	}
 	if err != nil {
 		return failTurn("unknown", "could not create sandbox settings file", false)
@@ -516,7 +669,11 @@ func runTurnWithTimeoutAndMCPAndMigrationAndAuthorize(ctx context.Context, turn 
 	var bridge *localMCP
 	if exchange != nil {
 		bridge, err = startLocalMCP(func(kind, name string, input any) (json.RawMessage, error) {
-			return exchange(ctx, kind, name, input, workDir)
+			forwarded, authErr := authorizeMcpHookCall(kind, name, input, hookSecret)
+			if authErr != nil {
+				return nil, authErr
+			}
+			return exchange(ctx, kind, name, forwarded, workDir)
 		}, turn.McpServers)
 		if err != nil {
 			return failTurn("unknown", "could not start MCP bridge", false)
@@ -1061,7 +1218,11 @@ func createSandboxSettingsFileForTurn(turn brainTurnWire, orgID string, wrapper 
 }
 
 func createSandboxSettingsFileForTurnWithPrivateDir(turn brainTurnWire, orgID string, wrapper *cliWrapperServer, privateTurnDir string, allowWritePaths ...string) (string, error) {
-	return createSandboxSettingsFileModeForTurnAndPrivateDir(orgID, turn.Agent.ID, false, wrapper, privateTurnDir, allowWritePaths...)
+	return createSandboxSettingsFileForTurnWithPrivateDirAndSecret(turn, orgID, wrapper, privateTurnDir, "", allowWritePaths...)
+}
+
+func createSandboxSettingsFileForTurnWithPrivateDirAndSecret(turn brainTurnWire, orgID string, wrapper *cliWrapperServer, privateTurnDir, hookSecret string, allowWritePaths ...string) (string, error) {
+	return createSandboxSettingsFileModeForTurnAndPrivateDirWithMcp(orgID, turn.Agent.ID, false, wrapper, privateTurnDir, turn.McpServers, hookSecret, allowWritePaths...)
 }
 
 func createVerifySandboxSettingsFile(orgID string, allowWritePaths ...string) (string, error) {
@@ -1095,6 +1256,10 @@ func extraDenyRead() ([]string, error) {
 }
 
 func createSandboxSettingsFileModeForTurnAndPrivateDir(orgID, agentID string, verify bool, wrapper *cliWrapperServer, privateTurnDir string, allowWritePaths ...string) (string, error) {
+	return createSandboxSettingsFileModeForTurnAndPrivateDirWithMcp(orgID, agentID, verify, wrapper, privateTurnDir, nil, "", allowWritePaths...)
+}
+
+func createSandboxSettingsFileModeForTurnAndPrivateDirWithMcp(orgID, agentID string, verify bool, wrapper *cliWrapperServer, privateTurnDir string, mcpServers []mcpServerWire, hookSecret string, allowWritePaths ...string) (string, error) {
 	// Sem home absoluta o denyRead viraria relativo e não protegeria nada: falha fechado.
 	if home, err := os.UserHomeDir(); err != nil || !filepath.IsAbs(home) {
 		return "", fmt.Errorf("sandbox: home do usuário indisponível")
@@ -1164,7 +1329,9 @@ func createSandboxSettingsFileModeForTurnAndPrivateDir(orgID, agentID string, ve
 		}
 	}
 	settings := struct {
-		AutoMemoryEnabled bool `json:"autoMemoryEnabled"`
+		AutoMemoryEnabled bool                            `json:"autoMemoryEnabled"`
+		Hooks             map[string][]claudeHookSettings `json:"hooks,omitempty"`
+		Permissions       *claudePermissionSettings       `json:"permissions,omitempty"`
 		Sandbox           struct {
 			Enabled                  bool `json:"enabled"`
 			AutoAllowBashIfSandboxed bool `json:"autoAllowBashIfSandboxed"`
@@ -1182,6 +1349,7 @@ func createSandboxSettingsFileModeForTurnAndPrivateDir(orgID, agentID string, ve
 		} `json:"sandbox"`
 	}{}
 	settings.AutoMemoryEnabled = false
+	settings.Hooks = mcpElicitationHookSettings(mcpServers, hookSecret)
 	settings.Sandbox.Enabled = true
 	settings.Sandbox.AutoAllowBashIfSandboxed = false
 	settings.Sandbox.AllowUnsandboxedCommands = !verify
@@ -1240,15 +1408,29 @@ func createSandboxSettingsFileModeForTurnAndPrivateDir(orgID, agentID string, ve
 		"registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org",
 		"proxy.golang.org", "sum.golang.org", "index.crates.io", "static.crates.io",
 	}
-	contents, err := json.Marshal(settings)
-	if err != nil {
-		return "", err
-	}
 	file, err := os.CreateTemp("", "agents-yard-sandbox-*.json")
 	if err != nil {
 		return "", err
 	}
 	path := file.Name()
+	if hookSecret != "" {
+		secretPaths := []string{path}
+		if resolved, e := filepath.EvalSymlinks(path); e == nil && resolved != path {
+			secretPaths = append(secretPaths, resolved)
+		}
+		// O denyRead do sandbox só vale para o Bash; Read e Grep obedecem à regra de permissão (`//` = caminho absoluto).
+		settings.Permissions = &claudePermissionSettings{}
+		for _, secretPath := range secretPaths {
+			settings.Sandbox.Filesystem.DenyRead = append(settings.Sandbox.Filesystem.DenyRead, secretPath)
+			settings.Permissions.Deny = append(settings.Permissions.Deny, "Read(/"+secretPath+")")
+		}
+	}
+	contents, err := json.Marshal(settings)
+	if err != nil {
+		file.Close()
+		os.Remove(path)
+		return "", err
+	}
 	if err := file.Chmod(0600); err != nil {
 		file.Close()
 		os.Remove(path)

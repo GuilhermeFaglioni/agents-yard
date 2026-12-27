@@ -26,6 +26,7 @@ import type {
 } from '@agents-yard/protocol';
 import { PROTOCOL_VERSION } from '@agents-yard/protocol';
 import { and, asc, eq, lte, sql } from 'drizzle-orm';
+import { isAuthenticatedMcpHook } from '../mcp-call';
 import type { EventReference } from '../realtime/events';
 
 export interface RunnerSocket {
@@ -75,6 +76,8 @@ export class MachineFileError extends Error {
   }
 }
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+const MCP_CALL_TIMEOUT_MS = 30_000;
+const MCP_ELICITATION_HUB_TIMEOUT_MS = 240_000;
 const FRAME_MAX_BASE64 = 273068;
 const EVIDENCE_MAX_BYTES = 1024 * 1024;
 const PERMISSION_STATES = ['granted', 'denied', 'unknown'];
@@ -308,7 +311,12 @@ export function createMachineHub({
 }: {
   screen?: ScreenFrameSink;
   db: Db;
-  mcpCall?: (call: McpCall, turn: BrainTurn) => Promise<McpResult> | McpResult;
+  /** `isActive`: a chamada ainda espera resposta (sem prazo vencido, fim de turno ou queda da conexão). */
+  mcpCall?: (
+    call: McpCall,
+    turn: BrainTurn,
+    isActive: () => boolean,
+  ) => Promise<McpResult> | McpResult;
   cliAuthorize?: (
     request: {
       runId: string;
@@ -1046,10 +1054,20 @@ export function createMachineHub({
           ).catch(() => {});
       }
       let timeoutHandle: unknown;
+      let answered = false;
       try {
+        const authenticatedElicitation =
+          frame.name === 'mcp__yard__elicitation' &&
+          isAuthenticatedMcpHook(frame);
+        const isActive = () =>
+          !answered &&
+          pending.get(frame.turnId as string) === p &&
+          !p.done &&
+          sockets.get(machineId) === socket;
         const timeout = new Promise<McpResult>((resolve) => {
           timeoutHandle = timers.setTimeout(
-            () =>
+            () => {
+              answered = true;
               resolve({
                 type: 'mcp.result',
                 id: frame.id as string,
@@ -1058,13 +1076,16 @@ export function createMachineHub({
                   code: 'timeout',
                   message: 'MCP tool request timed out',
                 },
-              }),
-            30_000,
+              });
+            },
+            authenticatedElicitation
+              ? MCP_ELICITATION_HUB_TIMEOUT_MS
+              : MCP_CALL_TIMEOUT_MS,
           );
         });
         const request = mcpCall
           ? Promise.resolve().then(() =>
-              mcpCall(frame as unknown as McpCall, turn),
+              mcpCall(frame as unknown as McpCall, turn, isActive),
             )
           : Promise.resolve({
               type: 'mcp.result',
@@ -1076,6 +1097,7 @@ export function createMachineHub({
               },
             } as McpResult);
         const result = await Promise.race([request, timeout]);
+        answered = true;
         if (timeoutHandle !== undefined) timers.clearTimeout(timeoutHandle);
         if (
           pending.get(frame.turnId) === p &&

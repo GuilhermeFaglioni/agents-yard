@@ -614,6 +614,177 @@ func TestSandboxSettingsArePassedPrivateAndRemovedAfterTurn(t *testing.T) {
 	}
 }
 
+func TestA1SandboxSettingsRouteMcpElicitationsThroughYardHooks(t *testing.T) {
+	hookSecret := "yard-hook-secret-for-test"
+	settingsPath, err := createSandboxSettingsFileForTurnWithPrivateDirAndSecret(brainTurnWire{
+		Agent: brainAgentWire{ID: "agent-12345678"},
+		McpServers: []mcpServerWire{
+			{ID: "mcp-calendar", Name: "calendar", Transport: "http"},
+			{ID: "mcp-drive", Name: "drive", Transport: "stdio"},
+			{ID: "mcp-yard", Name: "yard", Transport: "http"},
+		},
+	}, "org-1", nil, "", hookSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(settingsPath)
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Hooks map[string][]struct {
+			Matcher string `json:"matcher"`
+			Hooks   []struct {
+				Type      string         `json:"type"`
+				Server    string         `json:"server"`
+				Tool      string         `json:"tool"`
+				Timeout   int            `json:"timeout"`
+				OnFailure string         `json:"onFailure"`
+				Input     map[string]any `json:"input"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		t.Fatal(err)
+	}
+	for event, wantMatchers := range map[string][]string{
+		"Elicitation": {"^calendar$", "^drive$"},
+		"PostToolUse": {"^mcp__calendar__.*$", "^mcp__drive__.*$"},
+	} {
+		groups := settings.Hooks[event]
+		if len(groups) != len(wantMatchers) {
+			t.Fatalf("A1: %s hook groups = %d, want %d: %+v", event, len(groups), len(wantMatchers), groups)
+		}
+		got := make([]string, 0, len(groups))
+		for _, group := range groups {
+			got = append(got, group.Matcher)
+			if len(group.Hooks) != 1 {
+				t.Fatalf("A1: %s matcher %q has %d handlers, want one", event, group.Matcher, len(group.Hooks))
+			}
+			hook := group.Hooks[0]
+			if hook.Type != "mcp_tool" || hook.Server != "yard" || hook.Tool != "permission" {
+				t.Errorf("A1: %s hook must use yard.permission: %+v", event, hook)
+			}
+			if event == "Elicitation" {
+				if hook.Timeout != 245 || hook.OnFailure != "block" {
+					t.Errorf("A1: Elicitation hook must wait with fail-closed timeout: %+v", hook)
+				}
+				if hook.Input["tool_name"] != "mcp__yard__elicitation" {
+					t.Errorf("A1: Elicitation hook routes to wrong Yard tool: %+v", hook.Input)
+				}
+				input, _ := hook.Input["input"].(map[string]any)
+				if input["yard_hook_secret"] != hookSecret {
+					t.Errorf("A7: segredo do turno ausente no input fixo de Elicitation: %+v", input)
+				}
+				for field, value := range map[string]any{
+					"mcp_server_name":  "${mcp_server_name}",
+					"message":          "${message}",
+					"mode":             "${mode}",
+					"url":              "${url}",
+					"requested_schema": "${requested_schema}",
+				} {
+					if input[field] != value {
+						t.Errorf("A1: Elicitation hook input %q = %#v, want %#v", field, input[field], value)
+					}
+				}
+			} else {
+				input, _ := hook.Input["input"].(map[string]any)
+				if hook.Input["tool_name"] != "mcp__yard__elicitation_result" || hook.OnFailure != "continue" || input["yard_hook_secret"] != hookSecret {
+					t.Errorf("A7: PostToolUse deve reportar com o segredo fixo sem bloquear: %+v", hook)
+				}
+			}
+		}
+		for _, want := range wantMatchers {
+			found := false
+			for _, actual := range got {
+				if actual == want {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Errorf("A1: %s hook matcher %q missing from %v", event, want, got)
+			}
+		}
+	}
+}
+
+func TestA7McpHookSecretIsTurnScopedAndRequiredForReservedNames(t *testing.T) {
+	first, err := newMcpHookSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := newMcpHookSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == "" || second == "" || first == second {
+		t.Fatal("A7: cada turno precisa de um segredo aleatório distinto")
+	}
+	input := map[string]any{
+		"yard_hook_secret": first,
+		"message":          "Confirme a ação.",
+	}
+	forwarded, err := authorizeMcpHookCall("permission", "mcp__yard__elicitation", input, first)
+	if err != nil {
+		t.Fatalf("A7: hook autenticado foi recusado: %v", err)
+	}
+	forwardedInput, ok := forwarded.(map[string]any)
+	if !ok {
+		t.Fatalf("A7: input encaminhado não é objeto: %#v", forwarded)
+	}
+	if _, exists := forwardedInput["yard_hook_secret"]; exists {
+		t.Fatal("A7: segredo do hook foi encaminhado ao servidor")
+	}
+	for _, reserved := range []string{"mcp__yard__elicitation", "mcp__yard__elicitation_result"} {
+		if _, err := authorizeMcpHookCall("permission", reserved, map[string]any{}, first); err == nil {
+			t.Errorf("A7: %s sem segredo deveria ser recusada", reserved)
+		}
+	}
+	if _, err := authorizeMcpHookCall("permission", "mcp__yard__elicitation", map[string]any{"yard_hook_secret": second}, first); err == nil {
+		t.Fatal("A7: segredo de outro turno foi aceito")
+	}
+}
+
+func TestA7SandboxSettingsDenyReadingTheirOwnHookSecret(t *testing.T) {
+	settingsPath, err := createSandboxSettingsFileForTurnWithPrivateDirAndSecret(brainTurnWire{
+		Agent:      brainAgentWire{ID: "agent-1"},
+		McpServers: []mcpServerWire{{ID: "calendar", Name: "calendar", Transport: "http"}},
+	}, "org-1", nil, "", "turn-secret-value")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(settingsPath)
+	info, err := os.Stat(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("A7: arquivo de settings tem modo %o, esperado 0600", info.Mode().Perm())
+	}
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Sandbox struct {
+			Filesystem struct {
+				DenyRead []string `json:"denyRead"`
+			} `json:"filesystem"`
+		} `json:"sandbox"`
+	}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(settings.Sandbox.Filesystem.DenyRead, settingsPath) {
+		t.Fatalf("A7: settings não bloqueiam a leitura do arquivo do segredo: %v", settings.Sandbox.Filesystem.DenyRead)
+	}
+	if resolved, err := filepath.EvalSymlinks(settingsPath); err == nil && resolved != settingsPath && !slices.Contains(settings.Sandbox.Filesystem.DenyRead, resolved) {
+		t.Fatalf("A7: settings não bloqueiam o caminho resolvido do arquivo do segredo: %v", settings.Sandbox.Filesystem.DenyRead)
+	}
+}
+
 func TestSandboxDeniesSiblingAgentSkillFoldersButLeavesCurrentAgentFolderReadable(t *testing.T) {
 	runnerHome := t.TempDir()
 	t.Setenv("RUNNER_HOME", runnerHome)
@@ -1407,6 +1578,49 @@ func TestEffortComesFromTurnAgentAndNilOmitsFlag(t *testing.T) {
 	args = strings.Split(strings.TrimSpace(string(argsData)), "\n")
 	if slices.Contains(args, "--effort") {
 		t.Fatalf("A3: null effort must omit --effort despite CLAUDE_EFFORT, got %q", args)
+	}
+}
+
+// A7 (R7): o `denyRead` do sandbox só vale para o Bash; `Read` e `Grep` precisam da regra de permissão.
+func TestA7MCPHookSettingsFileIsDeniedToReadTool(t *testing.T) {
+	t.Setenv("RUNNER_HOME", t.TempDir())
+	turn := brainTurnWire{
+		Agent:      brainAgentWire{ID: "agent-12345678", Handle: "helper"},
+		McpServers: []mcpServerWire{{Name: "calendar"}},
+	}
+	path, err := createSandboxSettingsFileForTurnWithPrivateDirAndSecret(turn, "org-1", nil, "", "segredo-de-teste")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(path)
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Permissions struct {
+			Deny []string `json:"deny"`
+		} `json:"permissions"`
+		Sandbox struct {
+			Filesystem struct {
+				DenyRead []string `json:"denyRead"`
+			} `json:"filesystem"`
+		} `json:"sandbox"`
+	}
+	if err := json.Unmarshal(contents, &settings); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{path, resolved} {
+		if !slices.Contains(settings.Permissions.Deny, "Read(/"+p+")") {
+			t.Fatalf("A7: Read não foi negado para %s: %v", p, settings.Permissions.Deny)
+		}
+		if !slices.Contains(settings.Sandbox.Filesystem.DenyRead, p) {
+			t.Fatalf("A7: Bash não foi negado para %s", p)
+		}
 	}
 }
 
