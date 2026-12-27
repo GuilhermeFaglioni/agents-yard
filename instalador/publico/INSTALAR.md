@@ -53,7 +53,7 @@ Confirme também que o Claude Code tem login: `claude auth status`. Sem login, a
 conta dela. Quem prefere usar chave de API pode cadastrá-la depois, em Configurações → Modelos de IA.
 
 Para usar também a assinatura do ChatGPT (opcional), o computador precisa do Codex 0.179.0:
-`npm install -g @openai/codex@0.179.0`. Depois de instalar, reinicie o Agents Yard e conecte a conta em
+`curl -fsSL https://chatgpt.com/codex/install.sh | sh -s -- --release 0.179.0` (o do npm não serve). Depois, reinicie o Agents Yard e conecte a conta em
 Configurações → Modelos de IA.
 
 ## 3. Instalar
