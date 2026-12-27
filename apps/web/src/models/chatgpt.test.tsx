@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, mock } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
 import { ApiError } from '../chat/api';
 import { createFakeChat } from '../chat/fakes';
+import { runErrorText } from '../chat/runState';
 import type { ServerEvent } from '../chat/types';
 import { AgentConfigForm } from '../components/AgentConfigForm';
 import { models as texts } from '../i18n/models';
@@ -489,5 +490,12 @@ describe('Assinatura do ChatGPT · agente', () => {
   it('A12: as mesmas chaves de texto em PT-BR e EN-US', () => {
     expect(Object.keys(texts['en-US'])).toEqual(Object.keys(texts['pt-BR']));
     expect(texts['pt-BR']).toHaveProperty('gptLoginsTitle');
+  });
+
+  it('A10: a recusa e a exclusão falam também do login, não só da chave', () => {
+    expect(runErrorText('provider_rejected', 'pt-BR')).toContain('login');
+    expect(runErrorText('provider_rejected', 'en-US')).toContain('sign-in');
+    expect(texts['pt-BR'].modelsDangerBody).toContain('login');
+    expect(texts['en-US'].modelsDangerBody).toContain('sign-in');
   });
 });
