@@ -1028,3 +1028,14 @@ publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa
   espera aprovação (`cancelTask` no ciclo do WhatsApp). Chamadas do WhatsApp da mesma execução rodam em fila no gateway.
 - Limites que já existiam e ficam: se o provedor aceitar e a gravação local falhar, o envio aparece como falho e pode ser
   repetido; dois arquivos com mesmo nome e legenda na mesma execução disputam a mesma aprovação.
+
+## Confirmação do Google Agenda e leitura de segredos (27/12/2026)
+
+- Relato do dono: o cartão da exclusão nascia "expirado". Causa: o Google Workspace pede uma escolha
+  (`approval_choice` com `ALLOW_ONCE`/`DENY_ONCE`, às vezes `ALLOW_*_ALWAYS`) e o gateway só aceitava sim/não.
+  `specs/passo-15/07-confirmacao-mcp.md` R16, R17, A11, A12. Aprovar envia sempre `ALLOW_ONCE`; "permitir sempre" não é
+  oferecido.
+- Claude Code real (`claude-haiku-5-5`) com MCP falso no formato publicado: o esquema chega inteiro ao hook e o aceite com
+  `ALLOW_ONCE` volta ao servidor. Conta real do Google não testada.
+- `RUNNER_DENY_READ` agora também vira `permissions.deny` (`Read(//pasta)` e `Read(//pasta/**)`): Read e Grep não obedecem
+  ao `denyRead` do sandbox. Provado para Read com o Claude Code real.

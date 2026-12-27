@@ -32,7 +32,7 @@ rodando no próprio computador, sem acesso ao repositório. Também dá para ins
 - **Atualização é manual** (`agents-yard atualizar`): copia o banco, migra, troca e volta sozinha se falhar.
 
 - **Segredos longe dos agentes:** os agentes rodam com o usuário da pessoa. `RUNNER_DENY_READ` põe `config/` e
-  `copias/` nas negações do sandbox, e o nome `.env*` já é negado pela política do servidor às outras ferramentas.
+  `copias/` nas negações do sandbox (Bash) e em `permissions.deny` (Read, Grep e Glob, que não obedecem ao sandbox), e o nome `.env*` já é negado pela política do servidor às outras ferramentas.
 
 ## Fora de escopo
 
