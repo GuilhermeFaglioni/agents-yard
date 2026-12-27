@@ -497,6 +497,19 @@ describe('conversa de agente', () => {
       .update(schema.agentRuns)
       .set({ status: 'waiting_approval' })
       .where(eq(schema.agentRuns.id, run!.id));
+    // o dono acabou de aprovar: o envio dele vale, a mensagem nova espera
+    const decide = (status: string) =>
+      f.db
+        .update(schema.approvals)
+        .set({ status })
+        .where(eq(schema.approvals.id, approvalId));
+    await decide('approved');
+    expect(await tick()).toEqual([]);
+    expect(canceled).toEqual([]);
+    await decide('pending');
+
+    // muitas mensagens depois, as que só a resposta anterior recebeu continuam no contexto
+    for (let i = 0; i < 25; i++) await write(`IN-extra-${i}`);
     const [second] = await tick();
     expect(second).toBeTruthy();
     expect(canceled).toEqual([first!]);
@@ -505,6 +518,16 @@ describe('conversa de agente', () => {
       .from(schema.tasks)
       .where(eq(schema.tasks.id, second!));
     expect(task?.eventContext).toContain('resposta anterior foi cancelada');
+    expect(task?.eventContext).toContain('mensagem IN2');
+    // aprovado depois da substituição: o envio antigo já não sai
+    await decide('approved');
+    await processWhatsappOutbox({ db: f.db, provider: f.provider });
+    expect(f.provider.sent).toEqual([]);
+
+    // execução esquecida na fila não prende a conversa para sempre
+    await write('IN4');
+    at += 11 * 60_000;
+    expect(await tick()).toHaveLength(1);
   });
 
   it('A6/A7: conversa sem agente não gera tarefa; assumir cancela envios do agente', async () => {

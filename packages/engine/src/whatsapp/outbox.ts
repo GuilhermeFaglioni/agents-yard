@@ -34,6 +34,10 @@ import { WhatsappProviderError } from './types';
 export const WHATSAPP_REPLY_WINDOW_MS = 8_000;
 export const WHATSAPP_TEXT_MAX = 4096;
 const HISTORY_FOR_AGENT = 20;
+/** A resposta que substitui outra também herda as mensagens que só a anterior tinha recebido. */
+const HISTORY_FOR_SUPERSEDED = 100;
+/** Execução parada na fila além disso não segura mais a conversa (o job pode ter se perdido). */
+const QUEUED_REPLY_MS = 10 * 60_000;
 
 export type WhatsappOutboxStatus =
   | 'pending_approval'
@@ -748,11 +752,19 @@ function line(m: typeof schema.whatsappMessages.$inferSelect, title: string) {
 async function activeReplyRuns(
   db: Db,
   conversation: { id: string; orgId: string },
+  now: Date,
 ) {
   const r = schema.agentRuns;
   const o = schema.whatsappOutbox;
   const rows = await db
-    .select({ taskId: schema.tasks.id, status: r.status, outboxId: o.id })
+    .select({
+      runId: r.id,
+      taskId: schema.tasks.id,
+      status: r.status,
+      createdAt: r.createdAt,
+      heartbeatAt: r.heartbeatAt,
+      outboxId: o.id,
+    })
     .from(r)
     .innerJoin(schema.tasks, eq(schema.tasks.id, r.taskId))
     .leftJoin(o, and(eq(o.runId, r.id), eq(o.status, 'pending_approval')))
@@ -764,11 +776,39 @@ async function activeReplyRuns(
         inArray(r.status, ['queued', 'running', 'waiting_approval']),
       ),
     );
-  return rows.map(({ taskId, status, outboxId }) => ({
-    taskId,
-    status,
-    awaitingSend: status === 'waiting_approval' && outboxId !== null,
+  return rows.map((row) => ({
+    runId: row.runId,
+    taskId: row.taskId,
+    busy:
+      row.status === 'running' ||
+      (row.status === 'queued' &&
+        now.getTime() - (row.heartbeatAt ?? row.createdAt).getTime() <
+          QUEUED_REPLY_MS),
+    awaitingSend: row.status === 'waiting_approval' && row.outboxId !== null,
   }));
+}
+
+/** Cancela os envios que ainda esperam decisão; `false` se algum acabou de ser decidido. */
+async function withdrawPendingSends(db: Db, runIds: string[]) {
+  const o = schema.whatsappOutbox;
+  const waiting = and(
+    inArray(o.runId, runIds),
+    eq(o.status, 'pending_approval'),
+  );
+  return db.transaction(async (tx) => {
+    const rows = await tx
+      .select({ id: o.id, approval: schema.approvals.status })
+      .from(o)
+      .leftJoin(schema.approvals, eq(schema.approvals.id, o.approvalId))
+      .where(waiting);
+    if (!rows.length || rows.some((row) => row.approval !== 'pending'))
+      return false;
+    await tx
+      .update(o)
+      .set({ status: 'canceled', errorCode: 'superseded' })
+      .where(waiting);
+    return true;
+  });
 }
 
 /**
@@ -830,14 +870,6 @@ export async function processWhatsappAgentReplies(deps: {
       )
       .orderBy(asc(m.sentAt));
     if (!fresh.length) continue;
-    const history = (
-      await db
-        .select()
-        .from(m)
-        .where(eq(m.conversationId, conversation.id))
-        .orderBy(desc(m.sentAt))
-        .limit(HISTORY_FOR_AGENT)
-    ).reverse();
     const [owner] = await db
       .select({ id: schema.members.id })
       .from(schema.members)
@@ -850,31 +882,51 @@ export async function processWhatsappAgentReplies(deps: {
       .orderBy(asc(schema.members.createdAt))
       .limit(1);
     if (!owner) continue;
-    const previous = await activeReplyRuns(db, conversation);
-    if (previous.some((r) => r.status === 'queued' || r.status === 'running')) {
-      await db
+    const postpone = () =>
+      db
         .update(c)
         .set({
           replyDueAt: new Date(now.getTime() + WHATSAPP_REPLY_WINDOW_MS),
         })
         .where(and(eq(c.id, conversation.id), isNull(c.replyDueAt)));
+    const previous = await activeReplyRuns(db, conversation, now);
+    if (previous.some((r) => r.busy)) {
+      await postpone();
       continue;
     }
-    let superseded = false;
-    if (deps.cancelTask)
-      for (const taskId of new Set(
-        previous.flatMap((r) => (r.awaitingSend ? [r.taskId] : [])),
-      ))
-        try {
-          await deps.cancelTask({
+    const waitingSend = deps.cancelTask
+      ? previous.filter((r) => r.awaitingSend)
+      : [];
+    if (waitingSend.length) {
+      // Tira o envio da fila antes de cancelar a tarefa: aprovado neste instante, ele já não sai junto com o novo.
+      const withdrawn = await withdrawPendingSends(
+        db,
+        waitingSend.map((r) => r.runId),
+      );
+      if (!withdrawn) {
+        await postpone();
+        continue;
+      }
+      for (const taskId of new Set(waitingSend.map((r) => r.taskId)))
+        await deps
+          .cancelTask?.({
             orgId: conversation.orgId,
             taskId,
             memberId: owner.id,
-          });
-          superseded = true;
-        } catch (error) {
-          console.error('whatsapp reply supersede failed', error);
-        }
+          })
+          .catch((error) =>
+            console.error('whatsapp reply supersede failed', error),
+          );
+    }
+    const superseded = waitingSend.length > 0;
+    const history = (
+      await db
+        .select()
+        .from(m)
+        .where(eq(m.conversationId, conversation.id))
+        .orderBy(desc(m.sentAt))
+        .limit(superseded ? HISTORY_FOR_SUPERSEDED : HISTORY_FOR_AGENT)
+    ).reverse();
     const title =
       conversation.title ?? conversation.jid.split('@')[0] ?? 'contato';
     const notes = conversation.isGroup
