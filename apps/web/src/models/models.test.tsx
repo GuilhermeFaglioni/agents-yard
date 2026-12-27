@@ -77,6 +77,18 @@ const fakeApi = (initial = data()) => ({
   saveSettings: mock(
     async (..._a: Parameters<ModelsApi['saveSettings']>) => initial.settings,
   ),
+  startLogin: mock(async (..._a: Parameters<ModelsApi['startLogin']>) => ({
+    machineId: 'mc1',
+    machineName: 'Notebook',
+    online: true,
+    codex: true,
+    status: 'disconnected' as const,
+    email: null,
+    plan: null,
+    message: null,
+  })),
+  cancelLogin: mock(async (..._a: Parameters<ModelsApi['cancelLogin']>) => {}),
+  logout: mock(async (..._a: Parameters<ModelsApi['logout']>) => {}),
 });
 
 const tab = (api: ModelsApi, isOwner = true) =>

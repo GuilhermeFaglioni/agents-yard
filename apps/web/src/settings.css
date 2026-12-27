@@ -1324,6 +1324,26 @@ p.ay-set-pushmsg[role="alert"] {
 .ay-two > .ay-two-full {
   grid-column: 1 / -1;
 }
+.ay-gpt-code {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+.ay-gpt-code-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ay-gpt-code code {
+  padding: 4px 10px;
+  border: 1px solid var(--ay-border);
+  border-radius: var(--ay-radius-sm, 6px);
+  font-family: var(--ay-font-mono, monospace);
+  font-size: var(--ay-text-md, 1rem);
+  letter-spacing: 0.08em;
+  user-select: all;
+}
 .ay-models-test {
   display: flex;
   flex-wrap: wrap;

@@ -168,6 +168,7 @@ export function AgentConfigForm({
             value={brain ?? saved}
             onChange={setBrain}
             models={models}
+            machineId={agent.machineId}
           />
           <label className="ay-label">
             {t('agentEffort')}

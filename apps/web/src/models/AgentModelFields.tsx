@@ -33,10 +33,13 @@ export function AgentModelFields({
   value,
   onChange,
   models,
+  machineId,
 }: {
   value: AgentModelValue;
   onChange: (next: AgentModelValue) => void;
   models?: ModelsData | undefined;
+  /** Computador do agente: com a assinatura do ChatGPT, ele precisa estar conectado. */
+  machineId?: string | null | undefined;
 }) {
   const { t } = useTranslation();
   const uid = useId();
@@ -49,8 +52,15 @@ export function AgentModelFields({
   const inherits = value.provider === 'default';
   const active = inherits ? byDefault : own;
   const gone = !!models && !own && !inherits && value.provider !== 'machine';
-  const free = active?.kind === 'anthropic_compatible';
-  const fromProvider = free && inherits;
+  const gpt = active?.kind === 'chatgpt_subscription';
+  // Os nomes do Claude não valem para a assinatura do ChatGPT: o modelo é texto livre.
+  const free = active?.kind === 'anthropic_compatible' || gpt;
+  const gptOff =
+    gpt &&
+    !!machineId &&
+    active?.logins?.find((l) => l.machineId === machineId)?.status !==
+      'connected';
+  const fromProvider = free && inherits && !!active?.model;
   const options: string[] = [...MODEL_OPTIONS];
   if (value.model && !options.includes(value.model)) options.push(value.model);
   return (
@@ -117,6 +127,16 @@ export function AgentModelFields({
           </small>
         )}
       </label>
+      {gpt && (
+        <div className="ay-two-full" role="status">
+          {gptOff && (
+            <small className="ay-hint-inline">
+              {t('agentGptNotConnected')}
+            </small>
+          )}
+          <small className="ay-hint-inline">{t('agentGptCli')}</small>
+        </div>
+      )}
     </>
   );
 }
