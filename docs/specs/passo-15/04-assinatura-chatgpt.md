@@ -35,7 +35,8 @@ pastas permitidas e passos visíveis na conversa.
   chamada passa por `permission` com nome e entrada completos; só servidor confiável dispensa, como no Claude Code. A
   confirmação que o servidor pedir segue o caminho da spec 07. As chaves do conector só vão para a origem cadastrada;
   redirecionamento para outra é recusado. O conector local, que só o dono cadastra, abre com a conversa, como no Claude
-  Code, e recebe só o ambiente básico e as próprias chaves.
+  Code, e recebe só o ambiente básico e as próprias chaves. Nos dois motores ele abre em `/`: o `npx` prefere pacotes da
+  pasta em que roda e das de cima, e o agente poderia deixar um ali.
 - **CLIs conectados não funcionam neste motor**, porque o comando roda sem rede: a engine não os oferece e avisa o
   agente.
 - **Agentes em paralelo:** nada do turno fica na configuração compartilhada da conta. O sandbox usa um perfil por turno
@@ -85,7 +86,8 @@ pastas permitidas e passos visíveis na conversa.
 - Espera máxima do login: 15 minutos. Ao reconectar o runner, o servidor pede `provider.status` de cada provedor deste
   tipo e atualiza a tabela.
 - Apagar o provedor desconecta antes os computadores no ar; com algum conectado e fora do ar, `409 machine_offline`.
-  Com o computador no ar, desconectar e apagar sempre pedem a saída ao runner, mesmo se o estado gravado for outro.
+  Com o computador no ar, desconectar e apagar sempre pedem a saída ao runner, mesmo se o estado gravado for outro ou
+  não existir. Sem o Codex disponível só bloqueia se o estado for `connected`.
 - `message` é um código: `codex_missing`, `code_expired`, `start_failed`, `credential_failed`, `account_unavailable`,
   `timeout`. A tela traduz.
 

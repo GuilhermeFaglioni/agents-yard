@@ -1066,6 +1066,8 @@ publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa
 - Revisão independente (27/12): corrigidos a chave do conector que seguia redirecionamento, a saída que não consultava o
   runner, a imagem lida da pasta do agente, o ambiente herdado pelo conector local e a falha do Codex que segurava a
   atualização. Recusado: pedir permissão para abrir o conector local; só o dono o cadastra, como no Claude Code.
+- Segunda rodada: o conector local abria na pasta do agente e o `npx` podia rodar um pacote deixado ali, fora do sandbox.
+  Provado e corrigido nos dois motores (também no Claude Code, já em produção): agora abre em `/`.
 - Limite aceito: cancelar no instante em que o login conclui pode deixar a credencial no computador, com a tela dizendo
   desconectado, até o runner religar. Apagar o provedor com o computador no ar a remove.
 - Depois de publicar: ajustar a FAQ da landing (diz que os agentes usam a conta do Claude) e gerar novo pacote do

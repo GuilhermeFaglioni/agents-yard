@@ -236,8 +236,7 @@ export function registerModelProviderRoutes(
           eq(schema.modelProviderLogins.orgId, orgId),
         ),
       );
-    if (!stored) return; // nunca houve login neste computador
-    const connected = stored.status === 'connected';
+    const connected = stored?.status === 'connected';
     if (!providerHub?.isOnline(machineId)) {
       if (!connected) return;
       throw new TeamError(409, 'machine_offline', 'Computer is offline');

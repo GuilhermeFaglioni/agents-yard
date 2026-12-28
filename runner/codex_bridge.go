@@ -200,7 +200,7 @@ func (connector *codexConnector) open(ctx context.Context) (*mcp.ClientSession, 
 		}
 	case "stdio":
 		command := exec.Command(connector.server.Command, connector.server.Args...)
-		command.Dir = connector.tools.workDir
+		command.Dir = localConnectorDir
 		command.Env = codexConnectorEnv(connector.server.Env)
 		transport = &mcp.CommandTransport{Command: command}
 	default:

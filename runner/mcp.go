@@ -149,7 +149,8 @@ func startLocalMCP(exchange mcpExchange, registered ...[]mcpServerWire) (*localM
 			if server.Transport == "http" {
 				servers[server.Name] = map[string]any{"type": "http", "url": server.URL, "headers": server.Headers}
 			} else if server.Transport == "stdio" {
-				servers[server.Name] = map[string]any{"type": "stdio", "command": server.Command, "args": server.Args, "env": server.Env}
+				command, args := claudeConnectorCommand(server)
+				servers[server.Name] = map[string]any{"type": "stdio", "command": command, "args": args, "env": server.Env}
 			}
 		}
 	}
@@ -161,6 +162,15 @@ func startLocalMCP(exchange mcpExchange, registered ...[]mcpServerWire) (*localM
 		return nil, fmt.Errorf("write MCP config")
 	}
 	return bridge, nil
+}
+
+// localConnectorDir é onde os conectores locais abrem. Eles rodam fora do sandbox, e o npx prefere pacotes da pasta em que
+// está e das de cima: na pasta do agente, um arquivo deixado por ele viraria o conector. Em "/" nenhum agente grava.
+const localConnectorDir = "/"
+
+// claudeConnectorCommand muda de pasta antes do comando, porque o Claude Code abre o conector na pasta do turno.
+func claudeConnectorCommand(server mcpServerWire) (string, []string) {
+	return "/bin/sh", append([]string{"-c", `cd "$0" && exec "$@"`, localConnectorDir, server.Command}, server.Args...)
 }
 
 func writeMCPError(w http.ResponseWriter, id json.RawMessage, err error) {
