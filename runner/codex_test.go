@@ -547,9 +547,13 @@ func TestCodexAppServerHelper(t *testing.T) {
 				_ = writer.Flush()
 				runFakeCodexTools(calls, bridgeServers, capture)
 			}
-			if mode == "chatty" {
+			if mode == "chatty" || mode == "chatty-long" {
+				pause := 60 * time.Millisecond
+				if mode == "chatty-long" {
+					pause = 250 * time.Millisecond
+				}
 				for index := 0; index < 8; index++ {
-					time.Sleep(60 * time.Millisecond)
+					time.Sleep(pause)
 					_, _ = fmt.Fprintf(writer, `{"method":"item/started","params":{"threadId":%q}}`+"\n", threadID)
 					_ = writer.Flush()
 				}

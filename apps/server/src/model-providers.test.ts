@@ -193,14 +193,21 @@ it('A9: dono gerencia login por computador, membro vê estado sem código e org 
   ).toEqual([{ id: providerId }]);
   expect(logoutCalls).toBe(2);
 
-  // A credencial pode ter ficado no computador sem o servidor saber: com ele no ar, quem confirma é o runner.
-  await db.update(schema.modelProviderLogins).set({ status: 'disconnected' });
-  for (const path of [`/logins/${machineId}`, ''])
-    expect(
-      (await owner('DELETE', `/model-providers/${providerId}${path}`)).body
-        .error.code,
-    ).toBe('logout_failed');
-  expect(logoutCalls).toBe(4);
+  // A credencial pode ter ficado no computador sem o servidor saber: com ele no ar, quem confirma é o runner,
+  // com o estado atrasado ou ainda sem estado nenhum.
+  const calls = logoutCalls;
+  for (const lost of [
+    () => db.update(schema.modelProviderLogins).set({ status: 'disconnected' }),
+    () => db.delete(schema.modelProviderLogins),
+  ]) {
+    await lost();
+    for (const path of [`/logins/${machineId}`, ''])
+      expect(
+        (await owner('DELETE', `/model-providers/${providerId}${path}`)).body
+          .error.code,
+      ).toBe('logout_failed');
+  }
+  expect(logoutCalls).toBe(calls + 4);
 
   const outside = await as(null);
   expect((await outside('GET', '/model-providers')).status).toBe(403);

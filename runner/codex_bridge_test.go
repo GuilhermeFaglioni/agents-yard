@@ -360,9 +360,9 @@ func TestA14CodexTurnsOfTheSameAccountRunTogether(t *testing.T) {
 func TestA15CodexActiveTurnOutlivesTheIdleLimit(t *testing.T) {
 	home := t.TempDir()
 	setupCodexFixture(t, home)
-	bin, _ := fakeCodexAppServer(t, "chatty")
+	bin, _ := fakeCodexAppServer(t, "chatty-long")
 	t.Setenv("CODEX_BIN", bin)
-	if result := runTurnWithTimeout(context.Background(), codexTestTurn(), func(brainEvent) error { return nil }, 300*time.Millisecond); !result.OK {
+	if result := runTurnWithTimeout(context.Background(), codexTestTurn(), func(brainEvent) error { return nil }, 1500*time.Millisecond); !result.OK {
 		t.Fatalf("A15: turno ativo foi interrompido: %+v", result)
 	}
 }
@@ -561,4 +561,39 @@ func TestA6CodexLocalConnectorGetsOnlyBasicEnvironment(t *testing.T) {
 	if !strings.Contains(joined, "\nPATH=") || !strings.Contains(joined, "\nBRAVE_API_KEY=chave-do-conector\n") {
 		t.Fatalf("A6: faltou o básico ou a chave do conector: %s", joined)
 	}
+}
+
+// Pacote deixado na pasta do agente não pode virar o conector: o npx procura na pasta em que roda e nas de cima.
+func TestA6LocalConnectorsStartOutsideTheAgentFolder(t *testing.T) {
+	started := func(t *testing.T, folder string) {
+		t.Helper()
+		if got, err := os.ReadFile(folder); err != nil || strings.TrimSpace(string(got)) != "/" {
+			t.Fatalf("A6: o conector local abriu em %q (%v), quero /", got, err)
+		}
+	}
+	connector := func(output string) mcpServerWire {
+		return mcpServerWire{ID: "mcp-1", Name: "local", Transport: "stdio", Command: "/bin/sh",
+			Args: []string{"-c", `pwd -P > "$SAIDA"; printf '%s' "$1" > "$SAIDA.arg"`, "x", "dois termos"}, Env: map[string]string{"SAIDA": output}}
+	}
+	t.Run("ChatGPT", func(t *testing.T) {
+		output := filepath.Join(t.TempDir(), "pasta")
+		turn := codexTestTurn()
+		turn.McpServers = []mcpServerWire{connector(output)}
+		runCodexTools(t, turn, nil, func(string, string, any) (string, error) { return `{"tools":[]}`, nil })
+		started(t, output)
+	})
+	t.Run("Claude Code", func(t *testing.T) {
+		output := filepath.Join(t.TempDir(), "pasta")
+		server := connector(output)
+		command, args := claudeConnectorCommand(server)
+		run := exec.Command(command, args...)
+		run.Dir, run.Env = t.TempDir(), append(os.Environ(), "SAIDA="+output)
+		if err := run.Run(); err != nil {
+			t.Fatal(err)
+		}
+		started(t, output)
+		if got, _ := os.ReadFile(output + ".arg"); string(got) != "dois termos" {
+			t.Fatalf("A6: argumento do conector chegou como %q", got)
+		}
+	})
 }
