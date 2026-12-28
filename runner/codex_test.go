@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -457,6 +458,10 @@ func TestA11CodexEmbedsOnlyImagesAsLocalImages(t *testing.T) {
 	}
 	if !strings.Contains(string(data), `"type":"localImage"`) || !strings.Contains(string(data), "picture.png") || strings.Contains(string(data), `"path":"`+filepath.Join(home, "orgs", "org-1", "agents", "agent-12345678", "anexos", "pdf-1-report.pdf")) {
 		t.Fatalf("A11: image must be localImage while PDF stays a file path in context: %s", data)
+	}
+	// O agente grava em "anexos/": a imagem que o app-server abre fora do sandbox é uma cópia privada do turno.
+	if regexp.MustCompile(`"path":"[^"]*/anexos/`).Match(data) {
+		t.Fatalf("A11: image path must not be writable by the agent: %s", data)
 	}
 }
 

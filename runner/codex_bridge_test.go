@@ -8,12 +8,15 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -506,5 +509,56 @@ func TestA6BwrapKeepsOnlyDeniesItCanMount(t *testing.T) {
 	// Com uma pasta liberada por fora, tirar o bloqueio abriria o resto dela: ele fica.
 	if kept := bwrapDenies(map[string]bool{filepath.Join(base, "run"): true}, map[string]string{base: "read", skills: "read"}); len(kept) != 1 {
 		t.Fatalf("A6: bloqueio dentro de pasta liberada sumiu: %v", kept)
+	}
+}
+
+func TestA13CodexConnectorKeyStaysOnItsOrigin(t *testing.T) {
+	var leaked atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		leaked.Add(1)
+		http.Error(w, "no", http.StatusNotFound)
+	}))
+	t.Cleanup(other.Close)
+	connector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(connector.Close)
+	runCodexTools(t, connectorTurn(connector.URL, true), nil, func(string, string, any) (string, error) {
+		return `{"tools":[]}`, nil
+	})
+	if leaked.Load() != 0 {
+		t.Fatal("A13: a chave do conector seguiu o redirecionamento para outro endereço")
+	}
+
+	// Na mesma origem o redirecionamento continua valendo.
+	target, _ := url.Parse(startConnector(t, &connectorProbe{}, false))
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	same := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/mcp" {
+			http.Redirect(w, r, "/mcp/", http.StatusTemporaryRedirect)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(same.Close)
+	t.Cleanup(same.CloseClientConnections)
+	run := runCodexTools(t, connectorTurn(same.URL+"/mcp", true), nil, func(string, string, any) (string, error) {
+		return `{"tools":[]}`, nil
+	})
+	if !strings.Contains(run.calls["Google_Agenda"], `"delete_event"`) {
+		t.Fatalf("A13: redirecionamento na mesma origem falhou: %s", run.calls["Google_Agenda"])
+	}
+}
+
+func TestA6CodexLocalConnectorGetsOnlyBasicEnvironment(t *testing.T) {
+	t.Setenv("RUNNER_TOKEN", "segredo-do-runner")
+	t.Setenv("OUTRA_CHAVE", "segredo-da-maquina")
+	env := codexConnectorEnv(map[string]string{"BRAVE_API_KEY": "chave-do-conector"})
+	joined := "\n" + strings.Join(env, "\n") + "\n"
+	if strings.Contains(joined, "segredo") {
+		t.Fatalf("A6: ambiente do runner chegou ao conector: %s", joined)
+	}
+	if !strings.Contains(joined, "\nPATH=") || !strings.Contains(joined, "\nBRAVE_API_KEY=chave-do-conector\n") {
+		t.Fatalf("A6: faltou o básico ou a chave do conector: %s", joined)
 	}
 }

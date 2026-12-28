@@ -88,6 +88,17 @@ it('passo 15 · 04, R8: Codex em versão fixa, com soma, instalado antes de inte
     /^\d+\.\d+\.\d+\nx86_64 [0-9a-f]{64}\naarch64 [0-9a-f]{64}\n$/,
   );
   const install = apply.indexOf('/deploy/codex.sh"');
+  // O Codex é opcional: falhar ao instalar avisa e não segura a versão nova.
+  const step = apply.slice(
+    apply.indexOf('passo codex\n'),
+    apply.indexOf('banco_pronto "$commit"\npasso'),
+  );
+  const run = spawnSync('/bin/bash', [
+    '-c',
+    `set -Eeuo pipefail; trap 'exit 75' ERR; VERSAO_DIR=/x RAIZ=/x; passo() { :; }; bash() { return 1; }; ${step}`,
+  ]);
+  expect(run.status).toBe(0);
+  expect(run.stderr.toString()).toContain('Codex');
   expect(install).toBeGreaterThan(0);
   expect(install).toBeLessThan(apply.indexOf("passo 'esperar agentes'"));
   // O atalho mora na pasta da versão: voltar de versão volta o Codex junto.
