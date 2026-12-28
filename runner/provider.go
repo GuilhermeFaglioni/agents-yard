@@ -9,6 +9,7 @@ import (
 
 // Passo 15 · 02: provedor de IA do turno. Sem ele, vale o login do Claude no computador.
 type modelProviderWire struct {
+	ID      string `json:"id,omitempty"`
 	Kind    string `json:"kind"`
 	Key     string `json:"key,omitempty"`
 	BaseURL string `json:"baseUrl,omitempty"`
@@ -85,7 +86,7 @@ func denyProviderEnv(settingsPath string) error {
 // providerUsage diz de onde sai o gasto. O custo calculado pelo Claude Code só vale para a API da Anthropic: em
 // endereço compatível ele usaria os preços do Claude.
 func providerUsage(provider *modelProviderWire, row map[string]json.RawMessage) (string, float64) {
-	if provider == nil || provider.Kind == "claude_subscription" {
+	if provider == nil || provider.Kind == "claude_subscription" || provider.Kind == "chatgpt_subscription" {
 		return "plan", 0
 	}
 	if provider.Kind != "anthropic" {

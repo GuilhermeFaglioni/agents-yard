@@ -13,8 +13,8 @@ import (
 // Passo 10 · fatia 03 · A20 (lado runner): v11, hello.capabilities, screen.started e evidence.upload.
 
 func TestA20_ProtocolV11Constant(t *testing.T) {
-	if protocolVersion != 13 {
-		t.Fatalf("protocolVersion = %d, esperado 13", protocolVersion)
+	if protocolVersion != 14 {
+		t.Fatalf("protocolVersion = %d, esperado 14", protocolVersion)
 	}
 }
 
@@ -38,7 +38,7 @@ func TestA20_HelloCarriesCapabilities(t *testing.T) {
 			return
 		}
 		_ = json.Unmarshal(data, &got)
-		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"welcome","protocolVersion":13,"machineId":"m1"}`))
+		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"welcome","protocolVersion":14,"machineId":"m1"}`))
 	}))
 	defer server.Close()
 	conn, err := dialAndHandshake(context.Background(), server.URL, "tok", executorInfo{Available: true})
@@ -61,6 +61,22 @@ func TestA20_HelloCarriesCapabilities(t *testing.T) {
 	}
 	if err := json.Unmarshal(got["capabilities"], &parsed); err != nil || !parsed.Browser.Installed || parsed.Browser.Version != "1.57.0" || parsed.Desktop.Platform != "darwin" || parsed.Desktop.ScreenRecording != "denied" || parsed.Desktop.HostApp != "Terminal" {
 		t.Fatalf("hello.capabilities inesperado: %s", got["capabilities"])
+	}
+}
+
+func TestA1RejectsV13Welcome(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close(websocket.StatusNormalClosure, "done")
+		_, _, _ = conn.Read(r.Context())
+		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"welcome","protocolVersion":13,"machineId":"m1"}`))
+	}))
+	defer server.Close()
+	if _, err := dialAndHandshake(context.Background(), server.URL, "tok", executorInfo{Available: true}); err == nil {
+		t.Fatal("A1: welcome v13 deve ser recusado pelo runner v14")
 	}
 }
 

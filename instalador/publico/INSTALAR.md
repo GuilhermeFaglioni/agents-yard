@@ -52,6 +52,10 @@ Saída `0`: pode seguir. Saída `2`: ele lista tudo o que falta e não mudou nad
 Confirme também que o Claude Code tem login: `claude auth status`. Sem login, a pessoa roda `claude` e entra com a
 conta dela. Quem prefere usar chave de API pode cadastrá-la depois, em Configurações → Modelos de IA.
 
+Para usar também a assinatura do ChatGPT (opcional), o computador precisa do Codex 0.179.0:
+`curl -fsSL https://chatgpt.com/codex/install.sh | sh -s -- --release 0.179.0` (o do npm não serve). Depois, reinicie o Agents Yard e conecte a conta em
+Configurações → Modelos de IA.
+
 ## 3. Instalar
 
 ```bash

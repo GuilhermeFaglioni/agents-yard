@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Agents Yard runner protocol v11",
+  "title": "Agents Yard runner protocol v14",
   "oneOf": [
     {
       "$ref": "#/$defs/hello"
@@ -75,6 +75,21 @@
       "$ref": "#/$defs/cliAuthorized"
     },
     {
+      "$ref": "#/$defs/providerLoginStart"
+    },
+    {
+      "$ref": "#/$defs/providerLoginCancel"
+    },
+    {
+      "$ref": "#/$defs/providerLogout"
+    },
+    {
+      "$ref": "#/$defs/providerStatus"
+    },
+    {
+      "$ref": "#/$defs/providerLoginUpdate"
+    },
+    {
       "$ref": "#/$defs/gitWorktreeCreate"
     },
     {
@@ -143,7 +158,7 @@
           "type": "string"
         },
         "protocolVersion": {
-          "const": 13
+          "const": 14
         },
         "os": {
           "type": "string"
@@ -166,6 +181,15 @@
                 "version": {
                   "type": ["string", "null"]
                 }
+              },
+              "required": ["available", "version"],
+              "additionalProperties": false
+            },
+            "codex": {
+              "type": "object",
+              "properties": {
+                "available": { "type": "boolean" },
+                "version": { "type": ["string", "null"] }
               },
               "required": ["available", "version"],
               "additionalProperties": false
@@ -197,7 +221,7 @@
           "const": "welcome"
         },
         "protocolVersion": {
-          "const": 13
+          "const": 14
         },
         "machineId": {
           "type": "string"
@@ -347,9 +371,15 @@
     "modelProviderWire": {
       "type": "object",
       "properties": {
+        "id": { "type": "string" },
         "kind": {
           "type": "string",
-          "enum": ["anthropic", "claude_subscription", "anthropic_compatible"]
+          "enum": [
+            "anthropic",
+            "claude_subscription",
+            "anthropic_compatible",
+            "chatgpt_subscription"
+          ]
         },
         "key": {
           "type": "string"
@@ -362,6 +392,76 @@
         }
       },
       "required": ["kind"],
+      "allOf": [
+        {
+          "if": {
+            "properties": { "kind": { "const": "chatgpt_subscription" } }
+          },
+          "then": { "required": ["id"] }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "providerLoginStart": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "provider.login.start" },
+        "id": { "type": "string", "minLength": 1 },
+        "orgId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+        "providerId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" }
+      },
+      "required": ["type", "id", "orgId", "providerId"],
+      "additionalProperties": false
+    },
+    "providerLoginCancel": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "provider.login.cancel" },
+        "id": { "type": "string", "minLength": 1 }
+      },
+      "required": ["type", "id"],
+      "additionalProperties": false
+    },
+    "providerLogout": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "provider.logout" },
+        "id": { "type": "string", "minLength": 1 },
+        "orgId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+        "providerId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" }
+      },
+      "required": ["type", "id", "orgId", "providerId"],
+      "additionalProperties": false
+    },
+    "providerStatus": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "provider.status" },
+        "id": { "type": "string", "minLength": 1 },
+        "orgId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+        "providerId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" }
+      },
+      "required": ["type", "id", "orgId", "providerId"],
+      "additionalProperties": false
+    },
+    "providerLoginUpdate": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "provider.login.update" },
+        "id": { "type": "string", "minLength": 1 },
+        "orgId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+        "providerId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "connected", "disconnected", "failed"]
+        },
+        "verificationUrl": { "type": "string", "format": "uri" },
+        "userCode": { "type": "string" },
+        "email": { "type": "string" },
+        "plan": { "type": "string" },
+        "message": { "type": "string" }
+      },
+      "required": ["type", "id", "orgId", "providerId", "status"],
       "additionalProperties": false
     },
     "attachmentWire": {

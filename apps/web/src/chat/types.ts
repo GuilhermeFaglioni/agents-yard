@@ -894,7 +894,13 @@ export type ServerEvent =
   | ConnectionEvent
   | ScreenServerEvent
   | WhatsappServerEvent
-  | ConversationEvent;
+  | ConversationEvent
+  | ModelsEvent;
+
+/** Passo 15 · 04: provedores de IA ou logins mudaram (sem código nem e-mail; a tela busca de novo). */
+export type ModelsEvent = { type: 'models.updated'; orgId: string };
+export const isModelsEvent = (e: ServerEvent): e is ModelsEvent =>
+  e.type === 'models.updated';
 
 export const isSkillEvent = (e: ServerEvent): e is SkillEvent =>
   e.type.startsWith('skill.');

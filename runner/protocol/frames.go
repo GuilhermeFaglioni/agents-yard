@@ -2393,6 +2393,9 @@ func (j *HelloCapabilities) UnmarshalJSON(value []byte) error {
 type HelloExecutors struct {
 	// Claude corresponds to the JSON schema field "claude".
 	Claude HelloExecutorsClaude `json:"claude" yaml:"claude" mapstructure:"claude"`
+
+	// Codex corresponds to the JSON schema field "codex".
+	Codex *HelloExecutorsCodex `json:"codex,omitempty,omitzero" yaml:"codex,omitempty" mapstructure:"codex,omitempty"`
 }
 
 type HelloExecutorsClaude struct {
@@ -2423,6 +2426,37 @@ func (j *HelloExecutorsClaude) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	*j = HelloExecutorsClaude(plain)
+	return nil
+}
+
+type HelloExecutorsCodex struct {
+	// Available corresponds to the JSON schema field "available".
+	Available bool `json:"available" yaml:"available" mapstructure:"available"`
+
+	// Version corresponds to the JSON schema field "version".
+	Version HelloExecutorsCodexVersion `json:"version" yaml:"version" mapstructure:"version"`
+}
+
+type HelloExecutorsCodexVersion *string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *HelloExecutorsCodex) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["available"]; raw != nil && !ok {
+		return fmt.Errorf("field available in HelloExecutorsCodex: required")
+	}
+	if _, ok := raw["version"]; raw != nil && !ok {
+		return fmt.Errorf("field version in HelloExecutorsCodex: required")
+	}
+	type Plain HelloExecutorsCodex
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = HelloExecutorsCodex(plain)
 	return nil
 }
 
@@ -2836,6 +2870,9 @@ type ModelProviderWire struct {
 	// BaseUrl corresponds to the JSON schema field "baseUrl".
 	BaseUrl *string `json:"baseUrl,omitempty,omitzero" yaml:"baseUrl,omitempty" mapstructure:"baseUrl,omitempty"`
 
+	// Id corresponds to the JSON schema field "id".
+	Id *string `json:"id,omitempty,omitzero" yaml:"id,omitempty" mapstructure:"id,omitempty"`
+
 	// Key corresponds to the JSON schema field "key".
 	Key *string `json:"key,omitempty,omitzero" yaml:"key,omitempty" mapstructure:"key,omitempty"`
 
@@ -2850,12 +2887,14 @@ type ModelProviderWireKind string
 
 const ModelProviderWireKindAnthropic ModelProviderWireKind = "anthropic"
 const ModelProviderWireKindAnthropicCompatible ModelProviderWireKind = "anthropic_compatible"
+const ModelProviderWireKindChatgptSubscription ModelProviderWireKind = "chatgpt_subscription"
 const ModelProviderWireKindClaudeSubscription ModelProviderWireKind = "claude_subscription"
 
 var enumValues_ModelProviderWireKind = []interface{}{
 	"anthropic",
 	"claude_subscription",
 	"anthropic_compatible",
+	"chatgpt_subscription",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -2951,6 +2990,293 @@ func (j *Pong) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	*j = Pong(plain)
+	return nil
+}
+
+type ProviderLoginCancel struct {
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ProviderLoginCancel) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in ProviderLoginCancel: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in ProviderLoginCancel: required")
+	}
+	type Plain ProviderLoginCancel
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.Id)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "id", 1)
+	}
+	*j = ProviderLoginCancel(plain)
+	return nil
+}
+
+type ProviderLoginStart struct {
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// OrgId corresponds to the JSON schema field "orgId".
+	OrgId string `json:"orgId" yaml:"orgId" mapstructure:"orgId"`
+
+	// ProviderId corresponds to the JSON schema field "providerId".
+	ProviderId string `json:"providerId" yaml:"providerId" mapstructure:"providerId"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ProviderLoginStart) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in ProviderLoginStart: required")
+	}
+	if _, ok := raw["orgId"]; raw != nil && !ok {
+		return fmt.Errorf("field orgId in ProviderLoginStart: required")
+	}
+	if _, ok := raw["providerId"]; raw != nil && !ok {
+		return fmt.Errorf("field providerId in ProviderLoginStart: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in ProviderLoginStart: required")
+	}
+	type Plain ProviderLoginStart
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.Id)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "id", 1)
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9_-]{1,128}$`, string(plain.OrgId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "OrgId", `^[A-Za-z0-9_-]{1,128}$`)
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9_-]{1,128}$`, string(plain.ProviderId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "ProviderId", `^[A-Za-z0-9_-]{1,128}$`)
+	}
+	*j = ProviderLoginStart(plain)
+	return nil
+}
+
+type ProviderLoginUpdate struct {
+	// Email corresponds to the JSON schema field "email".
+	Email *string `json:"email,omitempty,omitzero" yaml:"email,omitempty" mapstructure:"email,omitempty"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// Message corresponds to the JSON schema field "message".
+	Message *string `json:"message,omitempty,omitzero" yaml:"message,omitempty" mapstructure:"message,omitempty"`
+
+	// OrgId corresponds to the JSON schema field "orgId".
+	OrgId string `json:"orgId" yaml:"orgId" mapstructure:"orgId"`
+
+	// Plan corresponds to the JSON schema field "plan".
+	Plan *string `json:"plan,omitempty,omitzero" yaml:"plan,omitempty" mapstructure:"plan,omitempty"`
+
+	// ProviderId corresponds to the JSON schema field "providerId".
+	ProviderId string `json:"providerId" yaml:"providerId" mapstructure:"providerId"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status ProviderLoginUpdateStatus `json:"status" yaml:"status" mapstructure:"status"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+
+	// UserCode corresponds to the JSON schema field "userCode".
+	UserCode *string `json:"userCode,omitempty,omitzero" yaml:"userCode,omitempty" mapstructure:"userCode,omitempty"`
+
+	// VerificationUrl corresponds to the JSON schema field "verificationUrl".
+	VerificationUrl *string `json:"verificationUrl,omitempty,omitzero" yaml:"verificationUrl,omitempty" mapstructure:"verificationUrl,omitempty"`
+}
+
+type ProviderLoginUpdateStatus string
+
+const ProviderLoginUpdateStatusConnected ProviderLoginUpdateStatus = "connected"
+const ProviderLoginUpdateStatusDisconnected ProviderLoginUpdateStatus = "disconnected"
+const ProviderLoginUpdateStatusFailed ProviderLoginUpdateStatus = "failed"
+const ProviderLoginUpdateStatusPending ProviderLoginUpdateStatus = "pending"
+
+var enumValues_ProviderLoginUpdateStatus = []interface{}{
+	"pending",
+	"connected",
+	"disconnected",
+	"failed",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ProviderLoginUpdateStatus) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ProviderLoginUpdateStatus {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ProviderLoginUpdateStatus, v)
+	}
+	*j = ProviderLoginUpdateStatus(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ProviderLoginUpdate) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in ProviderLoginUpdate: required")
+	}
+	if _, ok := raw["orgId"]; raw != nil && !ok {
+		return fmt.Errorf("field orgId in ProviderLoginUpdate: required")
+	}
+	if _, ok := raw["providerId"]; raw != nil && !ok {
+		return fmt.Errorf("field providerId in ProviderLoginUpdate: required")
+	}
+	if _, ok := raw["status"]; raw != nil && !ok {
+		return fmt.Errorf("field status in ProviderLoginUpdate: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in ProviderLoginUpdate: required")
+	}
+	type Plain ProviderLoginUpdate
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.Id)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "id", 1)
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9_-]{1,128}$`, string(plain.OrgId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "OrgId", `^[A-Za-z0-9_-]{1,128}$`)
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9_-]{1,128}$`, string(plain.ProviderId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "ProviderId", `^[A-Za-z0-9_-]{1,128}$`)
+	}
+	*j = ProviderLoginUpdate(plain)
+	return nil
+}
+
+type ProviderLogout struct {
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// OrgId corresponds to the JSON schema field "orgId".
+	OrgId string `json:"orgId" yaml:"orgId" mapstructure:"orgId"`
+
+	// ProviderId corresponds to the JSON schema field "providerId".
+	ProviderId string `json:"providerId" yaml:"providerId" mapstructure:"providerId"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ProviderLogout) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in ProviderLogout: required")
+	}
+	if _, ok := raw["orgId"]; raw != nil && !ok {
+		return fmt.Errorf("field orgId in ProviderLogout: required")
+	}
+	if _, ok := raw["providerId"]; raw != nil && !ok {
+		return fmt.Errorf("field providerId in ProviderLogout: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in ProviderLogout: required")
+	}
+	type Plain ProviderLogout
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.Id)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "id", 1)
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9_-]{1,128}$`, string(plain.OrgId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "OrgId", `^[A-Za-z0-9_-]{1,128}$`)
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9_-]{1,128}$`, string(plain.ProviderId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "ProviderId", `^[A-Za-z0-9_-]{1,128}$`)
+	}
+	*j = ProviderLogout(plain)
+	return nil
+}
+
+type ProviderStatus struct {
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// OrgId corresponds to the JSON schema field "orgId".
+	OrgId string `json:"orgId" yaml:"orgId" mapstructure:"orgId"`
+
+	// ProviderId corresponds to the JSON schema field "providerId".
+	ProviderId string `json:"providerId" yaml:"providerId" mapstructure:"providerId"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type interface{} `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ProviderStatus) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in ProviderStatus: required")
+	}
+	if _, ok := raw["orgId"]; raw != nil && !ok {
+		return fmt.Errorf("field orgId in ProviderStatus: required")
+	}
+	if _, ok := raw["providerId"]; raw != nil && !ok {
+		return fmt.Errorf("field providerId in ProviderStatus: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in ProviderStatus: required")
+	}
+	type Plain ProviderStatus
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.Id)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "id", 1)
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9_-]{1,128}$`, string(plain.OrgId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "OrgId", `^[A-Za-z0-9_-]{1,128}$`)
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9_-]{1,128}$`, string(plain.ProviderId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "ProviderId", `^[A-Za-z0-9_-]{1,128}$`)
+	}
+	*j = ProviderStatus(plain)
 	return nil
 }
 

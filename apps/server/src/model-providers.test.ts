@@ -25,7 +25,7 @@ afterEach(async () => {
   else process.env.SECRETS_KEY = previous;
 });
 
-async function fixture(modelFetch?: typeof fetch) {
+async function fixture(modelFetch?: typeof fetch, providerHub?: unknown) {
   const db = await createTestDb();
   closers.push(() => db.$client.close());
   const auth = createAuth({
@@ -53,6 +53,7 @@ async function fixture(modelFetch?: typeof fetch) {
     models: {
       decisionFromEnv: 'jev',
       ...(modelFetch ? { fetch: modelFetch } : {}),
+      ...(providerHub ? { providerHub: providerHub as never } : {}),
     },
   });
   const orgId = newId();
@@ -80,8 +81,157 @@ async function fixture(modelFetch?: typeof fetch) {
       return { status: res.status, body: text ? JSON.parse(text) : null };
     };
   };
-  return { owner: await as('owner'), member: await as('member'), as };
+  return {
+    db,
+    orgId,
+    owner: await as('owner'),
+    member: await as('member'),
+    as,
+  };
 }
+
+it('A9: dono gerencia login por computador, membro vê estado sem código e org alheia não acessa', async () => {
+  const machineId = newId();
+  const code = {
+    url: 'https://auth.openai.com/codex/device',
+    userCode: 'ABCD-EFGH',
+    expiresAt: '2026-12-27T15:00:00.000Z',
+  };
+  const login = {
+    machineId,
+    machineName: 'Notebook',
+    online: true,
+    codex: true,
+    status: 'pending',
+    email: null,
+    plan: null,
+    message: null,
+    code,
+  };
+  let logoutCalls = 0;
+  let online = true;
+  let logoutOk = true;
+  const providerHub = {
+    isOnline: () => online,
+    codexAvailable: () => true,
+    getProviderLogin: () => login,
+    startProviderLogin: async () => ({ ok: true, login }),
+    cancelProviderLogin: async () => ({ ok: true }),
+    logoutProvider: async () => {
+      logoutCalls += 1;
+      if (!logoutOk) return { ok: false, code: 'logout_failed' as const };
+      return {
+        ok: true,
+        login: { ...login, status: 'disconnected', code: undefined },
+      };
+    },
+  };
+  const { owner, member, as, db, orgId } = await fixture(
+    undefined,
+    providerHub,
+  );
+  const created = await owner('POST', '/model-providers', {
+    name: 'Assinatura ChatGPT',
+    kind: 'chatgpt_subscription',
+  });
+  expect(created.status).toBe(201);
+  const providerId = created.body.provider.id as string;
+  await db
+    .insert(schema.machines)
+    .values({ id: machineId, orgId, name: 'Notebook', tokenHash: machineId });
+  await db.insert(schema.modelProviderLogins).values({
+    providerId,
+    machineId,
+    orgId,
+    status: 'connected',
+  });
+
+  const started = await owner(
+    'POST',
+    `/model-providers/${providerId}/logins/${machineId}`,
+  );
+  expect(started).toMatchObject({
+    status: 200,
+    body: { login: { status: 'pending', code } },
+  });
+  const memberView = await member('GET', '/model-providers');
+  expect(memberView.body.providers[0]?.logins[0]).toMatchObject({
+    machineId,
+    status: 'pending',
+  });
+  expect(memberView.body.providers[0]?.logins[0]).not.toHaveProperty('code');
+  expect(
+    (
+      await member(
+        'DELETE',
+        `/model-providers/${providerId}/logins/${machineId}`,
+      )
+    ).status,
+  ).toBe(403);
+  expect(
+    (
+      await owner(
+        'DELETE',
+        `/model-providers/${providerId}/logins/${machineId}`,
+      )
+    ).status,
+  ).toBe(200);
+  expect(logoutCalls).toBe(1);
+  online = false;
+  expect(
+    (await owner('DELETE', `/model-providers/${providerId}`)).body.error.code,
+  ).toBe('machine_offline');
+  online = true;
+  logoutOk = false;
+  expect(
+    (await owner('DELETE', `/model-providers/${providerId}`)).body.error.code,
+  ).toBe('logout_failed');
+  expect(
+    await db
+      .select({ id: schema.modelProviders.id })
+      .from(schema.modelProviders),
+  ).toEqual([{ id: providerId }]);
+  expect(logoutCalls).toBe(2);
+
+  // A credencial pode ter ficado no computador sem o servidor saber: com ele no ar, quem confirma é o runner,
+  // com o estado atrasado ou ainda sem estado nenhum.
+  const calls = logoutCalls;
+  for (const lost of [
+    () => db.update(schema.modelProviderLogins).set({ status: 'disconnected' }),
+    () => db.delete(schema.modelProviderLogins),
+  ]) {
+    await lost();
+    for (const path of [`/logins/${machineId}`, ''])
+      expect(
+        (await owner('DELETE', `/model-providers/${providerId}${path}`)).body
+          .error.code,
+      ).toBe('logout_failed');
+  }
+  expect(logoutCalls).toBe(calls + 4);
+
+  const outside = await as(null);
+  expect((await outside('GET', '/model-providers')).status).toBe(403);
+  const otherMachineId = newId();
+  await db.insert(schema.organizations).values({
+    id: 'other-org',
+    name: 'Other',
+    slug: 'other-org',
+  });
+  await db.insert(schema.machines).values({
+    id: otherMachineId,
+    orgId: 'other-org',
+    name: 'Outside',
+    tokenHash: otherMachineId,
+  });
+  expect(
+    (
+      await owner(
+        'POST',
+        `/model-providers/${providerId}/logins/${otherMachineId}`,
+      )
+    ).status,
+  ).toBe(404);
+});
 
 it('A2: dono gerencia, membro só lê e a chave nunca volta', async () => {
   const { owner, member, as } = await fixture();

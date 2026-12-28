@@ -11,6 +11,7 @@ EnvironmentFile=/etc/agents-yard/runner.env
 Environment=HOME=/home/yard RUNNER_HOME=/var/lib/agents-yard
 Environment=RUNNER_URL=ws://127.0.0.1:3000/api/runner DISABLE_AUTOUPDATER=1
 Environment=PATH=/home/yard/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=CODEX_BIN=/opt/agents-yard/atual/bin/codex
 ExecStart=/opt/agents-yard/atual/bin/agents-yard-runner
 Restart=always
 RestartSec=5

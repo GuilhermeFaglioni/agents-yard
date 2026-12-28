@@ -105,6 +105,13 @@ func TestResumedSessionRebuildsSkillAtStablePromptPath(t *testing.T) {
 
 func TestRunnerStartupSweepsCrashLeftoversOnlyWhileHomeLockHeld(t *testing.T) {
 	runnerHome := t.TempDir()
+	codexStarted := filepath.Join(runnerHome, "codex-started")
+	codexRelease := filepath.Join(runnerHome, "codex-release")
+	codexBin := filepath.Join(runnerHome, "codex")
+	codexScript := "#!/bin/sh\ntouch " + strconv.Quote(codexStarted) + "\nwhile [ ! -e " + strconv.Quote(codexRelease) + " ]; do sleep 0.01; done\necho 'codex 0.179.0'\n"
+	if err := os.WriteFile(codexBin, []byte(codexScript), 0700); err != nil {
+		t.Fatal(err)
+	}
 	runRoot := filepath.Join(runnerHome, "run")
 	for _, name := range []string{"t-crashed-runner", "t-crashed-cli-wrapper"} {
 		if err := os.MkdirAll(filepath.Join(runRoot, name), 0700); err != nil {
@@ -136,6 +143,7 @@ func TestRunnerStartupSweepsCrashLeftoversOnlyWhileHomeLockHeld(t *testing.T) {
 			"RUNNER_TOKEN=test-token",
 			"RUNNER_URL=ws://127.0.0.1:1/api/runner",
 			"CLAUDE_BIN="+filepath.Join(runnerHome, "missing-claude"),
+			"CODEX_BIN="+codexBin,
 		)
 		return cmd
 	}
@@ -168,6 +176,16 @@ func TestRunnerStartupSweepsCrashLeftoversOnlyWhileHomeLockHeld(t *testing.T) {
 	if _, err := os.Lstat(staleSessionSkills); !os.IsNotExist(err) {
 		t.Fatalf("startup left a crashed session skills directory behind: %v", err)
 	}
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(codexStarted); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(codexStarted); err != nil {
+		t.Fatalf("A3: Codex version detection did not start: %v", err)
+	}
 
 	liveLeftover := filepath.Join(runRoot, "t-created-while-running")
 	if err := os.Mkdir(liveLeftover, 0700); err != nil {
@@ -195,8 +213,11 @@ func TestRunnerStartupSweepsCrashLeftoversOnlyWhileHomeLockHeld(t *testing.T) {
 	if err := first.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(codexRelease, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := first.Wait(); err != nil {
-		t.Fatalf("first runner did not stop cleanly: %v", err)
+		t.Fatalf("A3: first runner did not stop cleanly during Codex detection: %v", err)
 	}
 	firstStopped = true
 }

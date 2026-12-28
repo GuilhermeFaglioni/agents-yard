@@ -5,7 +5,7 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type AgentsYardRunnerProtocolV11 =
+export type AgentsYardRunnerProtocolV14 =
   | Hello
   | CapabilitiesRefresh
   | CapabilitiesUpdated
@@ -30,6 +30,11 @@ export type AgentsYardRunnerProtocolV11 =
   | CliCheck
   | CliResult
   | CliAuthorized
+  | ProviderLoginStart
+  | ProviderLoginCancel
+  | ProviderLogout
+  | ProviderStatus
+  | ProviderLoginUpdate
   | GitWorktreeCreate
   | GitWorktreeRemove
   | GitWorktreeResult
@@ -49,6 +54,15 @@ export type AgentsYardRunnerProtocolV11 =
   | BrowserHelpResolved
   | BrowserProfileDelete
   | BrowserProfileDeleted;
+export type ModelProviderWire = {
+  [k: string]: unknown;
+} & {
+  id?: string;
+  kind: "anthropic" | "claude_subscription" | "anthropic_compatible" | "chatgpt_subscription";
+  key?: string;
+  baseUrl?: string;
+  model?: string;
+};
 export type Result =
   | {
       type: "result";
@@ -94,12 +108,16 @@ export type FsRoot =
 export interface Hello {
   type: "hello";
   token: string;
-  protocolVersion: 13;
+  protocolVersion: 14;
   os: string;
   arch: string;
   runnerVersion: string;
   executors: {
     claude: {
+      available: boolean;
+      version: string | null;
+    };
+    codex?: {
       available: boolean;
       version: string | null;
     };
@@ -128,7 +146,7 @@ export interface CapabilitiesUpdated {
 }
 export interface Welcome {
   type: "welcome";
-  protocolVersion: 13;
+  protocolVersion: 14;
   machineId: string;
 }
 export interface Ping {
@@ -215,12 +233,6 @@ export interface CliToolWire {
   command: string;
   description: string;
   presetKey?: string;
-}
-export interface ModelProviderWire {
-  kind: "anthropic" | "claude_subscription" | "anthropic_compatible";
-  key?: string;
-  baseUrl?: string;
-  model?: string;
 }
 export interface AttachmentWire {
   id: string;
@@ -444,6 +456,40 @@ export interface CliAuthorized {
   type: "cli.authorized";
   id: string;
   allow: boolean;
+}
+export interface ProviderLoginStart {
+  type: "provider.login.start";
+  id: string;
+  orgId: string;
+  providerId: string;
+}
+export interface ProviderLoginCancel {
+  type: "provider.login.cancel";
+  id: string;
+}
+export interface ProviderLogout {
+  type: "provider.logout";
+  id: string;
+  orgId: string;
+  providerId: string;
+}
+export interface ProviderStatus {
+  type: "provider.status";
+  id: string;
+  orgId: string;
+  providerId: string;
+}
+export interface ProviderLoginUpdate {
+  type: "provider.login.update";
+  id: string;
+  orgId: string;
+  providerId: string;
+  status: "pending" | "connected" | "disconnected" | "failed";
+  verificationUrl?: string;
+  userCode?: string;
+  email?: string;
+  plan?: string;
+  message?: string;
 }
 export interface GitWorktreeCreate {
   type: "git.worktree.create";

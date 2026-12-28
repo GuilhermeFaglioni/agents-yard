@@ -1046,3 +1046,31 @@ publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa
   e uma pasta vizinha continua legível.
 - Uma revisão independente; os achados sobre rótulo do conector, esquema contraditório e limpeza de Markdown foram
   corrigidos e conferidos por testes, sem nova revisão.
+
+## Assinatura do ChatGPT para os agentes (passo 15 · 04, 27/12/2026)
+
+- Branch `feat/chatgpt-agentes`, com runner, servidor, engine, tela e implantação integrados. Spec
+  `specs/passo-15/04-assinatura-chatgpt.md` (R1–R8, A1–A16). Protocolo v14: servidor e runner sobem juntos.
+- O dono cria o provedor em Configurações → Modelos de IA e conecta cada computador por código. O login fica no
+  computador; o servidor guarda estado, plano e e-mail mascarado (`model_provider_logins`, migração `0072`).
+- O Codex só pensa. As ferramentas são as nossas, numa ponte MCP local por turno, com permissão antes de cada ação e
+  execução em `codex sandbox`. Conectores funcionam: o runner é quem fala com eles. CLIs conectados não funcionam (sem
+  rede) e `dangerouslyDisableSandbox` não tira o sandbox.
+- Codex fixo em `deploy/codex-versao` (0.179.0), instalado por `deploy/codex.sh` com soma conferida. O pacote do npm não
+  serve.
+- Percorrido com navegador, servidor e runner reais: o Codex real gerou o código de login e cancelou. Conectar, turno com
+  `Write` e `Bash` na conversa, desconectar e turno sem login foram com um Codex falso. 390 px sem sobra lateral.
+- Suítes: engine 681/0, servidor 413/0, web 1502/1 (editor em canvas A8, por tempo; isolado 26/0), db 61/0, protocolo
+  24/0, provedores 7/0, instalador e e2e/lib 58/0, `go test ./...` e typecheck ok. Codex em Ubuntu arm64: testes ok.
+- Não verificado: login com conta real, turno com modelo real, WSL2 e x86_64.
+- Revisão independente (27/12): corrigidos a chave do conector que seguia redirecionamento, a saída que não consultava o
+  runner, a imagem lida da pasta do agente, o ambiente herdado pelo conector local e a falha do Codex que segurava a
+  atualização. Recusado: pedir permissão para abrir o conector local; só o dono o cadastra, como no Claude Code.
+- Segunda rodada: o conector local abria na pasta do agente e o `npx` podia rodar um pacote deixado ali, fora do sandbox.
+  Provado e corrigido nos dois motores (também no Claude Code, já em produção): agora abre em `/`.
+  Conector cadastrado com caminho relativo (`node ./x.js`) para de abrir e precisa do caminho completo.
+- Terceira rodada: sem bloqueante. Falta o ok do dono para PR, merge e publicação.
+- Limite aceito: cancelar no instante em que o login conclui pode deixar a credencial no computador, com a tela dizendo
+  desconectado, até o runner religar. Apagar o provedor com o computador no ar a remove.
+- Depois de publicar: ajustar a FAQ da landing (diz que os agentes usam a conta do Claude) e gerar novo pacote do
+  instalador.

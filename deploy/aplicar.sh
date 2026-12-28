@@ -119,6 +119,12 @@ if [ "$(runuser -u yard -- /home/yard/.local/bin/claude --version 2>/dev/null | 
   runuser -u yard -- env HOME=/home/yard bash -s "$claude_versao" <"$RAIZ/estado/instalar-claude.sh"
 fi
 
+passo codex
+# Opcional: só a assinatura do ChatGPT depende dele. Sem o Codex, a versão nova entra e a tela avisa que falta.
+if ! bash "$VERSAO_DIR/deploy/codex.sh" "$VERSAO_DIR" "$RAIZ/codex"; then
+  echo 'Aviso: o Codex não foi instalado. Para tentar de novo: atualizar --forcar' >&2
+fi
+
 banco_pronto "$commit"
 passo 'esperar agentes'
 if [ -n "$anterior" ] && [ ! -e estado/em-andamento ]; then
@@ -194,6 +200,12 @@ ls -1t backups/descartado-*.dump 2>/dev/null | tail -n +6 | xargs -r rm -f
 ls -1t releases | grep -vxe "$commit" -e "${anterior:-nenhuma}" | tail -n +2 | while read -r velha; do
   rm -rf "releases/${velha:?}"
   docker image rm "agents-yard:$velha"
+done
+for codex in codex/*; do # sobra só o Codex que alguma versão guardada usa
+  case " $(readlink releases/*/bin/codex | tr '\n' ' ') " in
+    *"/$codex/bin/codex "*) ;;
+    *) rm -rf "${codex:?}" ;;
+  esac
 done
 docker image prune -f
 docker builder prune -f --keep-storage 8GB

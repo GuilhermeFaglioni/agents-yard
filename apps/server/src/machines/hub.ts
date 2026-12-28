@@ -7,7 +7,11 @@ import {
 import { isAbsolute } from 'node:path';
 import type { Db } from '@agents-yard/db';
 import { schema } from '@agents-yard/db';
-import type { BrainEvent, BrainTurn } from '@agents-yard/engine';
+import type {
+  BrainEvent,
+  BrainTurn,
+  ModelProviderLoginDTO,
+} from '@agents-yard/engine';
 import type {
   CliResult,
   FsDelete,
@@ -23,6 +27,7 @@ import type {
   HelloCapabilities,
   McpCall,
   McpResult,
+  ProviderLoginUpdate,
 } from '@agents-yard/protocol';
 import { PROTOCOL_VERSION } from '@agents-yard/protocol';
 import { and, asc, eq, lte, sql } from 'drizzle-orm';
@@ -70,6 +75,38 @@ type PendingGit = {
   reject(error: Error): void;
   timeout: unknown;
 };
+type ProviderRequestKind = 'login' | 'logout' | 'status';
+type ProviderRequest = {
+  id: string;
+  socket: RunnerSocket;
+  machineId: string;
+  orgId: string;
+  providerId: string;
+  kind: ProviderRequestKind;
+  generation: number;
+  deadlineAt: number;
+  timeout: unknown;
+  initialResolvers: Array<(result: ProviderLoginOperationResult) => void>;
+  initialSettled: boolean;
+};
+type ProviderLoginOperationResult =
+  | { ok: true; login: ModelProviderLoginDTO }
+  | {
+      ok: false;
+      code:
+        | 'machine_offline'
+        | 'codex_missing'
+        | 'start_failed'
+        | 'logout_failed';
+    };
+type PendingLoginCode = {
+  machineId: string;
+  machineName: string;
+  orgId: string;
+  providerId: string;
+  requestId: string;
+  code: NonNullable<ModelProviderLoginDTO['code']>;
+};
 export class MachineFileError extends Error {
   constructor(public readonly code: 'machine_offline') {
     super('Runner machine is offline');
@@ -78,6 +115,8 @@ export class MachineFileError extends Error {
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 const MCP_CALL_TIMEOUT_MS = 30_000;
 const MCP_ELICITATION_HUB_TIMEOUT_MS = 240_000;
+const PROVIDER_LOGIN_TIMEOUT_MS = 15 * 60_000;
+const PROVIDER_REQUEST_TIMEOUT_MS = 30_000;
 const FRAME_MAX_BASE64 = 273068;
 const EVIDENCE_MAX_BYTES = 1024 * 1024;
 const PERMISSION_STATES = ['granted', 'denied', 'unknown'];
@@ -90,6 +129,14 @@ const END_REASONS = [
   'idle',
   'closed_by_agent',
   'error',
+];
+const PROVIDER_MESSAGES = [
+  'codex_missing',
+  'code_expired',
+  'start_failed',
+  'credential_failed',
+  'account_unavailable',
+  'timeout',
 ];
 type MachineCtx = { orgId: string; machineId: string };
 /** Destino dos frames de tela v11 (passo 10). Sempre recebe org e máquina autenticadas pelo hub. */
@@ -272,6 +319,7 @@ function validHello(f: Record<string, unknown>) {
   const ex = f.executors;
   if (!isObject(ex) || !isObject(ex.claude)) return false;
   const cl = ex.claude;
+  const codex = ex.codex;
   return (
     validCapabilities(f.capabilities) &&
     f.type === 'hello' &&
@@ -283,6 +331,11 @@ function validHello(f: Record<string, unknown>) {
     typeof f.runnerVersion === 'string' &&
     typeof cl.available === 'boolean' &&
     (cl.version === null || typeof cl.version === 'string') &&
+    (codex === undefined ||
+      (isObject(codex) &&
+        exactKeys(codex, ['available', 'version']) &&
+        typeof codex.available === 'boolean' &&
+        (codex.version === null || typeof codex.version === 'string'))) &&
     Object.keys(f).every((k) =>
       [
         'type',
@@ -295,10 +348,71 @@ function validHello(f: Record<string, unknown>) {
         'capabilities',
       ].includes(k),
     ) &&
-    Object.keys(ex).length === 1 &&
-    Object.keys(cl).every((k) => ['available', 'version'].includes(k)) &&
-    Object.keys(cl).length === 2
+    Object.keys(ex).every((k) => k === 'claude' || k === 'codex') &&
+    exactKeys(cl, ['available', 'version'])
   );
+}
+function validProviderLoginUpdate(
+  value: Record<string, unknown>,
+): value is Record<string, unknown> & ProviderLoginUpdate {
+  const allowedStatus = [
+    'pending',
+    'connected',
+    'disconnected',
+    'failed',
+  ].includes(String(value.status));
+  const bounded = (candidate: unknown, max: number) =>
+    typeof candidate === 'string' &&
+    candidate.length > 0 &&
+    candidate.length <= max &&
+    !candidate.split('').some((character) => {
+      const code = character.charCodeAt(0);
+      return code <= 31 || code === 127;
+    });
+  let validUrl = true;
+  if (value.verificationUrl !== undefined) {
+    try {
+      const url = new URL(String(value.verificationUrl));
+      validUrl =
+        url.protocol === 'https:' &&
+        !url.username &&
+        !url.password &&
+        bounded(value.verificationUrl, 2048);
+    } catch {
+      validUrl = false;
+    }
+  }
+  return (
+    value.type === 'provider.login.update' &&
+    onlyKeys(
+      value,
+      ['type', 'id', 'orgId', 'providerId', 'status'],
+      ['verificationUrl', 'userCode', 'email', 'plan', 'message'],
+    ) &&
+    bounded(value.id, 128) &&
+    bounded(value.orgId, 200) &&
+    bounded(value.providerId, 200) &&
+    allowedStatus &&
+    validUrl &&
+    (value.userCode === undefined || bounded(value.userCode, 128)) &&
+    (value.email === undefined ||
+      (typeof value.email === 'string' &&
+        bounded(value.email, 320) &&
+        /^[^\s@]+@[^\s@]+$/u.test(value.email))) &&
+    (value.plan === undefined || bounded(value.plan, 100)) &&
+    (value.message === undefined ||
+      (typeof value.message === 'string' &&
+        PROVIDER_MESSAGES.includes(value.message))) &&
+    (value.status !== 'pending' ||
+      (value.verificationUrl !== undefined && value.userCode !== undefined))
+  );
+}
+function maskProviderEmail(value: string | undefined) {
+  if (!value) return null;
+  const at = value.lastIndexOf('@');
+  if (at <= 0 || at === value.length - 1) return null;
+  const local = value.slice(0, at);
+  return `${local[0]}***@${value.slice(at + 1)}`;
 }
 export function createMachineHub({
   db,
@@ -345,11 +459,19 @@ export function createMachineHub({
       timeout: unknown;
     }
   >();
+  const providerRequests = new Map<string, ProviderRequest>();
+  const pendingProviderLogins = new Map<string, PendingLoginCode>();
+  const providerGeneration = new Map<string, number>();
+  const providerWrites = new Map<string, Promise<unknown>>();
   const helloTimers = new Map<RunnerSocket, unknown>();
   const heartbeatTimers = new Map<RunnerSocket, unknown>();
   const machineForSocket = new Map<RunnerSocket, string>();
   const orgForSocket = new Map<RunnerSocket, string>();
   const protocolForSocket = new Map<RunnerSocket, number>();
+  const codexForSocket = new Map<
+    RunnerSocket,
+    { available: boolean; version: string | null }
+  >();
   const activeTurns = new Map<string, BrainTurn>();
   const handshakeForSocket = new Map<
     RunnerSocket,
@@ -373,6 +495,546 @@ export function createMachineHub({
     );
   };
   const send = (s: RunnerSocket, f: unknown) => s.send(JSON.stringify(f));
+  const providerKey = (providerId: string, machineId: string) =>
+    `${providerId}\0${machineId}`;
+  async function withProviderWrite<T>(key: string, work: () => Promise<T>) {
+    const previous = providerWrites.get(key) ?? Promise.resolve();
+    const current = previous.catch(() => {}).then(work);
+    providerWrites.set(key, current);
+    try {
+      return await current;
+    } finally {
+      if (providerWrites.get(key) === current) providerWrites.delete(key);
+    }
+  }
+  const publishModelsUpdated = (orgId: string) => {
+    if (publishEvent) fire(publishEvent({ type: 'models.updated', orgId }));
+  };
+  const resolveProviderRequest = (
+    request: ProviderRequest,
+    result: ProviderLoginOperationResult,
+  ) => {
+    if (request.initialSettled) return;
+    request.initialSettled = true;
+    for (const resolve of request.initialResolvers) resolve(result);
+    request.initialResolvers = [];
+  };
+  const finishProviderRequest = (
+    request: ProviderRequest,
+    result: ProviderLoginOperationResult,
+  ) => {
+    timers.clearTimeout(request.timeout);
+    if (providerRequests.get(request.id) === request)
+      providerRequests.delete(request.id);
+    resolveProviderRequest(request, result);
+  };
+  async function providerLoginDto(
+    machineId: string,
+    providerId: string,
+    overrides: Partial<ModelProviderLoginDTO> = {},
+  ): Promise<ModelProviderLoginDTO> {
+    const [machine] = await db
+      .select({ name: schema.machines.name })
+      .from(schema.machines)
+      .where(eq(schema.machines.id, machineId));
+    const [stored] = await db
+      .select()
+      .from(schema.modelProviderLogins)
+      .where(
+        and(
+          eq(schema.modelProviderLogins.providerId, providerId),
+          eq(schema.modelProviderLogins.machineId, machineId),
+        ),
+      );
+    return {
+      machineId,
+      machineName: machine?.name ?? machineId,
+      online: isOnline(machineId),
+      codex: codexAvailable(machineId),
+      status:
+        (stored?.status as ModelProviderLoginDTO['status'] | undefined) ??
+        'disconnected',
+      email: stored?.email ?? null,
+      plan: stored?.plan ?? null,
+      message: stored?.message ?? null,
+      ...overrides,
+    };
+  }
+  async function persistProviderStatus(
+    request: ProviderRequest,
+    update: ProviderLoginUpdate,
+  ) {
+    const key = providerKey(request.providerId, request.machineId);
+    return withProviderWrite(key, async () => {
+      if (providerGeneration.get(key) !== request.generation) return false;
+      // Consulta ou saída que falhou não diz nada sobre a conta: o estado guardado continua valendo.
+      if (
+        request.kind !== 'login' &&
+        update.status === 'failed' &&
+        update.message !== 'account_unavailable'
+      )
+        return false;
+      await db
+        .insert(schema.modelProviderLogins)
+        .values({
+          providerId: request.providerId,
+          machineId: request.machineId,
+          orgId: request.orgId,
+          status: update.status as 'connected' | 'disconnected' | 'failed',
+          email:
+            update.status === 'connected'
+              ? maskProviderEmail(update.email)
+              : null,
+          plan: update.status === 'connected' ? (update.plan ?? null) : null,
+          message: update.message ?? null,
+          updatedAt: clock(),
+        })
+        .onConflictDoUpdate({
+          target: [
+            schema.modelProviderLogins.providerId,
+            schema.modelProviderLogins.machineId,
+          ],
+          set: {
+            orgId: request.orgId,
+            status: update.status as 'connected' | 'disconnected' | 'failed',
+            email:
+              update.status === 'connected'
+                ? maskProviderEmail(update.email)
+                : null,
+            plan: update.status === 'connected' ? (update.plan ?? null) : null,
+            message: update.message ?? null,
+            updatedAt: clock(),
+          },
+        });
+      publishModelsUpdated(request.orgId);
+      return true;
+    });
+  }
+  async function providerRequestTimeout(request: ProviderRequest) {
+    if (providerRequests.get(request.id) !== request) return;
+    const key = providerKey(request.providerId, request.machineId);
+    const current = providerGeneration.get(key) === request.generation;
+    if (request.kind === 'login' && current) {
+      const timeoutGeneration = request.generation + 1;
+      providerGeneration.set(key, timeoutGeneration);
+      if (pendingProviderLogins.get(key)?.requestId === request.id)
+        pendingProviderLogins.delete(key);
+      finishProviderRequest(request, { ok: false, code: 'start_failed' });
+      if (sockets.get(request.machineId) === request.socket)
+        try {
+          send(request.socket, {
+            type: 'provider.login.cancel',
+            id: request.id,
+          });
+        } catch {}
+      try {
+        await withProviderWrite(key, async () => {
+          if (providerGeneration.get(key) !== timeoutGeneration) return;
+          await db
+            .insert(schema.modelProviderLogins)
+            .values({
+              providerId: request.providerId,
+              machineId: request.machineId,
+              orgId: request.orgId,
+              status: 'failed',
+              email: null,
+              plan: null,
+              message: 'timeout',
+              updatedAt: clock(),
+            })
+            .onConflictDoUpdate({
+              target: [
+                schema.modelProviderLogins.providerId,
+                schema.modelProviderLogins.machineId,
+              ],
+              set: {
+                status: 'failed',
+                email: null,
+                plan: null,
+                message: 'timeout',
+                updatedAt: clock(),
+              },
+            });
+          publishModelsUpdated(request.orgId);
+        });
+      } catch {
+        // A consulta seguinte reconcilia o estado se o banco estiver indisponível.
+      }
+      return;
+    }
+    finishProviderRequest(request, {
+      ok: false,
+      code: request.kind === 'login' ? 'start_failed' : 'logout_failed',
+    });
+  }
+  async function failProviderRequest(
+    request: ProviderRequest,
+    message: 'start_failed',
+  ) {
+    const key = providerKey(request.providerId, request.machineId);
+    const current = providerGeneration.get(key) === request.generation;
+    const failureGeneration = current ? request.generation + 1 : null;
+    if (failureGeneration !== null)
+      providerGeneration.set(key, failureGeneration);
+    if (pendingProviderLogins.get(key)?.requestId === request.id)
+      pendingProviderLogins.delete(key);
+    finishProviderRequest(request, {
+      ok: false,
+      code: request.kind === 'login' ? 'start_failed' : 'logout_failed',
+    });
+    if (request.kind === 'login' && failureGeneration !== null) {
+      try {
+        await withProviderWrite(key, async () => {
+          if (providerGeneration.get(key) !== failureGeneration) return;
+          await db
+            .insert(schema.modelProviderLogins)
+            .values({
+              providerId: request.providerId,
+              machineId: request.machineId,
+              orgId: request.orgId,
+              status: 'failed',
+              email: null,
+              plan: null,
+              message,
+              updatedAt: clock(),
+            })
+            .onConflictDoUpdate({
+              target: [
+                schema.modelProviderLogins.providerId,
+                schema.modelProviderLogins.machineId,
+              ],
+              set: {
+                status: 'failed',
+                email: null,
+                plan: null,
+                message,
+                updatedAt: clock(),
+              },
+            });
+          publishModelsUpdated(request.orgId);
+        });
+      } catch {
+        // A queda ainda encerra a chamada mesmo se o banco estiver indisponível.
+      }
+    }
+  }
+  function sendProviderRequest(
+    machineId: string,
+    orgId: string,
+    providerId: string,
+    kind: ProviderRequestKind,
+  ): Promise<ProviderLoginOperationResult> {
+    const socket = sockets.get(machineId);
+    if (!socket || closed.has(socket) || orgForSocket.get(socket) !== orgId)
+      return Promise.resolve({ ok: false, code: 'machine_offline' });
+    if (!codexForSocket.get(socket)?.available)
+      return Promise.resolve({ ok: false, code: 'codex_missing' });
+    const key = providerKey(providerId, machineId);
+    const generation = (providerGeneration.get(key) ?? 0) + 1;
+    providerGeneration.set(key, generation);
+    const id = randomUUID();
+    const timeoutMs =
+      kind === 'login'
+        ? PROVIDER_LOGIN_TIMEOUT_MS
+        : PROVIDER_REQUEST_TIMEOUT_MS;
+    return new Promise((resolve) => {
+      const request: ProviderRequest = {
+        id,
+        socket,
+        machineId,
+        orgId,
+        providerId,
+        kind,
+        generation,
+        deadlineAt: clock().getTime() + timeoutMs,
+        timeout: undefined,
+        initialResolvers: [resolve],
+        initialSettled: false,
+      };
+      request.timeout = timers.setTimeout(
+        () => void providerRequestTimeout(request).catch(() => {}),
+        timeoutMs,
+      );
+      providerRequests.set(id, request);
+      try {
+        send(socket, {
+          type:
+            kind === 'login'
+              ? 'provider.login.start'
+              : kind === 'logout'
+                ? 'provider.logout'
+                : 'provider.status',
+          id,
+          orgId,
+          providerId,
+        });
+      } catch {
+        void failProviderRequest(request, 'start_failed');
+      }
+    });
+  }
+  async function startProviderLogin(
+    machineId: string,
+    orgId: string,
+    providerId: string,
+  ): Promise<ProviderLoginOperationResult> {
+    const key = providerKey(providerId, machineId);
+    const socket = sockets.get(machineId);
+    if (!socket || closed.has(socket) || orgForSocket.get(socket) !== orgId)
+      return { ok: false, code: 'machine_offline' };
+    if (!codexForSocket.get(socket)?.available)
+      return { ok: false, code: 'codex_missing' };
+    const code = pendingProviderLogins.get(key);
+    if (code) {
+      const login = await providerLoginDto(machineId, providerId, {
+        status: 'pending',
+        code: code.code,
+      });
+      return { ok: true, login };
+    }
+    const active = [...providerRequests.values()].find(
+      (item) =>
+        item.kind === 'login' &&
+        item.machineId === machineId &&
+        item.providerId === providerId &&
+        item.socket === socket,
+    );
+    if (active)
+      return new Promise((resolve) => active.initialResolvers.push(resolve));
+    const [stored] = await db
+      .select({ status: schema.modelProviderLogins.status })
+      .from(schema.modelProviderLogins)
+      .where(
+        and(
+          eq(schema.modelProviderLogins.providerId, providerId),
+          eq(schema.modelProviderLogins.machineId, machineId),
+          eq(schema.modelProviderLogins.orgId, orgId),
+        ),
+      );
+    if (stored?.status === 'connected')
+      return { ok: true, login: await providerLoginDto(machineId, providerId) };
+    const stillActive = [...providerRequests.values()].find(
+      (item) =>
+        item.kind === 'login' &&
+        item.machineId === machineId &&
+        item.providerId === providerId &&
+        item.socket === socket,
+    );
+    if (stillActive)
+      return new Promise((resolve) =>
+        stillActive.initialResolvers.push(resolve),
+      );
+    return sendProviderRequest(machineId, orgId, providerId, 'login');
+  }
+  async function cancelProviderLogin(
+    machineId: string,
+    orgId: string,
+    providerId: string,
+  ): Promise<ProviderLoginOperationResult> {
+    const key = providerKey(providerId, machineId);
+    const pendingCode = pendingProviderLogins.get(key);
+    const request = pendingCode
+      ? providerRequests.get(pendingCode.requestId)
+      : [...providerRequests.values()].find(
+          (item) =>
+            item.kind === 'login' &&
+            item.providerId === providerId &&
+            item.machineId === machineId &&
+            item.orgId === orgId,
+        );
+    if (!request)
+      return { ok: true, login: await providerLoginDto(machineId, providerId) };
+    if (request) {
+      providerGeneration.set(key, request.generation + 1);
+      if (sockets.get(machineId) === request.socket)
+        try {
+          send(request.socket, {
+            type: 'provider.login.cancel',
+            id: request.id,
+          });
+        } catch {}
+      finishProviderRequest(request, { ok: false, code: 'start_failed' });
+    }
+    pendingProviderLogins.delete(key);
+    const cancelGeneration = providerGeneration.get(key) ?? 0;
+    await withProviderWrite(key, async () => {
+      if (providerGeneration.get(key) !== cancelGeneration) return;
+      await db
+        .insert(schema.modelProviderLogins)
+        .values({
+          providerId,
+          machineId,
+          orgId,
+          status: 'disconnected',
+          email: null,
+          plan: null,
+          message: null,
+          updatedAt: clock(),
+        })
+        .onConflictDoUpdate({
+          target: [
+            schema.modelProviderLogins.providerId,
+            schema.modelProviderLogins.machineId,
+          ],
+          set: {
+            status: 'disconnected',
+            email: null,
+            plan: null,
+            message: null,
+            updatedAt: clock(),
+          },
+        });
+      publishModelsUpdated(orgId);
+    });
+    return { ok: true, login: await providerLoginDto(machineId, providerId) };
+  }
+  function logoutProvider(
+    machineId: string,
+    orgId: string,
+    providerId: string,
+  ) {
+    return sendProviderRequest(machineId, orgId, providerId, 'logout');
+  }
+  function providerStatus(
+    machineId: string,
+    orgId: string,
+    providerId: string,
+  ) {
+    return sendProviderRequest(machineId, orgId, providerId, 'status');
+  }
+  function getProviderLogin(machineId: string, providerId: string) {
+    const entry = pendingProviderLogins.get(providerKey(providerId, machineId));
+    if (!entry) return undefined;
+    return {
+      machineId,
+      machineName: entry.machineName,
+      online: isOnline(machineId),
+      codex: codexAvailable(machineId),
+      status: 'pending' as const,
+      email: null,
+      plan: null,
+      message: null,
+      code: entry.code,
+    };
+  }
+  function synchronizeProviderStatuses(orgId: string, machineId: string) {
+    void (async () => {
+      const providers = await db
+        .select({ id: schema.modelProviders.id })
+        .from(schema.modelProviders)
+        .where(
+          and(
+            eq(schema.modelProviders.orgId, orgId),
+            eq(schema.modelProviders.kind, 'chatgpt_subscription'),
+          ),
+        )
+        .orderBy(
+          asc(schema.modelProviders.createdAt),
+          asc(schema.modelProviders.id),
+        );
+      for (const provider of providers) {
+        if (!isOnline(machineId) || !codexAvailable(machineId)) return;
+        const loginInProgress = [...providerRequests.values()].some(
+          (request) =>
+            request.kind === 'login' &&
+            request.machineId === machineId &&
+            request.providerId === provider.id,
+        );
+        if (loginInProgress) continue;
+        await providerStatus(machineId, orgId, provider.id);
+      }
+    })().catch(() => {});
+  }
+  async function handleProviderLoginUpdate(
+    socket: RunnerSocket,
+    frame: Record<string, unknown>,
+  ) {
+    if (!validProviderLoginUpdate(frame)) return;
+    const request = providerRequests.get(frame.id);
+    const orgId = orgForSocket.get(socket);
+    if (
+      !request ||
+      request.socket !== socket ||
+      !orgId ||
+      orgId !== frame.orgId ||
+      orgId !== request.orgId ||
+      request.providerId !== frame.providerId ||
+      machineForSocket.get(socket) !== request.machineId
+    )
+      return;
+    const key = providerKey(request.providerId, request.machineId);
+    if (providerGeneration.get(key) !== request.generation) {
+      finishProviderRequest(request, { ok: false, code: 'start_failed' });
+      return;
+    }
+    if (frame.status === 'pending') {
+      if (request.kind !== 'login') return;
+      const machine = await db
+        .select({ name: schema.machines.name })
+        .from(schema.machines)
+        .where(eq(schema.machines.id, request.machineId));
+      if (
+        providerGeneration.get(key) !== request.generation ||
+        providerRequests.get(request.id) !== request
+      )
+        return;
+      const code = {
+        url: frame.verificationUrl as string,
+        userCode: frame.userCode as string,
+        expiresAt: new Date(request.deadlineAt).toISOString(),
+      };
+      pendingProviderLogins.set(key, {
+        machineId: request.machineId,
+        machineName: machine[0]?.name ?? request.machineId,
+        orgId: request.orgId,
+        providerId: request.providerId,
+        requestId: request.id,
+        code,
+      });
+      resolveProviderRequest(request, {
+        ok: true,
+        login: {
+          machineId: request.machineId,
+          machineName: machine[0]?.name ?? request.machineId,
+          online: true,
+          codex: true,
+          status: 'pending',
+          email: null,
+          plan: null,
+          message: null,
+          code,
+        },
+      });
+      publishModelsUpdated(request.orgId);
+      return;
+    }
+    const update = frame as ProviderLoginUpdate;
+    await persistProviderStatus(request, update);
+    if (providerGeneration.get(key) !== request.generation) {
+      finishProviderRequest(request, { ok: false, code: 'start_failed' });
+      return;
+    }
+    const loginEntry = pendingProviderLogins.get(key);
+    if (loginEntry?.requestId === request.id) pendingProviderLogins.delete(key);
+    const login = await providerLoginDto(request.machineId, request.providerId);
+    const failedStart =
+      request.kind === 'login' &&
+      update.status === 'failed' &&
+      !request.initialSettled;
+    if (failedStart) {
+      finishProviderRequest(request, {
+        ok: false,
+        code:
+          update.message === 'codex_missing' ? 'codex_missing' : 'start_failed',
+      });
+      return;
+    }
+    if (request.kind === 'logout' && update.status !== 'disconnected') {
+      finishProviderRequest(request, { ok: false, code: 'logout_failed' });
+      return;
+    }
+    finishProviderRequest(request, { ok: true, login });
+  }
   async function fileOperation(
     orgId: string,
     operation: FileOperation,
@@ -654,6 +1316,10 @@ export function createMachineHub({
     const socket = sockets.get(machineId);
     return Boolean(socket && !closed.has(socket));
   }
+  function codexAvailable(machineId: string) {
+    const socket = sockets.get(machineId);
+    return Boolean(socket && codexForSocket.get(socket)?.available);
+  }
   function deleteBrowserProfile(
     machineId: string,
     agentId: string,
@@ -735,6 +1401,10 @@ export function createMachineHub({
       pendingGit.delete(id);
       operation.reject(new MachineFileError('machine_offline'));
     }
+    for (const [id, operation] of providerRequests) {
+      if (operation.socket !== s) continue;
+      fire(failProviderRequest(operation, 'start_failed'));
+    }
   };
   const clearHello = (s: RunnerSocket) => {
     const t = helloTimers.get(s);
@@ -754,6 +1424,7 @@ export function createMachineHub({
         machineForSocket.delete(s);
         orgForSocket.delete(s);
         protocolForSocket.delete(s);
+        codexForSocket.delete(s);
         if (m && sockets.get(m) === s) {
           sockets.delete(m);
           fire(
@@ -865,6 +1536,7 @@ export function createMachineHub({
         machineForSocket.delete(old);
         orgForSocket.delete(old);
         protocolForSocket.delete(old);
+        codexForSocket.delete(old);
         failSocketTurns(old);
       }
       try {
@@ -944,9 +1616,18 @@ export function createMachineHub({
       machineForSocket.set(socket, machine.id);
       orgForSocket.set(socket, machine.orgId);
       protocolForSocket.set(socket, frame.protocolVersion as number);
+      const executors = frame.executors as {
+        codex?: { available: boolean; version: string | null };
+      };
+      codexForSocket.set(socket, {
+        available: executors.codex?.available ?? false,
+        version: executors.codex?.version ?? null,
+      });
       arm(socket);
       retryPendingGitRemovals(machine.orgId, machine.id);
       retryPendingProfileDeletions(machine.id);
+      if (executors.codex?.available)
+        synchronizeProviderStatuses(machine.orgId, machine.id);
       return;
     }
     if (closed.has(socket) || sockets.get(machineId) !== socket) return;
@@ -964,6 +1645,10 @@ export function createMachineHub({
         Number.isFinite(frame.ts)
       )
         send(socket, { type: 'pong', ts: frame.ts });
+      return;
+    }
+    if (frame.type === 'provider.login.update') {
+      await handleProviderLoginUpdate(socket, frame);
       return;
     }
     if (frame.type === 'event') {
@@ -1567,6 +2252,7 @@ export function createMachineHub({
     machineForSocket.delete(socket);
     orgForSocket.delete(socket);
     protocolForSocket.delete(socket);
+    codexForSocket.delete(socket);
     if (!machineId || sockets.get(machineId) !== socket) return;
     sockets.delete(machineId);
     failSocketTurns(socket);
@@ -1714,6 +2400,12 @@ export function createMachineHub({
     gitWorktreeRemove,
     sendToMachine,
     isOnline,
+    codexAvailable,
+    getProviderLogin,
+    startProviderLogin,
+    cancelProviderLogin,
+    logoutProvider,
+    providerStatus,
     deleteBrowserProfile,
   };
 }

@@ -119,17 +119,7 @@ func startLocalMCP(exchange mcpExchange, registered ...[]mcpServerWire) (*localM
 			if kind == "permission" {
 				result = map[string]any{"content": []any{map[string]any{"type": "text", "text": string(raw)}}, "isError": false}
 			} else {
-				// Contrato §6: `content` vem como string; o MCP exige lista de blocos.
-				var call map[string]any
-				_ = json.Unmarshal(raw, &call)
-				// Contrato R6b: `content` pode ser string ou lista de blocos text|image.
-				switch content := call["content"].(type) {
-				case string:
-					call["content"] = []any{map[string]any{"type": "text", "text": content}}
-				case []any:
-					call["content"] = sanitizeContentBlocks(content)
-				}
-				result = call
+				result = gatewayToolResult(raw)
 			}
 		case "server/discover":
 			result = map[string]any{"servers": []any{}}
@@ -159,7 +149,8 @@ func startLocalMCP(exchange mcpExchange, registered ...[]mcpServerWire) (*localM
 			if server.Transport == "http" {
 				servers[server.Name] = map[string]any{"type": "http", "url": server.URL, "headers": server.Headers}
 			} else if server.Transport == "stdio" {
-				servers[server.Name] = map[string]any{"type": "stdio", "command": server.Command, "args": server.Args, "env": server.Env}
+				command, args := claudeConnectorCommand(server)
+				servers[server.Name] = map[string]any{"type": "stdio", "command": command, "args": args, "env": server.Env}
 			}
 		}
 	}
@@ -171,6 +162,15 @@ func startLocalMCP(exchange mcpExchange, registered ...[]mcpServerWire) (*localM
 		return nil, fmt.Errorf("write MCP config")
 	}
 	return bridge, nil
+}
+
+// localConnectorDir é onde os conectores locais abrem. Eles rodam fora do sandbox, e o npx prefere pacotes da pasta em que
+// está e das de cima: na pasta do agente, um arquivo deixado por ele viraria o conector. Em "/" nenhum agente grava.
+const localConnectorDir = "/"
+
+// claudeConnectorCommand muda de pasta antes do comando, porque o Claude Code abre o conector na pasta do turno.
+func claudeConnectorCommand(server mcpServerWire) (string, []string) {
+	return "/bin/sh", append([]string{"-c", `cd "$0" && exec "$@"`, localConnectorDir, server.Command}, server.Args...)
 }
 
 func writeMCPError(w http.ResponseWriter, id json.RawMessage, err error) {
@@ -192,6 +192,20 @@ func (bridge *localMCP) close() {
 	if bridge.configPath != "" {
 		_ = os.Remove(bridge.configPath)
 	}
+}
+
+// gatewayToolResult converte a resposta do Yard: `content` pode ser string ou lista de blocos text|image (R6b), e o MCP
+// exige lista.
+func gatewayToolResult(raw json.RawMessage) map[string]any {
+	var call map[string]any
+	_ = json.Unmarshal(raw, &call)
+	switch content := call["content"].(type) {
+	case string:
+		call["content"] = []any{map[string]any{"type": "text", "text": content}}
+	case []any:
+		call["content"] = sanitizeContentBlocks(content)
+	}
+	return call
 }
 
 // sanitizeContentBlocks mantém só blocos text e image, com os campos esperados pelo MCP.

@@ -6,7 +6,22 @@ export type ModelProviderKind =
   | 'claude_subscription'
   | 'anthropic_compatible'
   | 'openai_compatible'
-  | 'jev';
+  | 'jev'
+  | 'chatgpt_subscription';
+/** Uma linha da "Conta por computador" (spec passo 15 · 04). `code` só vai para o dono. */
+export type ModelProviderLogin = {
+  machineId: string;
+  machineName: string;
+  online: boolean;
+  /** O Codex está instalado no computador. */
+  codex: boolean;
+  status: 'disconnected' | 'pending' | 'connected' | 'failed';
+  email: string | null;
+  plan: string | null;
+  /** Código do motivo da falha (`code_expired`, `timeout`…); a tela traduz. */
+  message: string | null;
+  code?: { url: string; userCode: string; expiresAt: string };
+};
 export type ModelProvider = {
   id: string;
   name: string;
@@ -16,6 +31,8 @@ export type ModelProvider = {
   hasKey: boolean;
   serves: { agents: boolean; decisions: boolean };
   agentCount: number;
+  /** Só `chatgpt_subscription`: uma entrada por computador da organização. */
+  logins?: ModelProviderLogin[];
 };
 export type Decision = {
   mode: 'env' | 'rules' | 'provider';
@@ -75,9 +92,27 @@ export type ModelsApi = {
     orgId: string,
     patch: { agentProviderId?: string | null; decision?: Partial<Decision> },
   ): Promise<ModelSettings>;
+  startLogin(
+    orgId: string,
+    providerId: string,
+    machineId: string,
+  ): Promise<ModelProviderLogin>;
+  cancelLogin(
+    orgId: string,
+    providerId: string,
+    machineId: string,
+  ): Promise<void>;
+  logout(orgId: string, providerId: string, machineId: string): Promise<void>;
 };
 
 export const modelsKey = (orgId: string) => ['models', orgId];
+
+/** Enquanto houver login aguardando, a tela busca de novo a cada 5 s (o evento pode se perder). */
+export const LOGIN_POLL_MS = 5000;
+export const modelsRefetchInterval = (data: ModelsData | undefined) =>
+  data?.providers.some((p) => p.logins?.some((l) => l.status === 'pending'))
+    ? LOGIN_POLL_MS
+    : false;
 
 async function call<T>(
   orgId: string,
@@ -104,6 +139,8 @@ async function call<T>(
   return (await res.json()) as T;
 }
 const one = (id: string) => `/model-providers/${encodeURIComponent(id)}`;
+const loginPath = (id: string, machineId: string) =>
+  `${one(id)}/logins/${encodeURIComponent(machineId)}`;
 
 export const fetchModelsApi: ModelsApi = {
   load: (orgId) => call(orgId, '/model-providers'),
@@ -140,4 +177,18 @@ export const fetchModelsApi: ModelsApi = {
         patch,
       )
     ).settings,
+  startLogin: async (orgId, id, machineId) =>
+    (
+      await call<{ login: ModelProviderLogin }>(
+        orgId,
+        loginPath(id, machineId),
+        'POST',
+      )
+    ).login,
+  cancelLogin: async (orgId, id, machineId) => {
+    await call(orgId, `${loginPath(id, machineId)}/pending`, 'DELETE');
+  },
+  logout: async (orgId, id, machineId) => {
+    await call(orgId, loginPath(id, machineId), 'DELETE');
+  },
 };

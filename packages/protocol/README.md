@@ -1,6 +1,6 @@
 # Protocolo servidor ↔ runner
 
-O contrato v13 está em `schema/frames.schema.json`. Gere os tipos TypeScript com `bun run generate` neste pacote.
+O contrato v14 está em `schema/frames.schema.json`. Gere os tipos TypeScript com `bun run generate` neste pacote.
 Para Go, use `mkdir -p ../../runner/protocol && go run github.com/atombender/go-jsonschema@latest -p protocol schema/frames.schema.json > ../../runner/protocol/frames.go`.
 Os tipos Go usados pelo runner são verificados em paridade com o schema e com o artefato gerado em `runner/protocol_test.go`.
 `turn.tools` é opcional: ausente, o runner preserva as ferramentas nativas padrão; presente, restringe o CLI
@@ -69,3 +69,10 @@ chave só trafega nesse frame, vira variável de ambiente do CLI e é negada aos
 `turn.attachments` leva imagens e PDFs em base64. O runner grava cada um em `anexos/`, na pasta do agente, e cita o
 caminho no prompt. Com `inline: true`, o arquivo também entra na mensagem como bloco nativo (`image` ou `document`).
 O runner lê quadros de até 32 MB; o engine manda no máximo 15 MB de anexos por turno (20 MB em base64).
+
+## v14 (passo 15: assinatura do ChatGPT)
+
+`turn.provider.kind = "chatgpt_subscription"` seleciona o Codex instalado no runner; `provider.id` identifica a credencial
+por organização. `hello.executors.codex` anuncia a disponibilidade do binário. Os quadros `provider.login.start`,
+`provider.login.cancel`, `provider.status`, `provider.logout` e `provider.login.update` controlam o login por código.
+O `hello` v13 ou anterior é recusado com fechamento 1008.

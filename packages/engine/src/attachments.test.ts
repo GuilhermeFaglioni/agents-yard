@@ -345,6 +345,80 @@ describe('turno', () => {
     expect(sent(turns[1]).at(0)).toEqual(['planta.png', false]);
   });
 
+  it('A11: assinatura ChatGPT embute imagem e envia PDF só como arquivo', async () => {
+    const provider = await createModelProvider(f.db, f.orgId, {
+      name: 'Assinatura ChatGPT',
+      kind: 'chatgpt_subscription' as never,
+    });
+    await updateModelSettings(f.db, f.orgId, {
+      agentProviderId: provider.id,
+    });
+    const [agent] = await f.db
+      .select({ machineId: schema.agents.machineId })
+      .from(schema.agents)
+      .where(eq(schema.agents.id, f.yardieId));
+    if (!agent?.machineId) throw new Error('A11: agent has no machine');
+    await f.db.insert(schema.modelProviderLogins).values({
+      providerId: provider.id,
+      machineId: agent.machineId,
+      orgId: f.orgId,
+      status: 'connected',
+    });
+
+    await runAll(
+      await post('@yardie veja', [
+        png,
+        { name: 'contrato.pdf', content: samplePdf() },
+      ]),
+    );
+    expect(sent(turns[0])).toEqual([
+      ['planta.png', true],
+      ['contrato.pdf', false],
+    ]);
+  });
+
+  it('A16: assinatura ChatGPT não recebe CLI ligado e recebe aviso curto', async () => {
+    const provider = await createModelProvider(f.db, f.orgId, {
+      name: 'Assinatura ChatGPT',
+      kind: 'chatgpt_subscription' as never,
+    });
+    await updateModelSettings(f.db, f.orgId, {
+      agentProviderId: provider.id,
+    });
+    const [agent] = await f.db
+      .select({ machineId: schema.agents.machineId })
+      .from(schema.agents)
+      .where(eq(schema.agents.id, f.yardieId));
+    if (!agent?.machineId) throw new Error('A16: agent has no machine');
+    await f.db.insert(schema.modelProviderLogins).values({
+      providerId: provider.id,
+      machineId: agent.machineId,
+      orgId: f.orgId,
+      status: 'connected',
+    });
+    const cliToolId = newId();
+    await f.db.insert(schema.cliTools).values({
+      id: cliToolId,
+      orgId: f.orgId,
+      name: 'CLI ligado',
+      command: 'example-cli',
+      description: 'Texto privado da CLI',
+      trusted: true,
+    });
+    await f.db.insert(schema.agentCliTools).values({
+      agentId: f.yardieId,
+      cliToolId,
+    });
+
+    await runAll(await post('@yardie faça a tarefa'));
+    expect(turns[0]?.cliTools).toBeUndefined();
+    expect(turns[0]?.systemPrompt).toContain(
+      'CLIs conectados não funcionam neste motor.',
+    );
+    expect(turns[0]?.systemPrompt).not.toContain('CLI ligado');
+    expect(turns[0]?.systemPrompt).not.toContain('Texto privado da CLI');
+  });
+
   it('A6: acima de 15 MB no turno, os mais antigos são citados como omitidos', async () => {
     const big = (name: string) => ({
       name,

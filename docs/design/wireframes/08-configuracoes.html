@@ -469,12 +469,24 @@ function secModels(){
  row:p=>`<div class="lr${picked(p.id)}" role="listitem" tabindex="0" data-open="prov:${p.id}"><div class="c1"><span class="ico">◇</span><div class="m"><b>${esc(p.n)}</b><small>${esc(p.kind)}${p.model?' · '+esc(p.model):''}</small></div></div><div class="cc2">${p.uses.map(u=>`<span class="tag n">${u}</span>`).join('')}</div><div class="cc4">${p.ag} <span class="cl">${p.ag===1?'agente':'agentes'}</span></div>${chev}</div>`});
  return S.st==='load'||S.st==='err'?html:html.replace(/(<div class="tbl"|<div class="empty)/,usage+'$1')}
 function provForm(p){const x=p||{kind:''};
- return`<div class="fg" data-form="prov"><label class="f">Tipo<select class="in" ${p?'disabled':''}><option>Anthropic (API)</option><option>Assinatura do Claude</option><option>DeepSeek</option><option>OpenRouter</option><option>Compatível com Anthropic</option><option>Compatível com OpenAI</option><option>Jev (TypeSafe)</option></select><span class="hint">Serve para agentes e decisões.</span></label>
+ return`<div class="fg" data-form="prov"><label class="f">Tipo<select class="in" ${p?'disabled':''}><option>Anthropic (API)</option><option>Assinatura do Claude</option><option>Assinatura do ChatGPT</option><option>DeepSeek</option><option>OpenRouter</option><option>Compatível com Anthropic</option><option>Compatível com OpenAI</option><option>Jev (TypeSafe)</option></select><span class="hint">Serve para agentes e decisões.</span></label>
  <label class="f">Nome<input class="in" value="${esc(x.n||'')}"></label>
  <div class="f">Chave${secretField(!!p,'chave do provedor')}<span class="hint">Fica cifrada no servidor.</span></div>
  ${p&&!x.model?'':`<label class="f">Endereço<input class="in mono" value="${x.host?'https://'+x.host+'/anthropic':''}"><span class="hint">Trocar o endereço pede a chave de novo.</span></label>`}
  <label class="f">Modelo padrão<input class="in mono" value="${esc(x.model||'')}"></label>
  <div class="swrow"><button class="btn sec2 sm" type="button" onclick="toast('✓ Respondeu em 640 ms')">Testar conexão</button></div></div>`}
+/* Assinatura do ChatGPT (passo 15 · 04): sem chave nem endereço. Criar = só nome e modelo opcional; o painel de edição
+   traz o grupo "Conta por computador", uma linha por computador. Membro vê o estado sem botões e sem o código. */
+const GPT_LOGINS=[
+ {pc:'Notebook de casa',st:'disconnected',txt:'Não conectado',act:'Conectar'},
+ {pc:'Notebook de casa',st:'pending',txt:'Aguardando você entrar no ChatGPT',code:'ABCD-EFGH',act:'Cancelar'},
+ {pc:'Notebook de casa',st:'connected',txt:'Conectado · Plus · a***@exemplo.com',act:'Desconectar'},
+ {pc:'Notebook de casa',st:'failed',txt:'O código expirou. Tente de novo.',act:'Conectar'},
+ {pc:'Mac do escritório',st:'offline',txt:'Computador fora do ar. Ligue-o para conectar.',act:''},
+ {pc:'Servidor',st:'missing',txt:'O Codex não está instalado neste computador.',act:''}];
+const GPT_TAG={disconnected:['n','não conectado'],pending:['info','aguardando'],connected:['ok','conectado'],failed:['dan','falhou'],offline:['warn','fora do ar'],missing:['warn','sem Codex']};
+function gptLogins(){return`<div class="gt">Conta por computador</div><div class="grp">${GPT_LOGINS.map(l=>`<div class="srow"><div class="l"><b>${l.pc}</b> <span class="tag ${GPT_TAG[l.st][0]}">${GPT_TAG[l.st][1]}</span><small>${l.txt}</small>${l.code?`<div class="own"><small>1. Copie o código. 2. Abra a página e entre com a sua conta.</small><code>${l.code}</code> <button class="btn sec2 sm">Copiar código</button> <a class="btn pri sm" href="#">Abrir página do ChatGPT ↗</a></div>`:''}</div><div class="ctl">${l.act?`<button class="btn sec2 sm own">${l.act}</button>`:''}</div></div>`).join('')}</div>
+ <span class="hint">O login fica só nesse computador; o servidor guarda o estado e o plano. CLIs conectados não funcionam com este provedor.</span>`}
 function decForm(){return`<div class="fg" data-form="dec"><label class="f">Quem decide<select class="in"><option>Padrão do servidor</option><option>Só regras (rodízio)</option><option>Claude API</option><option>DeepSeek</option><option selected>Jev</option></select></label>
  <label class="f">Modelo<input class="in mono" placeholder="jev-latest"></label>
  <label class="f">Confiança mínima<input class="in" value="0.6"><span class="hint">Abaixo disso valem as regras.</span></label>
