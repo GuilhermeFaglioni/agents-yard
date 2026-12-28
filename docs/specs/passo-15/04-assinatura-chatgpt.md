@@ -37,6 +37,7 @@ pastas permitidas e passos visíveis na conversa.
   redirecionamento para outra é recusado. O conector local, que só o dono cadastra, abre com a conversa, como no Claude
   Code, e recebe só o ambiente básico e as próprias chaves. Nos dois motores ele abre em `/`: o `npx` prefere pacotes da
   pasta em que roda e das de cima, e o agente poderia deixar um ali.
+  Por isso, caminho relativo no comando ou nos argumentos deixa de valer: o cadastro precisa do caminho completo.
 - **CLIs conectados não funcionam neste motor**, porque o comando roda sem rede: a engine não os oferece e avisa o
   agente.
 - **Agentes em paralelo:** nada do turno fica na configuração compartilhada da conta. O sandbox usa um perfil por turno
