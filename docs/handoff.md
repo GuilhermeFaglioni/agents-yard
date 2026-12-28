@@ -1063,7 +1063,10 @@ publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa
 - Suítes: engine 681/0, servidor 413/0, web 1502/1 (editor em canvas A8, por tempo; isolado 26/0), db 61/0, protocolo
   24/0, provedores 7/0, instalador e e2e/lib 58/0, `go test ./...` e typecheck ok. Codex em Ubuntu arm64: testes ok.
 - Não verificado: login com conta real, turno com modelo real, WSL2 e x86_64.
+- Revisão independente (27/12): corrigidos a chave do conector que seguia redirecionamento, a saída que não consultava o
+  runner, a imagem lida da pasta do agente, o ambiente herdado pelo conector local e a falha do Codex que segurava a
+  atualização. Recusado: pedir permissão para abrir o conector local; só o dono o cadastra, como no Claude Code.
 - Limite aceito: cancelar no instante em que o login conclui pode deixar a credencial no computador, com a tela dizendo
-  desconectado, até o runner religar.
+  desconectado, até o runner religar. Apagar o provedor com o computador no ar a remove.
 - Depois de publicar: ajustar a FAQ da landing (diz que os agentes usam a conta do Claude) e gerar novo pacote do
   instalador.
