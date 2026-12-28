@@ -224,6 +224,33 @@ export function registerModelProviderRoutes(
       result: await testModelProvider(db, orgId, input, { fetch }),
     });
   });
+  /** O estado gravado pode estar atrasado: com o computador no ar, é o runner que apaga a credencial e confirma. */
+  async function disconnect(orgId: string, id: string, machineId: string) {
+    const [stored] = await db
+      .select({ status: schema.modelProviderLogins.status })
+      .from(schema.modelProviderLogins)
+      .where(
+        and(
+          eq(schema.modelProviderLogins.providerId, id),
+          eq(schema.modelProviderLogins.machineId, machineId),
+          eq(schema.modelProviderLogins.orgId, orgId),
+        ),
+      );
+    if (!stored) return; // nunca houve login neste computador
+    const connected = stored.status === 'connected';
+    if (!providerHub?.isOnline(machineId)) {
+      if (!connected) return;
+      throw new TeamError(409, 'machine_offline', 'Computer is offline');
+    }
+    if (!connected && !providerHub.codexAvailable(machineId)) return;
+    const result = await providerHub.logoutProvider(machineId, orgId, id);
+    if (!result.ok)
+      throw new TeamError(
+        409,
+        result.code === 'machine_offline' ? 'machine_offline' : 'logout_failed',
+        'Could not disconnect provider',
+      );
+  }
   app.patch('/api/orgs/:orgId/model-providers/:id', async (c) => {
     const { orgId, id } = c.req.param();
     await requireOwner(orgId, c.get('session').user.id);
@@ -280,29 +307,7 @@ export function registerModelProviderRoutes(
       const { orgId, id, machineId } = c.req.param();
       await requireOwner(orgId, c.get('session').user.id);
       await providerAndMachine(orgId, id, machineId);
-      const [stored] = await db
-        .select({ status: schema.modelProviderLogins.status })
-        .from(schema.modelProviderLogins)
-        .where(
-          and(
-            eq(schema.modelProviderLogins.providerId, id),
-            eq(schema.modelProviderLogins.machineId, machineId),
-            eq(schema.modelProviderLogins.orgId, orgId),
-          ),
-        );
-      if (stored?.status === 'connected') {
-        if (!providerHub?.isOnline(machineId))
-          throw new TeamError(409, 'machine_offline', 'Computer is offline');
-        const result = await providerHub.logoutProvider(machineId, orgId, id);
-        if (!result.ok)
-          throw new TeamError(
-            409,
-            result.code === 'machine_offline'
-              ? 'machine_offline'
-              : 'logout_failed',
-            'Could not disconnect provider',
-          );
-      }
+      await disconnect(orgId, id, machineId);
       await publishUpdated(orgId);
       return c.json({ ok: true });
     },
@@ -324,48 +329,24 @@ export function registerModelProviderRoutes(
       );
     if (!provider) throw new TeamError(404, 'not_found', 'Provider not found');
     if (provider.kind === 'chatgpt_subscription') {
-      if (providerHub) {
-        const machines = await db
-          .select({ id: schema.machines.id })
-          .from(schema.machines)
-          .where(eq(schema.machines.orgId, orgId));
-        for (const machine of machines) {
-          const result = await providerHub.cancelProviderLogin(
-            machine.id,
-            orgId,
-            id,
-          );
-          if (!result.ok)
-            throw new TeamError(
-              409,
-              result.code,
-              'Could not cancel provider login',
-            );
-        }
-      }
-      const connected = await db
-        .select({ machineId: schema.modelProviderLogins.machineId })
-        .from(schema.modelProviderLogins)
-        .where(
-          and(
-            eq(schema.modelProviderLogins.providerId, id),
-            eq(schema.modelProviderLogins.orgId, orgId),
-            eq(schema.modelProviderLogins.status, 'connected'),
-          ),
+      const machines = await db
+        .select({ id: schema.machines.id })
+        .from(schema.machines)
+        .where(eq(schema.machines.orgId, orgId));
+      for (const machine of machines) {
+        const result = await providerHub?.cancelProviderLogin(
+          machine.id,
+          orgId,
+          id,
         );
-      for (const { machineId } of connected) {
-        if (!providerHub?.isOnline(machineId))
-          throw new TeamError(409, 'machine_offline', 'Computer is offline');
-        const result = await providerHub.logoutProvider(machineId, orgId, id);
-        if (!result.ok)
+        if (result && !result.ok)
           throw new TeamError(
             409,
-            result.code === 'machine_offline'
-              ? 'machine_offline'
-              : 'logout_failed',
-            'Could not disconnect provider',
+            result.code,
+            'Could not cancel provider login',
           );
       }
+      for (const machine of machines) await disconnect(orgId, id, machine.id);
     }
     await deleteModelProvider(db, orgId, id);
     await publishUpdated(orgId);

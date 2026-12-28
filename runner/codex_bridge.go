@@ -12,11 +12,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -190,21 +190,18 @@ func (connector *codexConnector) open(ctx context.Context) (*mcp.ClientSession, 
 	var transport mcp.Transport
 	switch connector.server.Transport {
 	case "http":
+		origin, err := url.Parse(connector.server.URL)
+		if err != nil {
+			return nil, fmt.Errorf("invalid connector address")
+		}
 		transport = &mcp.StreamableClientTransport{
 			Endpoint:   connector.server.URL,
-			HTTPClient: &http.Client{Transport: headerTransport(connector.server.Headers)},
+			HTTPClient: &http.Client{Transport: headerTransport{origin: origin, headers: connector.server.Headers}},
 		}
 	case "stdio":
 		command := exec.Command(connector.server.Command, connector.server.Args...)
 		command.Dir = connector.tools.workDir
-		for _, entry := range providerEnv(os.Environ(), connector.tools.turn.Provider) {
-			if !strings.HasPrefix(entry, "RUNNER_TOKEN=") {
-				command.Env = append(command.Env, entry)
-			}
-		}
-		for name, value := range connector.server.Env {
-			command.Env = append(command.Env, name+"="+value)
-		}
+		command.Env = codexConnectorEnv(connector.server.Env)
 		transport = &mcp.CommandTransport{Command: command}
 	default:
 		return nil, fmt.Errorf("unsupported connector transport")
@@ -355,11 +352,36 @@ func (connector *codexConnector) report(ctx context.Context, id, full string) st
 	return reply.Output.Context
 }
 
-type headerTransport map[string]string
+// codexConnectorEnv dá ao conector local só o básico para um comando rodar e as chaves cadastradas nele.
+func codexConnectorEnv(own map[string]string) []string {
+	var env []string
+	for _, name := range []string{
+		"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
+		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy",
+		"SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
+	} {
+		if value, ok := os.LookupEnv(name); ok {
+			env = append(env, name+"="+value)
+		}
+	}
+	for name, value := range own {
+		env = append(env, name+"="+value)
+	}
+	return env
+}
 
-func (headers headerTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+// headerTransport põe as chaves do conector em cada pedido e recusa outra origem: um redirecionamento não as leva embora.
+type headerTransport struct {
+	origin  *url.URL
+	headers map[string]string
+}
+
+func (transport headerTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.URL.Scheme != transport.origin.Scheme || request.URL.Host != transport.origin.Host {
+		return nil, fmt.Errorf("connector redirected to another origin")
+	}
 	request = request.Clone(request.Context())
-	for name, value := range headers {
+	for name, value := range transport.headers {
 		request.Header.Set(name, value)
 	}
 	return http.DefaultTransport.RoundTrip(request)

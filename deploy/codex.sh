@@ -13,7 +13,7 @@ destino="$codex_dir/$versao"
 if [ ! -x "$destino/bin/codex" ]; then
   temporario=$(mktemp -d "${TMPDIR:-/tmp}/codex.XXXXXX")
   trap 'rm -rf "$temporario"' EXIT
-  curl -fsSL --retry 3 -o "$temporario/codex.tgz" \
+  curl -fsSL --retry 3 --connect-timeout 20 --max-time 900 -o "$temporario/codex.tgz" \
     "${CODEX_ORIGEM:-https://github.com/openai/codex/releases/download}/rust-v$versao/codex-package-$arquitetura-unknown-linux-musl.tar.gz"
   echo "$soma  $temporario/codex.tgz" | sha256sum -c --quiet -
   mkdir -p "$codex_dir"

@@ -120,7 +120,10 @@ if [ "$(runuser -u yard -- /home/yard/.local/bin/claude --version 2>/dev/null | 
 fi
 
 passo codex
-bash "$VERSAO_DIR/deploy/codex.sh" "$VERSAO_DIR" "$RAIZ/codex"
+# Opcional: só a assinatura do ChatGPT depende dele. Sem o Codex, a versão nova entra e a tela avisa que falta.
+if ! bash "$VERSAO_DIR/deploy/codex.sh" "$VERSAO_DIR" "$RAIZ/codex"; then
+  echo 'Aviso: o Codex não foi instalado. Para tentar de novo: atualizar --forcar' >&2
+fi
 
 banco_pronto "$commit"
 passo 'esperar agentes'

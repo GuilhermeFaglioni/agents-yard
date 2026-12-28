@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -251,9 +252,9 @@ func runCodexTurn(ctx context.Context, turn brainTurnWire, emit func(brainEvent)
 	for _, taskDir := range prepared.TaskDirs {
 		prompt += fmt.Sprintf("\n\nPasta compartilhada da tarefa: %s. Entregáveis e arquivos que outros membros precisam ver ficam aqui.", taskDir)
 	}
-	input := codexUserInput(prompt, turn.Attachments, runnerHome(), turn)
-	if len(input) == 0 {
-		return failTurn("protocol", "Codex turn input is empty", false)
+	input, err := codexUserInput(prompt, turn.Attachments, runnerHome(), filepath.Join(appHome, "images"), turn)
+	if err != nil {
+		return failTurn("unknown", "could not safely prepare turn attachments", false)
 	}
 	turnParams := map[string]any{"threadId": threadID, "input": input}
 	if model != "" {
@@ -472,19 +473,32 @@ func bwrapDenies(denied map[string]bool, allowed map[string]string) map[string]b
 	return kept
 }
 
-func codexUserInput(prompt string, attachments []attachmentWire, home string, turn brainTurnWire) []any {
+// codexUserInput cita os anexos pelo caminho na pasta do agente e embute as imagens. O app-server abre a imagem fora do
+// sandbox, então ela vem de uma cópia em images, que o agente não alcança.
+func codexUserInput(prompt string, attachments []attachmentWire, home, images string, turn brainTurnWire) ([]any, error) {
 	input := []any{map[string]any{"type": "text", "text": prompt}}
 	if len(attachments) == 0 || turn.OrgID == "" || turn.Verify {
-		return input
+		return input, nil
 	}
 	folder := filepath.Join(home, "orgs", turn.OrgID, "agents", turn.Agent.ID, attachmentsFolder)
+	if err := os.MkdirAll(images, 0700); err != nil {
+		return nil, err
+	}
 	var notes []string
 	for _, attachment := range attachments {
 		filePath := filepath.Join(folder, attachmentFileName(attachment))
 		isImage := attachment.Inline && codexMIMEImagePattern.MatchString(strings.ToLower(attachment.MediaType))
 		if isImage {
+			content, err := base64.StdEncoding.DecodeString(attachment.ContentBase64)
+			if err != nil {
+				return nil, err
+			}
+			private := filepath.Join(images, attachmentFileName(attachment))
+			if err := os.WriteFile(private, content, 0600); err != nil {
+				return nil, err
+			}
 			input = append(input, map[string]any{"type": "text", "text": "Imagem anexada: " + unsafeAttachmentChar.ReplaceAllString(attachment.Name, "_")})
-			input = append(input, map[string]any{"type": "localImage", "path": filePath})
+			input = append(input, map[string]any{"type": "localImage", "path": private})
 			notes = append(notes, fmt.Sprintf("- %s (%s): imagem incluída nesta mensagem em %s", unsafeAttachmentChar.ReplaceAllString(attachment.Name, "_"), attachment.MediaType, filePath))
 			continue
 		}
@@ -497,7 +511,7 @@ func codexUserInput(prompt string, attachments []attachmentWire, home string, tu
 	if len(notes) > 0 {
 		input[0].(map[string]any)["text"] = prompt + "\n\nAnexos da conversa, gravados na sua pasta; PDFs e outros documentos estão disponíveis como arquivo e não foram embutidos:\n" + strings.Join(notes, "\n")
 	}
-	return input
+	return input, nil
 }
 
 func validateCodexChatGPTAccount(ctx context.Context, rpc *codexRPC) error {

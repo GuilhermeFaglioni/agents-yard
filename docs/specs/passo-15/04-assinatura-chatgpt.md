@@ -33,7 +33,9 @@ pastas permitidas e passos visíveis na conversa.
 - **MCP de terceiro:** o Codex não o carrega, porque a pergunta dele vem sem nome nem argumentos da ferramenta. O
   próprio runner conecta no servidor MCP e oferece as ferramentas como `mcp__<servidor>__<ferramenta>` na ponte. Toda
   chamada passa por `permission` com nome e entrada completos; só servidor confiável dispensa, como no Claude Code. A
-  confirmação que o servidor pedir segue o caminho da spec 07.
+  confirmação que o servidor pedir segue o caminho da spec 07. As chaves do conector só vão para a origem cadastrada;
+  redirecionamento para outra é recusado. O conector local, que só o dono cadastra, abre com a conversa, como no Claude
+  Code, e recebe só o ambiente básico e as próprias chaves.
 - **CLIs conectados não funcionam neste motor**, porque o comando roda sem rede: a engine não os oferece e avisa o
   agente.
 - **Agentes em paralelo:** nada do turno fica na configuração compartilhada da conta. O sandbox usa um perfil por turno
@@ -47,10 +49,11 @@ pastas permitidas e passos visíveis na conversa.
 - **Tipo `chatgpt_subscription`:** serve a agentes, não à decisão; sem chave, sem endereço, modelo opcional.
 - **Sem login, o turno falha** com `provider_rejected`; nunca cai no login do Claude.
 - **Protocolo v14**: `provider.id`, `executors.codex` e os quadros de login.
-- **Anexos:** imagem vai embutida (`localImage` da cópia em `anexos/`); PDF vai só como arquivo.
+- **Anexos:** imagem vai embutida (`localImage` de uma cópia privada do turno, fora do alcance do agente); PDF vai só como arquivo.
 - **Custo:** `source: plan`, custo zero. Limite do plano vira `plan_limit`.
 - **Trocar de motor começa sessão nova**, regra que já vale entre provedores.
-- **Versão fixa** do Codex em `deploy/codex-versao`, instalada pelo `aplicar.sh` como a do Claude Code.
+- **Versão fixa** do Codex em `deploy/codex-versao`, instalada pelo `aplicar.sh`. É opcional: se a
+  instalação falhar, a versão nova entra sem ele e avisa.
 
 ## Fora de escopo
 
@@ -82,6 +85,7 @@ pastas permitidas e passos visíveis na conversa.
 - Espera máxima do login: 15 minutos. Ao reconectar o runner, o servidor pede `provider.status` de cada provedor deste
   tipo e atualiza a tabela.
 - Apagar o provedor desconecta antes os computadores no ar; com algum conectado e fora do ar, `409 machine_offline`.
+  Com o computador no ar, desconectar e apagar sempre pedem a saída ao runner, mesmo se o estado gravado for outro.
 - `message` é um código: `codex_missing`, `code_expired`, `start_failed`, `credential_failed`, `account_unavailable`,
   `timeout`. A tela traduz.
 
