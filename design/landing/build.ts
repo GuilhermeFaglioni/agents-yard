@@ -93,8 +93,8 @@ nav: (cls = '') => `<header class="nav"><a class="brand" href="#top"><img src="a
       'No computador onde você instalou. Para trabalhar, os agentes usam um modelo de IA externo, que recebe o que for necessário para cada tarefa. Os serviços que você conectar também recebem o que os agentes enviarem a eles.',
       'On the computer where you installed it. To work, agents use an external AI model, which receives what each task requires. Services you connect also receive whatever the agents send them.'],
     ['Quanto custa?', 'How much does it cost?',
-      'O alpha é gratuito. Os agentes usam a sua conta do Claude, por assinatura ou chave de API, e esse custo é seu. O preço das próximas versões ainda não foi definido.',
-      'The alpha is free. Agents use your own Claude account, by subscription or API key, and you pay for that. Pricing for later versions is not set yet.'],
+      'O alpha é gratuito. Os agentes usam a sua conta do Claude, por assinatura ou chave de API, e esse custo é seu. Dá para ligar também a assinatura do ChatGPT, ainda em teste. O preço das próximas versões ainda não foi definido.',
+      'The alpha is free. Agents use your own Claude account, by subscription or API key, and you pay for that. You can also connect a ChatGPT subscription, which is still being tested. Pricing for later versions is not set yet.'],
   ].map(([q, qe, a, ae]) => `<details>${t(q, qe, 'summary')}${t(a, ae, 'p')}</details>`).join('')}</div></div></section>`,
   footer: `<footer><div class="in"><span>Agents Yard · Alpha</span>${t('Pessoas e agentes no mesmo lugar.', 'People and agents in one place.')}</div></footer>`,
 };
