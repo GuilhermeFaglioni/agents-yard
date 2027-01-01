@@ -41,7 +41,7 @@ agentes têm as mesmas ferramentas, sem web nem serviços externos; agente esque
 - Cadastro um MCP http (ex.: um servidor de teste local) e ligo no Yardie; ele usa a ferramenta com aprovação.
 - Time dev com repo configurado: tarefa → worktree próprio; segunda tarefa em paralelo não interfere; sem reclonar.
 - CLI `gh` cadastrada com token e ligada no Renato: "lista as issues abertas do repo X" funciona.
-- "Yardie, lembra que meu nome é Guilherme" → `update_memory`; numa conversa nova ele sabe meu nome.
+- "Yardie, lembra que meu nome é Gustavo" → `update_memory`; numa conversa nova ele sabe meu nome.
 - Testes sem rede verdes; paridade Go↔TS do protocolo v7.
 
 ## Decisões complementares (dono do produto, 2026-11-18 — "tudo como recomendado")

@@ -7,6 +7,7 @@ import {
 } from '@agents-yard/protocol';
 import type { ChatApi } from '../chat/api';
 import type { AgentDTO } from '../chat/types';
+import { resetViewport } from '../testDom';
 import { Harness, T } from '../testShell';
 import type { WorkflowApi, WorkflowRunDTO, WorkflowStepDTO } from './types';
 import { WorkflowEditorView } from './WorkflowsPage';
@@ -20,6 +21,7 @@ afterEach(cleanup);
 const realMatchMedia = window.matchMedia;
 afterEach(() => {
   window.matchMedia = realMatchMedia;
+  resetViewport();
 });
 /** Largura da tela e um matchMedia que a respeita (outros testes trocam o matchMedia global). */
 const viewport = (width: number) => {
@@ -317,17 +319,16 @@ describe('editor em canvas', () => {
     expect(node.getAttribute('tabindex')).toBe('0');
     fireEvent.click(node);
     fireEvent.keyDown(node, { key: 'Delete', code: 'Delete' });
-    // A remoção do React Flow passa por uma promessa; espera o canvas redesenhar.
-    for (let i = 0; i < 20; i++) {
-      if (!canvas.querySelector('.react-flow__node[data-id="agent-2"]')) break;
+    // A remoção do React Flow passa por uma promessa; espera o canvas redesenhar. Compara só os ids:
+    // falhar com o elemento faz o Bun imprimir a árvore inteira (1,5 GB de registro no CI).
+    const ids = () =>
+      [...canvas.querySelectorAll('.react-flow__node')].map((n) =>
+        n.getAttribute('data-id'),
+      );
+    for (let i = 0; i < 80 && ids().includes('agent-2'); i++)
       await new Promise((r) => setTimeout(r, 50));
-    }
-    expect(
-      canvas.querySelector('.react-flow__node[data-id="agent-2"]'),
-    ).toBeNull();
-    expect(
-      canvas.querySelector('.react-flow__node[data-id="agent-1"]'),
-    ).not.toBeNull();
+    expect(ids()).not.toContain('agent-2');
+    expect(ids()).toContain('agent-1');
   });
 
   it('GUI-52 A8: o canvas adiciona Para cada, Juntar e Subworkflow e configura tentativa e falha', async () => {

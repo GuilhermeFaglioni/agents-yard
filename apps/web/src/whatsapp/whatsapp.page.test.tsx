@@ -85,7 +85,7 @@ function api(over: Partial<WhatsappApi> = {}): WhatsappApi {
     status: async () => ({
       state: 'connected',
       phoneJid: '5531900001111@s.whatsapp.net',
-      profileName: 'Guilherme',
+      profileName: 'Gustavo',
     }),
     connect: async () => ({
       connected: false,
@@ -229,7 +229,7 @@ describe('WhatsApp · fatia 1 · tela', () => {
     const markRead = mock(async () => {});
     const { container } = mount(api({ markRead }));
     expect(
-      await screen.findByText(T('whatsappConnectedAs', { name: 'Guilherme' })),
+      await screen.findByText(T('whatsappConnectedAs', { name: 'Gustavo' })),
     ).toBeTruthy();
     const list = await screen.findByRole('list', {
       name: T('whatsappConversations'),

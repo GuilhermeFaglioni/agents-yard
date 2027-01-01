@@ -138,7 +138,7 @@ Eventos: `channel.created` da DM vai aos participantes; `message.created` já ex
 - **A2** Pessoa escreve em DM com agente sem @ → execução `dm`; DM pessoa↔pessoa → nenhuma.
 - **A3** `send_message #geral` em tarefa → mensagem com `sent_by_task_id`, passo e `task_event`.
 - **A4** `send_message #geral mentions:[revisor]` → execução `message` do revisor; mention a não membro → `isError`.
-- **A5** `send_message @Guilherme` → cria DM se não existe, badge/notificação; responder acorda o agente
+- **A5** `send_message @Gustavo` → cria DM se não existe, badge/notificação; responder acorda o agente
   em `dm` (tarefa intocada).
 - **A6** Agente↔agente em loop para no hop 4; 6º envio no turno → `isError`; verify não lista a ferramenta.
 

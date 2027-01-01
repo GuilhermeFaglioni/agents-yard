@@ -83,7 +83,7 @@ const note: InboxNoteDTO = {
   id: 'n1',
   conversationId: 'c1',
   memberId: 'm-owner',
-  authorName: 'Guilherme',
+  authorName: 'Gustavo',
   body: 'Cliente antigo',
   createdAt: '2026-12-21T14:45:00.000Z',
 };
@@ -123,7 +123,7 @@ function inboxApi(over: Partial<InboxApi> = {}, isOwner = true): InboxApi {
     }),
     metrics: async () => metrics,
     members: async () => [
-      { id: 'm-owner', name: 'Guilherme', role: 'owner' },
+      { id: 'm-owner', name: 'Gustavo', role: 'owner' },
       { id: 'm-ana', name: 'Ana Lima', role: 'member' },
     ],
     update: async (_o, id, patch) =>

@@ -1,5 +1,5 @@
 import '../testDom';
-import { afterEach, describe, expect, it, mock } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
 import { ApiError, type ChatApi } from '../chat/api';
 import { createFakeChat } from '../chat/fakes';
@@ -11,6 +11,8 @@ const { act, cleanup, fireEvent, render, waitFor, within } = await import(
   '@testing-library/react'
 );
 const screen = within(document.body);
+// A aba do painel fica no localStorage; outro arquivo pode ter deixado outra aba aberta.
+beforeEach(() => localStorage.clear());
 afterEach(cleanup);
 const fake = () => createFakeChat().api;
 const mount = (

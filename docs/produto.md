@@ -11,7 +11,7 @@ atendimento, operação pessoal — com o humano escalado só quando há impedim
 
 ## 2. Para quem
 
-- **Agora:** o dono (Guilherme) e um time pequeno.
+- **Agora:** o dono e um time pequeno.
 - **Depois (talvez):** produto pago. Decisões não devem fechar essa porta, mas não otimizamos para ela.
 - **Hospedagem:** só self-host. Começa num MacBook, migra para uma máquina Linux.
 

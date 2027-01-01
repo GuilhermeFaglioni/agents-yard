@@ -9,6 +9,7 @@ import {
 import type { ChatApi } from '../chat/api';
 import type { AgentDTO, RoutineDTO } from '../chat/types';
 import { workflowsText } from '../i18n/workflows';
+import { resetViewport } from '../testDom';
 import { Harness, T } from '../testShell';
 import type { WorkflowApi, WorkflowRunDTO, WorkflowStepDTO } from './types';
 import { WorkflowEditorView, WorkflowsView } from './WorkflowsPage';
@@ -21,6 +22,7 @@ afterEach(cleanup);
 const realMatchMedia = window.matchMedia;
 afterEach(() => {
   window.matchMedia = realMatchMedia;
+  resetViewport();
 });
 /** Largura da tela e um matchMedia que a respeita (outros testes trocam o matchMedia global). */
 const viewport = (width: number) => {

@@ -1,3 +1,6 @@
+// O router carrega o canvas, e o React Flow guarda o `document` na carga: sem DOM, o Delete deixa de funcionar
+// nos testes seguintes do mesmo processo.
+import './testDom';
 import { describe, expect, it } from 'bun:test';
 import { renderToString } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';

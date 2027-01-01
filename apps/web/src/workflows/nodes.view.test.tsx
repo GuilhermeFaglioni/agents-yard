@@ -7,6 +7,7 @@ import {
 } from '@agents-yard/protocol';
 import type { ChatApi } from '../chat/api';
 import type { AgentDTO } from '../chat/types';
+import { resetViewport } from '../testDom';
 import { Harness, T } from '../testShell';
 import type { WorkflowApi, WorkflowRunDTO, WorkflowStepDTO } from './types';
 import { WorkflowEditorView } from './WorkflowsPage';
@@ -20,6 +21,7 @@ afterEach(cleanup);
 const realMatchMedia = window.matchMedia;
 afterEach(() => {
   window.matchMedia = realMatchMedia;
+  resetViewport();
 });
 const viewport = (width: number) => {
   (

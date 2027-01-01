@@ -359,7 +359,7 @@ body[data-vp=mobile] .toasts{left:12px;right:12px;justify-items:stretch}
       <button class="it" data-go="agents"><span class="av xs" style="--h:200">Y</span><span class="lbl">Yardie</span></button>
       <button class="it" data-go="agents"><span class="av xs" style="--h:100">V</span><span class="lbl">Revisor</span></button>
     </div>
-    <div class="sb-foot"><span class="av" style="--h:30">G</span><span class="me">Guilherme</span><button class="icon-btn" aria-label="Configurações">⚙</button><button class="icon-btn" aria-label="Tema">◐</button></div>
+    <div class="sb-foot"><span class="av" style="--h:30">G</span><span class="me">Gustavo</span><button class="icon-btn" aria-label="Configurações">⚙</button><button class="icon-btn" aria-label="Tema">◐</button></div>
   </aside>
 
   <main class="main">
@@ -421,19 +421,19 @@ const RT=[
   tpl:{t:'Dar boas-vindas a {{membro.nome}}',d:'Envie uma mensagem de boas-vindas com os links principais do time.',c:['Mensagem enviada por DM']}}];
 const rt=id=>RT.find(r=>r.id===id);
 const DISP={
- cron:[['hoje, 09:00','Agenda','#142 Resumir o #geral de ontem','verificando'],['ontem, 09:00','Agenda','#131 Resumir o #geral de ontem','concluída'],['ter, 09:00','Rodar agora · Guilherme','#127 Resumir o #geral de ontem','concluída'],['seg, 09:00','Agenda (rodou ao voltar do desligamento)','#119 Resumir o #geral de ontem','concluída'],['dom, 09:00','Agenda','#112 Resumir o #geral de ontem','impedida']],
- hook:[['hoje, 14:02','Webhook · GitHub','#150 Revisar o PR “Corrige login no Safari”','em andamento'],['hoje, 11:40','Webhook · GitHub','#147 Revisar o PR “Atualiza dependências”','concluída'],['hoje, 09:15','Webhook · GitHub','#143 Revisar o PR “Novo botão de tema”','concluída'],['ontem, 17:20','Rodar agora · Guilherme','#134 Revisar o PR de teste','concluída']],
+ cron:[['hoje, 09:00','Agenda','#142 Resumir o #geral de ontem','verificando'],['ontem, 09:00','Agenda','#131 Resumir o #geral de ontem','concluída'],['ter, 09:00','Rodar agora · Gustavo','#127 Resumir o #geral de ontem','concluída'],['seg, 09:00','Agenda (rodou ao voltar do desligamento)','#119 Resumir o #geral de ontem','concluída'],['dom, 09:00','Agenda','#112 Resumir o #geral de ontem','impedida']],
+ hook:[['hoje, 14:02','Webhook · GitHub','#150 Revisar o PR “Corrige login no Safari”','em andamento'],['hoje, 11:40','Webhook · GitHub','#147 Revisar o PR “Atualiza dependências”','concluída'],['hoje, 09:15','Webhook · GitHub','#143 Revisar o PR “Novo botão de tema”','concluída'],['ontem, 17:20','Rodar agora · Gustavo','#134 Revisar o PR de teste','concluída']],
  evt:[['hoje, 15:10','Evento · tarefa concluída (#146)','#151 Revisar a tarefa “Atualizar README”','em andamento'],['ontem, 18:02','Evento · tarefa concluída (#133)','#136 Revisar a tarefa “Ajustar menu”','concluída'],['ontem, 11:30','Evento · tarefa concluída (#130)','— ignorado: laço (3 níveis de cadeia)','ignorado'],['seg, 10:00','Evento · tarefa concluída (#118)','— ignorado: teto diário (24/24)','ignorado']]};
 const DELIV=[['hoje, 14:02','pull_request.opened',202,'ok','#150'],['hoje, 13:55','pull_request.synchronize',200,'ok','filtrada'],['hoje, 11:40','pull_request.opened',202,'ok','#147'],['hoje, 10:12','pull_request.opened',401,'bad','—'],['hoje, 09:15','pull_request.opened',202,'ok','#143'],['ontem, 22:40','push',200,'ok','filtrada'],['ontem, 17:21','pull_request.opened',429,'ok','limite de taxa'],['ontem, 16:03','pull_request.opened',413,'ok','corpo > 256 KB']];
 const TASKS=[
  {id:150,t:'Revisar o PR “Corrige login no Safari”',who:'Revisor',hue:100,org:'Rotina Revisar PR aberto',orgK:'hook',due:'hoje, 18:00',dueS:'ok',st:'Em andamento',fu:'result'},
  {id:142,t:'Resumir o #geral de ontem',who:'Yardie',hue:200,org:'Rotina Resumo diário',orgK:'cron',due:'hoje, 10:00',dueS:'soon',dueTxt:'vence em 1 h',st:'Verificando',fu:'check'},
  {id:138,t:'Corrigir login no Safari',who:'Renato',hue:20,org:'Manual · Marina',orgK:'',due:'ontem, 18:00',dueS:'late',dueTxt:'atrasada há 15 h',st:'Em andamento',fu:'live'},
- {id:121,t:'Atualizar o README',who:'Renato',hue:20,org:'Manual · Guilherme',orgK:'',due:'',dueS:'',st:'Concluída',fu:'def'}];
+ {id:121,t:'Atualizar o README',who:'Renato',hue:20,org:'Manual · Gustavo',orgK:'',due:'',dueS:'',st:'Concluída',fu:'def'}];
 let RULES=[
- {id:1,t:'Nunca rode `rm -rf` fora de ~/projetos/site.',by:'Guilherme',src:'Aprovação negada',d:'22 nov'},
+ {id:1,t:'Nunca rode `rm -rf` fora de ~/projetos/site.',by:'Gustavo',src:'Aprovação negada',d:'22 nov'},
  {id:2,t:'Responda sempre em português do Brasil, com frases curtas.',by:'Marina Costa',src:'Conversa',d:'20 nov'},
- {id:3,t:'Antes de abrir um PR, rode `npm test` e cole o resultado.',by:'Guilherme',src:'Pedido ao agente (add_rule)',d:'19 nov'},
+ {id:3,t:'Antes de abrir um PR, rode `npm test` e cole o resultado.',by:'Gustavo',src:'Pedido ao agente (add_rule)',d:'19 nov'},
  {id:4,t:'Não altere nada em /infra sem perguntar antes.',by:'Pedro Alves',src:'Manual',d:'15 nov'}];
 const SK=[
  {id:'revisao-pr',n:'revisao-pr',desc:'Revisar um pull request: contexto, riscos, testes e sugestões objetivas.',on:true,ag:2},
@@ -502,7 +502,7 @@ function screenDetail(){
  const hook=isHook?`<div class="gt">Webhook</div><div class="grp tplbox"><div class="urlrow"><code>POST ${esc(url)}</code><button class="btn sec2 sm" data-act="copy" data-v="${esc(url)}">Copiar URL</button></div><div class="secret"><span class="sec-set">•••• segredo definido</span><span class="hint">Formato GitHub (<code>X-Hub-Signature-256</code>) · filtro <code>pull_request.opened</code> · ≤ 256 KB · limite de taxa por webhook</span></div></div>`:'';
  const tpl=`<div class="gt">Modelo de tarefa</div><div class="grp tplbox"><div><span class="k">Título</span><div>${esc(r.tpl.t)}</div></div><div><span class="k">Descrição</span><div style="color:var(--mut);font-size:13.5px">${esc(r.tpl.d)}</div></div><div><span class="k">Critérios de aceite</span><ul>${r.tpl.c.map(c=>`<li>${esc(c)}</li>`).join('')}</ul></div></div>`;
  const tabs=`<div class="tabs"><div class="sg" role="tablist" aria-label="Histórico"><button role="tab" id="dt-disp" aria-selected="${tab==='disp'}" class="${tab==='disp'?'on':''}" data-dtab="disp">Disparos</button>${isHook?`<button role="tab" id="dt-del" aria-selected="${tab==='del'}" class="${tab==='del'?'on':''}" data-dtab="del">Entregas do webhook</button>`:''}</div><span class="hint">${tab==='disp'?'Cada disparo cria uma tarefa com origem “rotina '+esc(r.n)+'”.':'Últimas 50 entregas recebidas.'}</span></div>`;
- const head=`<a class="crumb" role="link" tabindex="0" data-act="back-list">‹ Rotinas</a>${sh(esc(r.n)+' '+stTag(r),`Criada por Guilherme · ${trigName[r.trig].toLowerCase()} · fuso ${TZ}`,`<div style="display:flex;gap:8px;flex-wrap:wrap" class="own"><button class="btn sec2" data-act="${r.st==='on'?'pause':'resume'}" data-id="${r.id}">${r.st==='on'?'⏸ Pausar':'▶ Retomar'}</button><button class="btn sec2" data-act="runnow" data-id="${r.id}"${r.st==='off'?' disabled':''}>⚡ Rodar agora</button><button class="btn pri" data-act="edit-rt" data-id="${r.id}">Editar</button></div>`)}`;
+ const head=`<a class="crumb" role="link" tabindex="0" data-act="back-list">‹ Rotinas</a>${sh(esc(r.n)+' '+stTag(r),`Criada por Gustavo · ${trigName[r.trig].toLowerCase()} · fuso ${TZ}`,`<div style="display:flex;gap:8px;flex-wrap:wrap" class="own"><button class="btn sec2" data-act="${r.st==='on'?'pause':'resume'}" data-id="${r.id}">${r.st==='on'?'⏸ Pausar':'▶ Retomar'}</button><button class="btn sec2" data-act="runnow" data-id="${r.id}"${r.st==='off'?' disabled':''}>⚡ Rodar agora</button><button class="btn pri" data-act="edit-rt" data-id="${r.id}">Editar</button></div>`)}`;
  const lat=r.st==='off'?'<div class="strip warn" style="margin-bottom:16px">⏸ <span class="sp">Rotina pausada: nenhum gatilho cria tarefa até retomar. “Rodar agora” também fica desligado.</span></div>':r.today>=r.cap?`<div class="strip warn" style="margin-bottom:16px">⚠ <span class="sp">Teto diário atingido (${r.today}/${r.cap}). Novos gatilhos de hoje são ignorados e registrados. Zera à meia-noite (${TZ}).</span></div>`:'';
  return wrapPage(head+ownStrip('Só o dono do workspace edita, pausa e roda rotinas.')+lat+facts+hook+tpl+tabs+list)}
 
@@ -589,7 +589,7 @@ function routineForm(x,trig){
 
   <div class="t-evt fg">
    <label class="f">Evento do app<select class="in" data-evsel aria-label="Evento do app"><optgroup label="Tarefas">${['task_created','task_done','task_blocked','task_late'].map(k=>`<option value="${k}"${x.ek===k?' selected':''}>${EVT[k]}</option>`).join('')}</optgroup><optgroup label="Conversa"><option value="msg"${x.ek==='msg'?' selected':''}>${EVT.msg}</option></optgroup><optgroup label="Times"><option value="member"${x.ek==='member'?' selected':''}>${EVT.member}</option></optgroup></select></label>
-   <div class="e-task row2"><label class="f">Time <span class="hint">(filtro)</span>${sel([['','Qualquer time'],...TEAMS.map(t=>[t[0],t[1]])],x.id==='rt3'?'dev':'')}</label><label class="f">Agente <span class="hint">(filtro)</span>${sel([['','Qualquer agente'],...AGENTS.map(a=>[a[0],a[1]])],'')}</label><label class="f">Responsável <span class="hint">(filtro)</span>${sel([['','Qualquer responsável'],['guilherme','Guilherme'],['marina','Marina Costa'],...AGENTS.map(a=>[a[0],a[1]])],'')}</label></div>
+   <div class="e-task row2"><label class="f">Time <span class="hint">(filtro)</span>${sel([['','Qualquer time'],...TEAMS.map(t=>[t[0],t[1]])],x.id==='rt3'?'dev':'')}</label><label class="f">Agente <span class="hint">(filtro)</span>${sel([['','Qualquer agente'],...AGENTS.map(a=>[a[0],a[1]])],'')}</label><label class="f">Responsável <span class="hint">(filtro)</span>${sel([['','Qualquer responsável'],['gustavo','Gustavo'],['marina','Marina Costa'],...AGENTS.map(a=>[a[0],a[1]])],'')}</label></div>
    <div class="e-msg fg"><label class="f">Canal${sel(CHANNELS,'#geral')}</label><label class="f">Palavra-chave <span class="hint">(opcional)</span><input class="in" placeholder="ex.: urgente"></label><span class="hint">Nunca dispara por mensagem do próprio agente da rotina.</span></div>
    <div class="e-mem"><label class="f">Time${sel(TEAMS.map(t=>[t[0],t[1]]),'dev')}</label><span class="hint">Dispara quando uma pessoa <b>ou agente</b> é adicionado ao time.</span></div>
    <div class="strip">ℹ <span class="sp">O evento vira contexto da tarefa criada. Proteção contra laço: uma tarefa criada por evento não dispara o mesmo evento em cadeia por mais de 3 níveis, além do teto diário.</span></div>
@@ -599,7 +599,7 @@ function routineForm(x,trig){
  <div class="fsec"><h4>2 · Destino</h4>
   <div class="f">Onde a rotina posta${seg('dest',[['ch','Canal'],['dm','DM']],x.dest==='DM do novo membro'?'dm':'ch','Destino')}</div>
   <label class="f d-ch">Canal${sel(CHANNELS,x.dest)}</label>
-  <label class="f d-dm">Mensagem direta para${sel([['evt','Quem disparou o evento'],['guilherme','Guilherme'],['marina','Marina Costa']],'evt')}</label>
+  <label class="f d-dm">Mensagem direta para${sel([['evt','Quem disparou o evento'],['gustavo','Gustavo'],['marina','Marina Costa']],'evt')}</label>
  </div>
 
  <div class="fsec"><h4>3 · Modelo de tarefa <span style="text-transform:none;letter-spacing:0;font-weight:400">— cada disparo cria uma tarefa assim</span></h4>
@@ -757,12 +757,12 @@ function act(a){const k=a.dataset.act,id=a.dataset.id;
  else if(k==='deny'){S.deny='form';rerenderChat()}
  else if(k==='cancel-deny'){S.deny='idle';rerenderChat()}
  else if(k==='approve'){a.closest('.card').outerHTML=`<div class="card" id="apr"><h4>✓ Você aprovou <span class="tag ok">aprovado</span></h4><pre>rm -rf ./dist ./cache</pre></div>`}
- else if(k==='confirm-deny')busy(a,()=>{S.deny='done';if(S.remember){RULES.unshift({id:Date.now(),t:'Nunca rode `rm -rf` em ./dist ou ./cache sem eu pedir.',by:'Guilherme',src:'Aprovação negada',d:'hoje'});toast('📌 Negado · regra salva em <b>Renato</b>')}else toast('✕ Comando negado');rerenderChat()},700)
+ else if(k==='confirm-deny')busy(a,()=>{S.deny='done';if(S.remember){RULES.unshift({id:Date.now(),t:'Nunca rode `rm -rf` em ./dist ou ./cache sem eu pedir.',by:'Gustavo',src:'Aprovação negada',d:'hoje'});toast('📌 Negado · regra salva em <b>Renato</b>')}else toast('✕ Comando negado');rerenderChat()},700)
  else if(k==='edit-rule'){editingRule=+id;rerenderAgent()}
  else if(k==='cancel-rule'){editingRule=null;rerenderAgent()}
  else if(k==='save-rule'){const r=RULES.find(x=>x.id===+id),v=$('[data-redit]').value.trim();if(!v||v.length>500)return;r.t=v;editingRule=null;rerenderAgent();toast('✓ Regra atualizada')}
  else if(k==='del-rule')confirmDlg('Apagar esta regra?','<p class="hint">O agente deixa de segui-la na próxima conversa. Não dá para desfazer.</p>','Apagar',()=>{RULES=RULES.filter(x=>x.id!==+id);rerenderAgent();toast('🗑 Regra apagada')});
- else if(k==='add-rule'){const t=$('[data-new-rule]'),v=t.value.trim();if(!v||v.length>500)return;busy(a,()=>{RULES.unshift({id:Date.now(),t:v,by:'Guilherme',src:'Manual',d:'hoje'});rerenderAgent();toast('📌 Regra adicionada')},500)}
+ else if(k==='add-rule'){const t=$('[data-new-rule]'),v=t.value.trim();if(!v||v.length>500)return;busy(a,()=>{RULES.unshift({id:Date.now(),t:v,by:'Gustavo',src:'Manual',d:'hoje'});rerenderAgent();toast('📌 Regra adicionada')},500)}
 }
 document.addEventListener('input',e=>{
  if(e.target.closest('#eBody')&&!e.target.matches('[data-new-rule],[data-redit]'))markDirty();

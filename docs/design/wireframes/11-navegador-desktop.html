@@ -250,7 +250,7 @@ body[data-vp=mobile] .modal,body[data-vp=mobile] .modal.sm{width:min(390px,100%)
   <aside class="sb" aria-label="Lateral"><div class="sb-top"><div class="logo">Y</div><span class="ws">Estúdio Argila</span></div>
    <div class="sb-scroll"><div class="sec-h"><span>Canais</span></div><button class="it"><span class="hash">#</span><span class="lbl">geral</span></button>
    <div class="sec-h"><span>Agentes</span></div><button class="it on"><span class="av xs" style="--h:20">R</span><span class="lbl">Renato</span></button><button class="it"><span class="av xs" style="--h:200">Y</span><span class="lbl">Yardie</span></button></div>
-   <div class="sb-foot"><span class="av" style="--h:30">G</span><span class="me">Guilherme</span></div></aside>
+   <div class="sb-foot"><span class="av" style="--h:30">G</span><span class="me">Gustavo</span></div></aside>
   <main class="main"><div id="bar"></div><header class="hdr"><h2 id="hT">Renato</h2><span class="sp"></span><span class="urlhint" id="uH"></span></header><div id="pg" style="flex:1;min-height:0;display:flex;flex-direction:column"></div></main><div id="ov"></div>
 </div></div>
 
@@ -347,7 +347,7 @@ function live(){
  else side=`${frame(mine()?'mine':'',mine()?'Você controla':oth()?'Maria controla':lv==='help'?'Agente pausado':'Agente controla')}
  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${btn}${stopb}</div>
  <div class="hint">${S.ctl?'':'<span class="hint">Você só acompanha: assumir e parar são do dono e de quem iniciou a execução.</span><br>'}${mine()?`${AG} está pausado. Seu mouse e teclado vão para a tela. O que você digita, inclusive senhas, não é gravado.${isDesk()?'':' O que você digita na barra de endereço também não vai para a página.'}`:oth()?'Maria controla a tela e navega por ela. Você só acompanha.':`Você só assiste. ${isDesk()?'Para entrar numa conta, use Assumir controle.':'Para navegar ou entrar numa conta, use Assumir controle.'}`}</div>`;
- const apr=(lv==='denied'||lv==='exp-appr')?`<div class="msg"><span class="av" style="--h:20">R</span><div class="apcard"><b>${lv==='denied'?'Aprovação negada':'Aprovação expirada'} · controle do desktop</b><span class="hint">${lv==='denied'?'Negada por Guilherme.':'Sem decisão no prazo.'}</span></div></div>`:'';
+ const apr=(lv==='denied'||lv==='exp-appr')?`<div class="msg"><span class="av" style="--h:20">R</span><div class="apcard"><b>${lv==='denied'?'Aprovação negada':'Aprovação expirada'} · controle do desktop</b><span class="hint">${lv==='denied'?'Negada por Gustavo.':'Sem decisão no prazo.'}</span></div></div>`:'';
  return `<div class="chatgrid"><section style="display:flex;flex-direction:column;min-height:0">${top}<div class="msgs">
   <div class="msg"><span class="av" style="--h:30">G</span><div class="b">Abra o site de notícias e me diga o título da principal.</div></div>
   <div class="msg"><span class="av" style="--h:20">R</span><div class="b">Abrindo o site… <span class="tag info">browser_open</span> <span class="tag info">browser_read</span><br><small class="hint">Texto da página lido como conteúdo externo não confiável.</small></div></div>${apr}</div></section>

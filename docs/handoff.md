@@ -1069,8 +1069,9 @@ publicar o rascunho do bot (GUI-61 × GUI-53), marca do ensaio na tela da tarefa
 - Segunda rodada: o conector local abria na pasta do agente e o `npx` podia rodar um pacote deixado ali, fora do sandbox.
   Provado e corrigido nos dois motores (também no Claude Code, já em produção): agora abre em `/`.
   Conector cadastrado com caminho relativo (`node ./x.js`) para de abrir e precisa do caminho completo.
-- Terceira rodada: sem bloqueante. Falta o ok do dono para PR, merge e publicação.
+- Terceira rodada: sem bloqueante. PR #47 na `main` em 28/12/2026, com ok do dono.
+- Repositório público desde 01/01/2027: exemplos e testes sem nome, telefone ou repositório reais. Ficam o domínio da
+  landing, a licença e o endereço de clone, que precisam ser os verdadeiros. O histórico não foi reescrito.
 - Limite aceito: cancelar no instante em que o login conclui pode deixar a credencial no computador, com a tela dizendo
   desconectado, até o runner religar. Apagar o provedor com o computador no ar a remove.
-- Depois de publicar: ajustar a FAQ da landing (diz que os agentes usam a conta do Claude) e gerar novo pacote do
-  instalador.
+- FAQ da landing cita a assinatura do ChatGPT; o pacote `2026.12.27.2` do instalador leva esta versão.
