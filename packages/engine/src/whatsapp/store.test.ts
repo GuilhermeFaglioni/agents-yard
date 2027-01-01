@@ -217,7 +217,7 @@ describe('gravação', () => {
         type: 'connection',
         state: 'connected',
         phoneJid: '5531900001111@s.whatsapp.net',
-        profileName: 'Guilherme',
+        profileName: 'Gustavo',
       },
     ]);
     expect((await listWhatsappConversations(f.db, f.orgId))[0]?.title).toBe(
@@ -226,7 +226,7 @@ describe('gravação', () => {
     expect(await getWhatsappInstance(f.db, f.orgId)).toMatchObject({
       status: 'connected',
       phoneJid: '5531900001111@s.whatsapp.net',
-      profileName: 'Guilherme',
+      profileName: 'Gustavo',
     });
     await applyWhatsappEvents(f.db, f.orgId, [
       {
@@ -332,7 +332,7 @@ describe('rotinas', () => {
 
   it('mensagem minha não dá título; grupo sem nome é devolvido e recebe o assunto', async () => {
     const f = await setup();
-    const group = '5511930850543-1605750102@g.us';
+    const group = '5531999990000-1600000000@g.us';
     const first = await applyWhatsappEvents(f.db, f.orgId, [
       live(msg('M1', { fromMe: true, senderName: 'Dono', senderJid: null })),
       live(

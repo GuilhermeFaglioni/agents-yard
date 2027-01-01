@@ -214,7 +214,7 @@ describe('A38 · navegador e estados finais', () => {
     mount(
       approval({
         status: 'denied',
-        decidedBy: { id: 'm1', name: 'Guilherme' },
+        decidedBy: { id: 'm1', name: 'Gustavo' },
       }),
       true,
     );
@@ -232,7 +232,7 @@ describe('A38 · navegador e estados finais', () => {
       approval({
         status: 'approved',
         validity: '1h',
-        decidedBy: { id: 'm1', name: 'Guilherme' },
+        decidedBy: { id: 'm1', name: 'Gustavo' },
       }),
       true,
     );

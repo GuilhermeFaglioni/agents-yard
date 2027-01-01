@@ -29,7 +29,7 @@ no canal e não existe ferramenta para isso.
 ## Pronto quando
 
 - Tarefa "avise o #geral que o deploy saiu" → mensagem do agente no #geral com selo "via tarefa".
-- Tarefa "pergunte ao Guilherme por DM se pode publicar" → DM aparece na lateral com badge; respondo e o
+- Tarefa "pergunte ao Gustavo por DM se pode publicar" → DM aparece na lateral com badge; respondo e o
   agente responde na DM.
 - Tarefa "peça ao @revisor para revisar o arquivo X" → post no canal de origem com menção e o revisor roda.
 - Abro DM com o Yardie pela lateral e conversamos sem @.

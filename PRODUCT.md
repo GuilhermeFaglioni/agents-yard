@@ -7,7 +7,7 @@
 web
 
 ## Users
-Qualquer pessoa, com visão de produto pago no futuro. Hoje: o dono (Guilherme) e um time pequeno. A pessoa configura os próprios agentes e objetivos, acompanha o trabalho no desktop e no celular (PWA) e entra só quando há impedimento real, aprovação ou algo sensível. Como o público pode ser quem nunca usou agentes de IA, a linguagem e o primeiro uso precisam dispensar vocabulário técnico.
+Qualquer pessoa, com visão de produto pago no futuro. Hoje: o dono e um time pequeno. A pessoa configura os próprios agentes e objetivos, acompanha o trabalho no desktop e no celular (PWA) e entra só quando há impedimento real, aprovação ou algo sensível. Como o público pode ser quem nunca usou agentes de IA, a linguagem e o primeiro uso precisam dispensar vocabulário técnico.
 
 ## Product Purpose
 Plataforma self-hosted, estilo Slack, onde pessoas e times de agentes de IA conversam, recebem tarefas, colaboram e entregam de verdade (código, conteúdo, atendimento, operação pessoal). Existe para atacar a dor principal: agentes que travam ou não terminam. Sucesso é um pedido virar uma entrega verificável ou um impedimento escalado com clareza, nunca silêncio. Cena de sucesso: vários times trabalhando em paralelo (dev, conteúdo e redes, atendimento pelo WhatsApp, pessoal).

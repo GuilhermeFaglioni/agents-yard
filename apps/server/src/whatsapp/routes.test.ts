@@ -248,7 +248,7 @@ describe('nomes de grupo e mensagens vazias', () => {
     const f = await fixture();
     await f.call(f.owner, 'POST', '/whatsapp/connect');
     const url = [...f.provider.instances.values()][0]!.webhookUrl;
-    const group = '5511930850543-1605750102@g.us';
+    const group = '5531999990000-1600000000@g.us';
     f.provider.groups.set(group, 'Jogos CPM');
     await f.hook(url, {
       event: 'messages.upsert',

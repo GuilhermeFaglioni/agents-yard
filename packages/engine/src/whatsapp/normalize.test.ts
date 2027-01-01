@@ -236,7 +236,7 @@ describe('normalizeWhatsappWebhook', () => {
         data: {
           state: 'open',
           wuid: '5531900001111@s.whatsapp.net',
-          profileName: 'Guilherme',
+          profileName: 'Gustavo',
         },
       }),
     ).toEqual([
@@ -244,7 +244,7 @@ describe('normalizeWhatsappWebhook', () => {
         type: 'connection',
         state: 'connected',
         phoneJid: '5531900001111@s.whatsapp.net',
-        profileName: 'Guilherme',
+        profileName: 'Gustavo',
       },
     ]);
     expect(
@@ -363,7 +363,7 @@ describe('normalizeWhatsappWebhook', () => {
       });
     });
 
-    const group = '5511930850543-1605750102@g.us';
+    const group = '5531999990000-1600000000@g.us';
     const groupKey = (key: Record<string, unknown>) =>
       upsert({
         key: { id: 'G1', fromMe: false, ...key },

@@ -403,7 +403,7 @@ button.sw::before{content:"";position:absolute;inset:-6px 0}
       </div>
     </div>
     <div class="sb-foot">
-      <span class="av" style="--h:170">G</span><span class="me">Guilherme</span>
+      <span class="av" style="--h:170">G</span><span class="me">Gustavo</span>
       <button class="icon-btn gear" id="settingsBtn" data-go="config" data-tip="Configurações" title="Configurações" aria-label="Configurações">⚙</button>
       <button class="icon-btn" id="themeBtn" title="Tema">◐</button>
     </div>
@@ -451,7 +451,7 @@ button.sw::before{content:"";position:absolute;inset:-6px 0}
         </header>
         <div class="scroll"><div class="col">
           <div class="day">Hoje</div>
-          <div class="msg"><span class="av lg" style="--h:170">G</span><div><div class="who"><b>Guilherme</b><time>17:40</time></div><div class="bubble"><span class="mention">@revisor</span> revise o <code>README.md</code> do workspace</div></div></div>
+          <div class="msg"><span class="av lg" style="--h:170">G</span><div><div class="who"><b>Gustavo</b><time>17:40</time></div><div class="bubble"><span class="mention">@revisor</span> revise o <code>README.md</code> do workspace</div></div></div>
 
           <div class="msg"><span class="av lg" style="--h:340">R</span><div>
             <div class="who"><b>Revisor</b><time>17:41</time></div>
@@ -460,18 +460,18 @@ button.sw::before{content:"";position:absolute;inset:-6px 0}
             <p style="color:var(--sub);font-size:13px">Comparei com <code>~/projetos/site/README.md</code> <span style="color:var(--sub)">(fora do workspace: texto simples, sem link)</span>.</p>
           </div></div>
 
-          <div class="msg"><span class="av lg" style="--h:170">G</span><div><div class="who"><b>Guilherme</b><time>17:44</time></div><div class="bubble"><span class="mention">@yardie</span> lembra que meu nome é Guilherme</div></div></div>
+          <div class="msg"><span class="av lg" style="--h:170">G</span><div><div class="who"><b>Gustavo</b><time>17:44</time></div><div class="bubble"><span class="mention">@yardie</span> lembra que meu nome é Gustavo</div></div></div>
 
           <div class="msg"><span class="av lg" style="--h:215">Y</span><div>
             <div class="who"><b>Yardie</b><time>17:44</time></div>
             <details class="steps" open><summary>3 passos</summary><div class="list">
               <span>✓ Leu o pedido</span>
               <span class="mstep">✓ <button class="t" id="memStep" aria-expanded="false">🧠 Atualizou a memória ▾</button></span>
-              <div class="mdetail" id="memDetail"><span class="tag n">anexou</span> “O usuário se chama Guilherme.” · <a class="lnk" id="memOpen">ver memória do Yardie</a></div>
+              <div class="mdetail" id="memDetail"><span class="tag n">anexou</span> “O usuário se chama Gustavo.” · <a class="lnk" id="memOpen">ver memória do Yardie</a></div>
               <span class="mstep">✓ <button class="t" id="tmemStep" aria-expanded="false">🧠 Atualizou a memória do time ▾</button></span>
               <div class="mdetail" id="tmemDetail"><span class="tag n">anexou</span> “Avisar em #geral após cada deploy.” · <a class="lnk" id="tmemOpen">ver memória do Time Dev</a></div>
             </div></details>
-            <p>Anotado, Guilherme! Vou lembrar nas próximas conversas.</p>
+            <p>Anotado, Gustavo! Vou lembrar nas próximas conversas.</p>
           </div></div>
 
           <div class="msg"><span class="av lg" style="--h:270">R</span><div>
@@ -684,16 +684,16 @@ function go(s){app.dataset.screen=s;$$('.screen').forEach(x=>x.classList.toggle(
 const D=(n,ch=[],o={})=>({t:'d',n,ch,...o}),F=(n,k,s,m,by,o={})=>({t:'f',n,k,s,m,by,...o}),RO=(n,cnt,ch)=>({t:'d',n,ch,cnt,ro:1});
 const TREES={
  'workspace':{nodes:[
-  D('docs',[F('spec.md','md','6,4 KB','há 1 h','Yardie'),F('arquitetura.md','md','11 KB','ontem','Guilherme'),F('revisao.md','md','2,1 KB','há 5 min','Revisor')]),
-  D('assets',[F('logo.png','img','48 KB','2 dias','Guilherme')]),
-  F('README.md','md','3,2 KB','há 12 min','Renato Augusto'),F('CHANGELOG.md','md','1,8 KB','ontem','Renato Augusto'),F('notas.txt','txt','640 B','hoje','Guilherme'),F('build.log','txt','8,4 MB','hoje','Renato Augusto',{trunc:1}),F('build.zip','bin','2,4 MB','2 dias','Renato Augusto')]},
+  D('docs',[F('spec.md','md','6,4 KB','há 1 h','Yardie'),F('arquitetura.md','md','11 KB','ontem','Gustavo'),F('revisao.md','md','2,1 KB','há 5 min','Revisor')]),
+  D('assets',[F('logo.png','img','48 KB','2 dias','Gustavo')]),
+  F('README.md','md','3,2 KB','há 12 min','Renato Augusto'),F('CHANGELOG.md','md','1,8 KB','ontem','Renato Augusto'),F('notas.txt','txt','640 B','hoje','Gustavo'),F('build.log','txt','8,4 MB','hoje','Renato Augusto',{trunc:1}),F('build.zip','bin','2,4 MB','2 dias','Renato Augusto')]},
  'teams/dev':{nodes:[
   D('repo',[D('src',[F('index.ts','txt','1,2 KB','hoje','Renato Augusto'),F('app.ts','txt','4,8 KB','hoje','Renato Augusto')]),F('package.json','json','1,1 KB','ontem','Renato Augusto'),F('bun.lock','txt','212 KB','ontem','Renato Augusto'),F('README.md','md','3,2 KB','há 12 min','Renato Augusto'),
    RO('node_modules',1248,[F('.package-lock.json','json','88 KB','ontem','bun'),D('react',[F('package.json','json','3,1 KB','ontem','bun')])]),
    RO('.git',312,[F('HEAD','txt','23 B','2 dias','git'),F('config','txt','312 B','2 dias','git')])],{tag:'⎇ main'}),
   D('worktrees',[D('a1b2c3d4e5f6',[D('src',[F('index.ts','txt','1,3 KB','agora','Yardie')]),F('package.json','json','1,1 KB','ontem','Yardie')],{tag:'Deploy em produção',branch:'yard/a1b2c3d4e5f6'}),D('9f8e7d6c5b4a',[D('src',[F('Button.tsx','txt','2,2 KB','há 8 min','Renato Augusto')])],{tag:'Corrigir contraste',branch:'yard/9f8e7d6c5b4a'})]),
   RO('.cache',87,[D('bun',[F('index','bin','12 MB','hoje','bun')]),D('npm',[F('_cacache','bin','—','hoje','npm')])])]},
- 'teams/conteudo':{nodes:[D('textos',[F('post-lancamento.md','md','2,9 KB','ontem','Revisor')]),F('calendario.md','md','1,4 KB','3 dias','Guilherme'),RO('.cache',3,[F('index','bin','40 KB','hoje','pip')])]},
+ 'teams/conteudo':{nodes:[D('textos',[F('post-lancamento.md','md','2,9 KB','ontem','Revisor')]),F('calendario.md','md','1,4 KB','3 dias','Gustavo'),RO('.cache',3,[F('index','bin','40 KB','hoje','pip')])]},
  'agents/yardie':{nodes:[D('tasks',[D('c0ffee123456',[F('rascunho.md','md','1,0 KB','hoje','Yardie')])]),F('notas.md','md','820 B','ontem','Yardie')]},
  'agents/renato':{nodes:[F('anotacoes.md','md','1,6 KB','hoje','Renato Augusto')]},
  'agents/revisor':{nodes:[]}
@@ -757,7 +757,7 @@ $('#vBody').addEventListener('click',e=>{const b=e.target.closest('[data-v]');if
  if(v==='dl')toast('⭳ Baixando <b>'+esc(n.n)+'</b>…');if(v==='rn')startRename();if(v==='rnx')$('#rnBox').classList.remove('on');if(v==='rm')askDelete(n);if(v==='reveal')reveal(n.p);
  if(v==='rnok'){const nv=$('#rnIn').value.trim();if(!nv)return;const was=openSet.has(n.p);n.n=nv;reindex();if(was)openSet.add(n.p);selFile=n.p;renderViewer();renderFs();toast('✎ Renomeado para <b>'+esc(nv)+'</b>')}});
 $('#nfOk').onclick=function(){const v=$('#nfName').value.trim();if(!v){$('#nfName').focus();return}busy(this,()=>{const t=targetNode(),arr=t?t.ch:TREES[treeKey()].nodes;arr.push(D(v,[]));reindex();if(t)openSet.add(t.p);closeM($('#m-nf'));$('#nfName').value='';renderFs();toast('📁 Pasta <b>'+esc(v)+'</b> criada')},600)};
-$('#upOk').onclick=function(){busy(this,()=>{const t=targetNode(),arr=t?t.ch:TREES[treeKey()].nodes;arr.push(F('relatorio.pdf','bin','2,1 MB','agora','Guilherme'));reindex();if(t)openSet.add(t.p);closeM($('#m-up'));renderFs();toast('⭱ 1 arquivo enviado · <b>demo.mov</b> foi ignorado (maior que 10 MB)')},900)};
+$('#upOk').onclick=function(){busy(this,()=>{const t=targetNode(),arr=t?t.ch:TREES[treeKey()].nodes;arr.push(F('relatorio.pdf','bin','2,1 MB','agora','Gustavo'));reindex();if(t)openSet.add(t.p);closeM($('#m-up'));renderFs();toast('⭱ 1 arquivo enviado · <b>demo.mov</b> foi ignorado (maior que 10 MB)')},900)};
 
 /* ---------- Chat ---------- */
 $('#memStep').onclick=function(){const o=$('#memDetail').classList.toggle('show');this.setAttribute('aria-expanded',o)};
@@ -772,7 +772,7 @@ document.addEventListener('click',e=>{const f=e.target.closest('[data-file]');if
 const TOOLS=[['Read','Ler arquivos',0],['Glob','Procurar arquivos pelo nome',0],['Grep','Procurar texto dentro dos arquivos',0],['Write','Criar ou sobrescrever arquivos',1],['Edit','Editar trechos de arquivos',1],['Bash','Rodar comandos no computador',1],['WebFetch','Abrir uma página da web e ler o conteúdo',0,1],['WebSearch','Pesquisar na web e citar fontes',0,1]];
 const DEF=()=>new Set(['Read','Glob','Grep','Write','Edit','Bash']);
 const AG={
- yardie:{n:'Yardie',i:'Y',h:215,role:'agente chefe',st:'work',stl:'trabalhando',model:'claude-sonnet',desc:'Agente chefe do Time Dev. Delega tarefas e responde em canais e DMs.',tools:DEF(),conn:new Set(['github']),mem:'O usuário se chama Guilherme.\nPrefere respostas curtas e em português.\nDeploys: sempre avisar em #geral.',hist:[{m:'anexou',t:'O usuário se chama Guilherme.',w:'há 2 min',b:'Yardie',via:1},{m:'anexou',t:'Prefere respostas curtas e em português.',w:'ontem',b:'Yardie'},{m:'substituiu',t:'(texto reescrito · 3 linhas)',w:'há 3 dias',b:'Você, no painel'}]},
+ yardie:{n:'Yardie',i:'Y',h:215,role:'agente chefe',st:'work',stl:'trabalhando',model:'claude-sonnet',desc:'Agente chefe do Time Dev. Delega tarefas e responde em canais e DMs.',tools:DEF(),conn:new Set(['github']),mem:'O usuário se chama Gustavo.\nPrefere respostas curtas e em português.\nDeploys: sempre avisar em #geral.',hist:[{m:'anexou',t:'O usuário se chama Gustavo.',w:'há 2 min',b:'Yardie',via:1},{m:'anexou',t:'Prefere respostas curtas e em português.',w:'ontem',b:'Yardie'},{m:'substituiu',t:'(texto reescrito · 3 linhas)',w:'há 3 dias',b:'Você, no painel'}]},
  renato:{n:'Renato Augusto',i:'R',h:270,role:'desenvolvedor',st:'wait',stl:'aguardando você',model:'claude-sonnet',desc:'Implementa as tarefas do site e abre PRs.',tools:new Set([...DEF(),'WebSearch']),conn:new Set(['github','gh']),mem:'Repositório do site: acme/site. Usar bun, não npm.',hist:[{m:'anexou',t:'Repositório do site: acme/site. Usar bun, não npm.',w:'ontem',b:'Renato Augusto'}]},
  revisor:{n:'Revisor',i:'R',h:340,role:'revisor',st:'on',stl:'online',model:'claude-opus',desc:'Revisa documentos e PRs. Só lê e comenta.',tools:new Set(['Read','Glob','Grep']),conn:new Set(),mem:'',hist:[]}
 };
@@ -867,7 +867,7 @@ function memBody(p,a,label,hint,seeLabel){return`${nonown}<label class="f">${lab
 function vMem(k,a){return memBody('mem',a,'Memória de '+a.n,'Entra no prompt como “Sua memória”. O agente escreve aqui com <code>update_memory</code>.')}
 function memSave(p,a,after){const b=$('#'+p+'Save');if(b.classList.contains('dis'))return;busy(b,()=>{a.mem=$('#'+p+'Ta').value;a.hist.unshift({m:'substituiu',t:'(texto editado · '+a.mem.length+' caracteres)',w:'agora',b:'Você, no painel'});after();toast('🧠 Memória de <b>'+a.n+'</b> salva')},700)}
 function memClear(a,who,after){confirmDlg('Limpar a memória de '+a.n+'?',`<p style="color:var(--mut)">O texto atual (${a.mem.length} caracteres) será apagado e ${who} deixa de lembrar. O histórico de atualizações é mantido.</p>`,'Limpar memória',()=>{a.mem='';a.hist.unshift({m:'substituiu',t:'(memória limpa)',w:'agora',b:'Você, no painel'});after();toast('Memória limpa')})}
-function vAtiv(k,a){return`<div class="tl"><div class="ok">🧠 Atualizou a memória<small>há 2 min · anexou “O usuário se chama Guilherme.”</small></div><div class="ok">✓ Leu o pedido<small>há 2 min</small></div><div>✓ Usou <code>github › list_issues</code><small>há 1 h</small></div><div>✓ Pesquisou na web: “versão atual do Bun”<small>há 2 h</small></div></div>`}
+function vAtiv(k,a){return`<div class="tl"><div class="ok">🧠 Atualizou a memória<small>há 2 min · anexou “O usuário se chama Gustavo.”</small></div><div class="ok">✓ Leu o pedido<small>há 2 min</small></div><div>✓ Usou <code>github › list_issues</code><small>há 1 h</small></div><div>✓ Pesquisou na web: “versão atual do Bun”<small>há 2 h</small></div></div>`}
 function vConf(k,a){return`${nonown}<label class="f">Nome<input class="in own" value="${a.n}"></label><div style="height:12px"></div><label class="f">Modelo<select class="in own"><option>${a.model}</option></select></label><p class="hint" style="margin-top:10px">Ferramentas, conexões e memória têm abas próprias. Demais campos: ver 03-agentes.html.</p><p style="margin-top:14px"><button class="btn pri own">Salvar</button> <button class="btn ghost own">Descartar</button></p><div class="danger"><b>Desativar agente</b><p style="color:var(--mut);margin:4px 0 10px;font-size:13px">O agente para de receber pedidos e tarefas. O histórico é mantido.</p><button class="btn dan own">Desativar ${a.n}</button></div>`}
 $('#aBody').addEventListener('click',e=>{const a=AG[aCur];
  const tb=e.target.closest('[data-tab]');if(tb&&!e.target.closest('.lnk')){return aView(tb.dataset.tab)}

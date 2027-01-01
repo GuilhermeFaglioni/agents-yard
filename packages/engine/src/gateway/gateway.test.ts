@@ -5511,9 +5511,9 @@ it('01-A3: external MCP approval is default and trust bypass is scoped to its se
       updatedInput: { dangerouslyDisableSandbox: false },
     });
     for (const command of [
-      'gh repo search "fitburn && test"',
-      "gh repo list --limit 100 --json nameWithOwner -q '.[].nameWithOwner' 2>&1 | grep -i fitburn",
-      'gh repo clone GuilhermeFaglioni/fitburn 2>&1 && ls fitburn | head -20',
+      'gh repo search "projeto && test"',
+      "gh repo list --limit 100 --json nameWithOwner -q '.[].nameWithOwner' 2>&1 | grep -i projeto",
+      'gh repo clone exemplo/projeto 2>&1 && ls projeto | head -20',
       'gh repo list && ls --sort=time',
     ]) {
       const compoundCLI = await gateway.permission(
@@ -5780,9 +5780,9 @@ it('07-A3: closed CLI catalog rejects each unlisted flag and post-clone read', a
       );
     }
     for (const command of [
-      'gh search repos fitburn',
-      'gh search repos fitburn --owner GuilhermeFaglioni --json fullName,visibility,description',
-      'gh search repos fitburn --owner X --json fullName,isPrivate,url',
+      'gh search repos projeto',
+      'gh search repos projeto --owner exemplo --json fullName,visibility,description',
+      'gh search repos projeto --owner X --json fullName,isPrivate,url',
       'gh search issues bug --json authorAssociation,commentsCount,isLocked',
       'gh pr list -R owner/repo --json closedAt,mergedAt,reviewDecision',
       'gh pr view 12 -R owner/repo --json title',
@@ -5801,12 +5801,12 @@ it('07-A3: closed CLI catalog rejects each unlisted flag and post-clone read', a
       );
     }
     for (const command of [
-      'gh search repos fitburn --limit 0',
-      'gh search repos fitburn --limit 1001',
-      'gh search repos fitburn --json notAField',
-      'gh search repos fitburn --json repositoryTopics',
-      "gh search repos fitburn --jq 'env.X'",
-      'gh search repos fitburn --owner ..',
+      'gh search repos projeto --limit 0',
+      'gh search repos projeto --limit 1001',
+      'gh search repos projeto --json notAField',
+      'gh search repos projeto --json repositoryTopics',
+      "gh search repos projeto --jq 'env.X'",
+      'gh search repos projeto --owner ..',
     ]) {
       const result = await gateway.permission(
         {
