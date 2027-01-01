@@ -7,3 +7,11 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator';
  */
 if (!GlobalRegistrator.isRegistered)
   GlobalRegistrator.register({ url: 'http://localhost/' });
+
+/** Volta a janela ao tamanho inicial do happy-dom; sem isso a tela de celular vaza para os arquivos seguintes. */
+export const resetViewport = () =>
+  (
+    window as unknown as {
+      happyDOM: { setViewport(v: { width: number; height: number }): void };
+    }
+  ).happyDOM.setViewport({ width: 1024, height: 768 });
